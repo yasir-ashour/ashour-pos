@@ -49,49 +49,33 @@ tailwind.config = {
   }
   .num-tabular { font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif; font-variant-numeric: tabular-nums; }
 
-  /* حقول التاريخ والوقت */
   input[type="date"], input[type="datetime-local"], input[type="time"], input[type="month"], input[type="week"] {
-    background-color: #F8FAFC;
-    border: 1px solid #CBD5E1;
-    border-radius: 0.75rem;
-    padding: 0.5rem 0.75rem;
-    font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif;
-    font-weight: 700;
-    color: #0F172A;
+    background-color: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 0.75rem;
+    padding: 0.5rem 0.75rem; font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif;
+    font-weight: 700; color: #0F172A;
   }
   html.dark input[type="date"], html.dark input[type="datetime-local"], html.dark input[type="time"], html.dark input[type="month"], html.dark input[type="week"] {
-    background-color: #0f172a !important;
-    border-color: #334155 !important;
-    color: #e2e8f0 !important;
+    background-color: #0f172a !important; border-color: #334155 !important; color: #e2e8f0 !important;
   }
 
-  /* select عام */
   select {
     background-color: #F8FAFC;
     background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230F5C4E' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
-    background-repeat: no-repeat;
-    background-position: left 0.6rem center;
-    background-size: 1rem;
-    padding: 0.5rem 0.75rem 0.5rem 2.25rem !important;
-    border: 1px solid #CBD5E1;
-    border-radius: 0.75rem;
-    font-weight: 700;
-    color: #0F172A;
+    background-repeat: no-repeat; background-position: left 0.6rem center; background-size: 1rem;
+    padding: 0.5rem 0.75rem 0.5rem 2.25rem !important; border: 1px solid #CBD5E1;
+    border-radius: 0.75rem; font-weight: 700; color: #0F172A;
     -webkit-appearance: none; -moz-appearance: none; appearance: none;
   }
 
-  /* Splash */
   #ashour-intro {
     position: fixed; inset: 0; z-index: 9999;
     background: radial-gradient(circle at center, #0d2240 0%, #071326 100%);
     display: flex; justify-content: center; align-items: center;
-    font-family: 'Cairo', sans-serif;
-    transition: opacity 0.5s ease, transform 0.5s ease;
+    font-family: 'Cairo', sans-serif; transition: opacity 0.5s ease, transform 0.5s ease;
   }
   .ashour-splash-container {
     display: flex; align-items: center; gap: 24px; padding: 25px 40px;
-    border-radius: 24px; background: rgba(13, 34, 64, 0.45);
-    backdrop-filter: blur(12px);
+    border-radius: 24px; background: rgba(13, 34, 64, 0.45); backdrop-filter: blur(12px);
     border: 1px solid rgba(0, 229, 255, 0.15);
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), 0 0 30px rgba(0, 229, 255, 0.1);
     direction: ltr;
@@ -108,7 +92,6 @@ tailwind.config = {
   @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
   .animate-shake { animation: shake 0.35s ease; }
 
-  /* أنيميشن إضافة منتج للسلة */
   @keyframes cartItemIn {
     from { opacity: 0; transform: translateX(-24px) scale(0.92); background: #d1fae5; }
     60% { background: #a7f3d0; }
@@ -151,69 +134,54 @@ tailwind.config = {
   button:active { transform: scale(0.98); }
   .header-gradient { background: linear-gradient(135deg, #0F5C4E 0%, #0A3F35 100%); }
 
-  /* زر الوضع الليلي */
   .theme-toggle {
-    position: relative;
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    background: rgba(255,255,255,0.15);
-    border: 1px solid rgba(255,255,255,0.3);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    overflow: hidden;
-    transition: background-color 0.3s ease, transform 0.2s ease;
-    flex-shrink: 0;
+    position: relative; width: 40px; height: 40px; border-radius: 50%;
+    background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.3);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; overflow: hidden;
+    transition: background-color 0.3s ease, transform 0.2s ease; flex-shrink: 0;
   }
   .theme-toggle:hover { background: rgba(255,255,255,0.28); transform: scale(1.06); }
   .theme-toggle .theme-icon {
-    position: absolute;
-    font-size: 1.05rem;
-    transition: opacity 0.4s ease, transform 0.45s cubic-bezier(0.4, 0, 0.2, 1), color 0.3s ease;
-    line-height: 1;
+    position: absolute; font-size: 1.05rem;
+    transition: opacity 0.4s ease, transform 0.45s cubic-bezier(0.4, 0, 0.2, 1), color 0.3s ease; line-height: 1;
   }
   .theme-toggle .sun { color: #fbbf24; opacity: 1; transform: rotate(0deg) scale(1); }
   .theme-toggle .moon { color: #cbd5e1; opacity: 0; transform: rotate(90deg) scale(0.4); }
   html.dark .theme-toggle .sun { opacity: 0; transform: rotate(-90deg) scale(0.4); }
   html.dark .theme-toggle .moon { opacity: 1; transform: rotate(0deg) scale(1); color: #60a5fa; }
 
-  /* شبكة المنتجات */
+  /* === تخطيط الكاشير الجديد === */
   #posProductsGrid {
     display: grid; gap: 0.85rem;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     max-height: calc(100vh - 230px); overflow-y: auto; padding: 0.4rem;
   }
-  @supports (height: 100dvh) {
-    #posProductsGrid { max-height: calc(100dvh - 230px); }
-  }
+  @supports (height: 100dvh) { #posProductsGrid { max-height: calc(100dvh - 230px); } }
   @media (min-width: 640px) { #posProductsGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (min-width: 1024px) {
-    #posProductsGrid {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      max-height: calc(100vh - 185px);
-    }
+    #posProductsGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); max-height: calc(100vh - 185px); }
     @supports (height: 100dvh) { #posProductsGrid { max-height: calc(100dvh - 185px); } }
   }
   @media (min-width: 1366px) { #posProductsGrid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-
   @media (max-width: 640px) {
-    #posProductsGrid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      max-height: none;
-      overflow-y: visible;
-      gap: 0.5rem;
-    }
+    #posProductsGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; overflow-y: visible; gap: 0.5rem; }
   }
 
-  /* تخطيط POS */
-  .pos-layout { display: grid; gap: 1rem; grid-template-columns: 1fr; width: 100%; align-items: start; }
-  @media (min-width: 1024px) {
-    .pos-layout { grid-template-columns: 190px minmax(0, 1fr) 420px; align-items: start; }
-    .pos-sidebar { display: flex !important; }
+  /* تخطيط POS: قائمة يمين، منتجات وسط، سلة يسار */
+  .pos-layout { 
+    display: grid; gap: 1rem; 
+    grid-template-columns: 200px minmax(0, 1fr) 400px; 
+    width: 100%; align-items: start; 
+    transition: grid-template-columns 0.3s ease;
   }
-  @media (max-width: 1023px) { .pos-sidebar { display: none !important; } }
+  .pos-layout.categories-collapsed { grid-template-columns: 0px minmax(0, 1fr) 400px; }
+  .pos-layout.categories-collapsed .pos-sidebar { display: none !important; }
+  
+  @media (max-width: 1023px) {
+    .pos-layout, .pos-layout.categories-collapsed { grid-template-columns: 1fr; }
+    .pos-sidebar { display: none !important; }
+  }
 
   #customPricesList { max-height: 55vh; overflow-y: auto; }
   .cp-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 8px 10px; border-bottom: 1px solid #F1F5F9; align-items: center; }
@@ -233,40 +201,21 @@ tailwind.config = {
     .touch-btn { padding: 0.75rem 1rem !important; min-height: 48px; }
   }
 
-  /* قائمة الجوال */
   #mobileMenuPanel {
-    position: fixed;
-    top: 0; bottom: 0; right: 0;
-    width: 280px;
-    z-index: 100;
-    background: #0A3F35;
-    transform: translateX(100%);
+    position: fixed; top: 0; bottom: 0; right: 0; width: 280px; z-index: 100;
+    background: #0A3F35; transform: translateX(100%);
     transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    display: flex;
-    flex-direction: column;
+    display: flex; flex-direction: column;
   }
   #mobileMenuPanel.open { transform: translateX(0) !important; }
-
   #mobileMenuBackdrop {
-    position: fixed; inset: 0;
-    background: rgba(0,0,0,0.6);
-    z-index: 99;
-    opacity: 0; pointer-events: none;
-    transition: opacity 0.3s ease;
+    position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 99;
+    opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
   }
   #mobileMenuBackdrop.open { opacity: 1; pointer-events: auto; }
+  @media (min-width: 1024px) { #mobileMenuPanel, #mobileMenuBackdrop { display: none !important; } }
 
-  @media (min-width: 1024px) {
-    #mobileMenuPanel, #mobileMenuBackdrop { display: none !important; }
-  }
-
-  /* نقاط PIN */
-  .pin-dot {
-    width: 14px; height: 14px;
-    border-radius: 50%;
-    border: 2px solid #0F5C4E;
-    transition: background-color 0.15s ease, transform 0.15s ease;
-  }
+  .pin-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #0F5C4E; transition: background-color 0.15s ease, transform 0.15s ease; }
   .pin-dot.filled { background-color: #0F5C4E; transform: scale(1.1); }
   html.dark .pin-dot { border-color: #10b981; }
   html.dark .pin-dot.filled { background-color: #10b981; }
@@ -283,9 +232,7 @@ tailwind.config = {
   html.dark .text-slate-500 { color: #94a3b8 !important; }
   html.dark .border-slate-200, html.dark .border-slate-300 { border-color: #334155 !important; }
   html.dark .border-slate-100 { border-color: #1e293b !important; }
-  html.dark input, html.dark select, html.dark textarea {
-    background-color: #0f172a !important; color: #e2e8f0 !important; border-color: #334155 !important;
-  }
+  html.dark input, html.dark select, html.dark textarea { background-color: #0f172a !important; color: #e2e8f0 !important; border-color: #334155 !important; }
   html.dark .divide-slate-100 > * + * { border-color: #334155 !important; }
   html.dark .bg-amber-50 { background: #422006 !important; color: #fcd34d; }
   html.dark .bg-emerald-50 { background: #064e3b !important; color: #6ee7b7; }
@@ -428,16 +375,22 @@ tailwind.config = {
 
   <!-- ================= الكاشير ================= -->
   <div id="view-pos" class="tab-view active pos-layout">
-    <aside class="pos-sidebar hidden lg:flex flex-col bg-white rounded-2xl shadow-sm border border-slate-200 p-3 max-h-[calc(100vh-110px)] sticky top-[76px]">
+    
+    <!-- زر طي القائمة (يظهر فقط على الكمبيوتر) -->
+    <button onclick="togglePosCategories()" id="toggleCatBtn" class="hidden lg:flex absolute top-20 right-[200px] bg-white border border-slate-300 text-ashour w-6 h-12 rounded-l-lg shadow-md items-center justify-center z-20 hover:bg-slate-50 transition-all duration-300" title="طي/فتح الفئات" style="right: 195px; transform: translateX(50%);">
+      <i class="fa-solid fa-chevron-right text-xs" id="toggleCatIcon"></i>
+    </button>
+
+    <aside class="pos-sidebar hidden lg:flex flex-col bg-white rounded-2xl shadow-sm border border-slate-200 p-3 max-h-[calc(100vh-110px)] sticky top-[76px] relative">
       <h3 class="font-bold text-sm text-ashour mb-2 pb-2 border-b border-slate-100 flex items-center gap-2"><i class="fa-solid fa-tags text-ashour-gold"></i> الفئات</h3>
-      <div id="posCategorySidebar" class="flex-1 overflow-y-auto space-y-1 text-sm font-semibold"></div>
+      <div id="posCategorySidebar" class="flex-1 overflow-y-auto space-y-1 text-sm font-semibold pr-1"></div>
     </aside>
 
     <div class="flex flex-col gap-2.5 w-full overflow-hidden">
       <div class="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-2">
         <div class="flex gap-2 flex-wrap items-center">
           <div class="relative w-40 md:w-48">
-            <input type="text" id="quickEntryInput" onkeydown="handleQuickEntry(event)" placeholder="كود أو باركود * كمية" class="w-full bg-emerald-50 border border-emerald-300 text-emerald-950 rounded-xl px-3 py-2.5 text-sm font-semibold num-tabular focus:outline-none focus:border-ashour touch-btn" autocomplete="off">
+            <input type="text" id="quickEntryInput" onkeydown="handleQuickEntry(event)" placeholder="كود أو باركود * كمية (F2)" class="w-full bg-emerald-50 border border-emerald-300 text-emerald-950 rounded-xl px-3 py-2.5 text-sm font-semibold num-tabular focus:outline-none focus:border-ashour touch-btn" autocomplete="off">
           </div>
           <button onclick="openBarcodeScanner('quickEntryInput')" title="مسح باركود" class="bg-teal-700 hover:bg-teal-800 text-white px-3 py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center touch-btn"><i class="fa-solid fa-barcode text-base"></i></button>
           <div class="relative flex-grow min-w-[160px]">
@@ -1199,32 +1152,60 @@ tailwind.config = {
   </div>
 </div>
 
-<!-- فاتورة شراء -->
+<!-- فاتورة شراء (تم تعديلها لتدعم الأصناف) -->
 <div id="purchaseModal" onclick="if(event.target===this)closeModal('purchaseModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
-  <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 modal-anim">
+  <div class="bg-white rounded-2xl max-w-2xl w-full p-5 shadow-xl space-y-4 max-h-[95vh] overflow-y-auto modal-anim">
     <div class="flex justify-between items-center">
       <h3 class="text-lg font-bold text-ashour"><i class="fa-solid fa-cart-flatbed"></i> تسجيل فاتورة شراء</h3>
       <span class="text-xs font-bold bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg num-tabular">كود: <span id="purPreviewCode">000000</span></span>
     </div>
 
     <div class="space-y-3 text-sm font-bold num-tabular">
-      <div>
-        <label class="block mb-1">اسم الشركة:</label>
-        <div class="flex items-center gap-2">
-          <div id="purSelectedCompanyBadge" class="w-10 h-10 rounded-xl bg-ashour/10 text-ashour border border-ashour/20 flex items-center justify-center shrink-0"><i class="fa-solid fa-building"></i></div>
-          <select id="purCompanySelect" onchange="onPurchaseCompanyChange()" class="flex-grow"></select>
-          <button type="button" onclick="quickAddCompanyForPurchase()" title="إضافة شركة جديدة" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2.5 rounded-xl text-xs font-bold shrink-0"><i class="fa-solid fa-plus"></i></button>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+        <div>
+          <label class="block mb-1">اسم الشركة:</label>
+          <div class="flex items-center gap-2">
+            <select id="purCompanySelect" onchange="onPurchaseCompanyChange()" class="flex-grow"></select>
+            <button type="button" onclick="quickAddCompanyForPurchase()" title="إضافة شركة جديدة" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-xl text-xs font-bold shrink-0"><i class="fa-solid fa-plus"></i></button>
+          </div>
+          <div id="purCompanyDebtInfo" class="mt-1.5 text-xs text-slate-600 bg-slate-50 border rounded-lg px-2.5 py-1.5 hidden"></div>
         </div>
-        <div id="purCompanyDebtInfo" class="mt-1.5 text-xs text-slate-600 bg-slate-50 border rounded-lg px-2.5 py-1.5 hidden"></div>
       </div>
 
-      <div><label class="block mb-1">سعر الفاتورة (ل.س.ج):</label><input type="number" step="any" id="purTotalAmount" oninput="updatePurchaseCalc()" placeholder="0" class="w-full border border-amber-300 bg-amber-50 rounded-xl p-2.5 font-bold"></div>
-      <div><label class="block mb-1 text-emerald-700">المدفوع (ل.س.ج):</label><input type="number" step="any" id="purPaidAmount" oninput="updatePurchaseCalc()" placeholder="0" class="w-full border border-emerald-300 bg-emerald-50 rounded-xl p-2.5 font-bold"></div>
+      <!-- جدول الأصناف -->
+      <div class="border border-slate-300 rounded-xl overflow-hidden mt-3">
+        <div class="bg-slate-100 p-2 grid grid-cols-12 gap-2 font-bold text-xs text-slate-700 border-b border-slate-300 text-center">
+          <div class="col-span-6 text-right">المنتج</div>
+          <div class="col-span-2">الكمية</div>
+          <div class="col-span-3">سعر الشراء (للوحدة)</div>
+          <div class="col-span-1">حذف</div>
+        </div>
+        <div id="purItemsList" class="max-h-60 overflow-y-auto divide-y divide-slate-200 bg-white p-2 space-y-2">
+          <!-- سيتم تعبئتها بالديناميكية -->
+        </div>
+        <div class="bg-slate-50 p-2 border-t border-slate-300 flex gap-2">
+          <select id="purAddItemSelect" class="flex-grow text-sm font-bold bg-white border border-slate-300 rounded-lg p-1.5">
+            <option value="">-- اختر منتجاً لإضافته --</option>
+          </select>
+          <button type="button" onclick="addPurchaseItemRow()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-plus"></i> إضافة</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 mt-3 bg-amber-50 p-3 rounded-xl border border-amber-200">
+        <div>
+          <label class="block mb-1 text-amber-800">إجمالي الفاتورة (ل.س.ج):</label>
+          <input type="number" step="any" id="purTotalAmount" readonly class="w-full border border-amber-300 bg-white rounded-xl p-2.5 font-bold text-amber-900">
+        </div>
+        <div>
+          <label class="block mb-1 text-emerald-700">المدفوع (ل.س.ج):</label>
+          <input type="number" step="any" id="purPaidAmount" oninput="updatePurchaseCalc()" placeholder="0" class="w-full border border-emerald-300 bg-white rounded-xl p-2.5 font-bold">
+        </div>
+      </div>
       <div id="purDebtAfterInfo" class="text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 rounded-xl p-2.5">المتبقي (يُضاف إلى دين الشركة): 0 ل.س.ج</div>
     </div>
 
     <div class="flex gap-2 pt-2">
-      <button onclick="savePurchase()" class="flex-1 bg-ashour text-white py-2.5 rounded-xl font-bold text-sm">حفظ الفاتورة</button>
+      <button onclick="savePurchase()" class="flex-1 bg-ashour text-white py-2.5 rounded-xl font-bold text-sm">حفظ الفاتورة وتحديث المخزون</button>
       <button onclick="closeModal('purchaseModal')" class="bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl font-bold text-sm">إلغاء</button>
     </div>
   </div>
@@ -1397,7 +1378,7 @@ tailwind.config = {
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-  import { getFirestore, doc, setDoc, getDoc, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyDrP28cCIUEijbGkUqkz-OtUFrLlvLsmeY",
@@ -1419,6 +1400,8 @@ tailwind.config = {
     window.firebaseDoc = doc;
     window.firebaseSetDoc = setDoc;
     window.firebaseGetDoc = getDoc;
+    window.firebaseCollection = collection;
+    window.firebaseOnSnapshot = onSnapshot;
     enableIndexedDbPersistence(window.firebaseDB).catch(() => {});
   } catch (_) {}
 </script>
