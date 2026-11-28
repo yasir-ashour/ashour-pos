@@ -12,6 +12,7 @@
         state.pinAttempts = 0;
         state.pinLockUntil = 0;
         state.pinLength = 4;
+        state.pinChangedByUser = false;
         const afterSave = () => {
           if (typeof Swal !== 'undefined') {
             Swal.fire({
@@ -277,10 +278,10 @@
           const incoming = JSON.parse(json);
           if (!Array.isArray(incoming.products)) throw new Error('ملف غير صالح');
           if (!confirm('ستُستبدل البيانات الحالية. متابعة؟')) return;
-          const keepPin = state.pinHash, keepSalt = state.pinSalt, keepLen = state.pinLength;
+          const keepPin = state.pinHash, keepSalt = state.pinSalt, keepLen = state.pinLength, keepChanged = state.pinChangedByUser;
           state = Object.assign(defaultState(), incoming);
-          ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','purchases','companyPayments','personDebts','orders','stockMovements','tombstones','trash'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
-          state.pinHash = keepPin; state.pinSalt = keepSalt; state.pinLength = keepLen || 4;
+          ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','purchases','companyPayments','personDebts','orders','stockMovements','tombstones','trash','refunds','dailyCloses'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
+          state.pinHash = keepPin; state.pinSalt = keepSalt; state.pinLength = keepLen || 4; state.pinChangedByUser = keepChanged;
           if (typeof saveToStorage === 'function') await saveToStorage();
           if (typeof renderAll === 'function') renderAll();
           alert('✅ تمت الاستعادة'); location.reload();
