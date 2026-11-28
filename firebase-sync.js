@@ -1,4 +1,4 @@
-// firebase-sync.js — المزامنة السحابية مع قائمة انتظار تلقائية عند انقطاع الإنترنت
+/* firebase-sync.js — مزامنة سحابية مع طابور تلقائي عند انقطاع الإنترنت */
 const FireSync = {
   currentUser: null,
   _isSyncing: false,
@@ -39,22 +39,21 @@ const FireSync = {
 
     const arrayKeys = [
       'products', 'clients', 'invoices', 'expenses', 'payments', 'returns',
-      'directSales', 'noInvoiceItems', 'companies', 'purchases', 'companyPayments', 'personDebts', 'orders'
+      'directSales', 'noInvoiceItems', 'companies', 'purchases',
+      'companyPayments', 'personDebts', 'orders', 'refunds', 'dailyCloses'
     ];
-
     arrayKeys.forEach((key) => {
       merged[key] = this._mergeById(localState[key], cloudData[key]);
     });
 
     if (Array.isArray(localState.auditLog) || Array.isArray(cloudData.auditLog)) {
-      const seenTs = new Set();
+      const seen = new Set();
       merged.auditLog = [...(cloudData.auditLog || []), ...(localState.auditLog || [])]
         .filter((entry) => {
           if (!entry) return false;
           const k = `${entry.ts || ''}_${entry.type || ''}_${entry.details || ''}`;
-          if (seenTs.has(k)) return false;
-          seenTs.add(k);
-          return true;
+          if (seen.has(k)) return false;
+          seen.add(k); return true;
         })
         .sort((a, b) => (b.ts || 0) - (a.ts || 0))
         .slice(0, 500);
@@ -68,7 +67,6 @@ const FireSync = {
     merged.clients.forEach((c) => {
       if (!c.customPrices || typeof c.customPrices !== 'object') c.customPrices = {};
     });
-
     merged.products.forEach((p) => {
       if (p.stock == null) p.stock = 0;
     });
@@ -79,16 +77,12 @@ const FireSync = {
       Number(cloudData.lastUpdated) || 0,
       Date.now()
     );
-
     return merged;
   },
 
   init() {
     const auth = window.firebaseAuth;
-    if (!auth) {
-      setTimeout(() => this.init(), 500);
-      return;
-    }
+    if (!auth) { setTimeout(() => this.init(), 500); return; }
     if (this._initialized) return;
     this._initialized = true;
 
@@ -112,17 +106,12 @@ const FireSync = {
       this._updateLoginUI(this.currentUser);
       if (this.currentUser && typeof state !== 'undefined') {
         const ok = await this.saveToCloud(state);
-        if (ok && typeof toast === 'function') {
-          toast('تمت مزامنة البيانات بعد عودة الاتصال', 'success');
-        }
+        if (ok && typeof toast === 'function') toast('تمت المزامنة بعد عودة الاتصال', 'success');
       }
     });
-
     window.addEventListener('offline', () => {
       this._updateLoginUI(this.currentUser);
-      if (typeof toast === 'function') {
-        toast('وضع عدم الاتصال: العمل مستمر محلياً 100%', 'info');
-      }
+      if (typeof toast === 'function') toast('وضع عدم الاتصال: العمل محلي 100%', 'info');
     });
   },
 
@@ -134,10 +123,8 @@ const FireSync = {
     const emailEl = document.getElementById('settingsSyncEmail');
     const headerStatus = document.getElementById('syncStatus');
 
-    if (!isOnline) {
-      if (headerStatus) {
-        headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين (محلي 100%)`;
-      }
+    if (!isOnline && headerStatus) {
+      headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين (محلي 100%)`;
     }
 
     if (user) {
@@ -147,15 +134,10 @@ const FireSync = {
         btn.classList.add('bg-rose-50', 'text-rose-700', 'border-rose-300', 'hover:bg-rose-100');
       }
       if (statusEl) {
-        if (!isOnline) {
-          statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-cloud-slash"></i> غير متصل (بانتظار المزامنة)</span>`;
-        } else if (this._isSyncing) {
-          statusEl.innerHTML = `<span class="text-blue-600 font-bold"><i class="fa-solid fa-rotate fa-spin"></i> جاري المزامنة...</span>`;
-        } else if (this._hasPendingUpload) {
-          statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-clock"></i> بانتظار إرسال التعديلات</span>`;
-        } else {
-          statusEl.innerHTML = `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-cloud"></i> متزامن</span>`;
-        }
+        if (!isOnline) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-cloud-slash"></i> غير متصل (بانتظار المزامنة)</span>`;
+        else if (this._isSyncing) statusEl.innerHTML = `<span class="text-blue-600 font-bold"><i class="fa-solid fa-rotate fa-spin"></i> جاري المزامنة...</span>`;
+        else if (this._hasPendingUpload) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-clock"></i> بانتظار الإرسال</span>`;
+        else statusEl.innerHTML = `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-cloud"></i> متزامن</span>`;
       }
       if (emailEl) emailEl.textContent = user.email || '';
       if (headerStatus && isOnline) {
@@ -170,7 +152,7 @@ const FireSync = {
         btn.classList.remove('bg-rose-50', 'text-rose-700', 'border-rose-300', 'hover:bg-rose-100');
       }
       if (statusEl) statusEl.innerHTML = `<span class="text-slate-500"><i class="fa-solid fa-cloud-slash"></i> غير متزامن</span>`;
-      if (emailEl) emailEl.textContent = 'سجّل الدخول لمزامنة بياناتك على كل الأجهزة (يعمل أيضاً بدون نت)';
+      if (emailEl) emailEl.textContent = 'سجّل الدخول لمزامنة بياناتك (يعمل أيضاً بدون نت)';
       if (headerStatus && isOnline) {
         headerStatus.innerHTML = `<i class="fa-solid fa-hard-drive text-emerald-300"></i> تخزين محلي جاهز`;
       }
@@ -179,11 +161,11 @@ const FireSync = {
 
   async login() {
     if (!navigator.onLine) {
-      if (typeof Swal !== 'undefined') Swal.fire('لا يوجد إنترنت', 'تسجيل الدخول لـ Google يحتاج اتصالاً بالإنترنت، بينما العمل اليومي يعمل بالكامل بدون نت.', 'info');
+      if (typeof Swal !== 'undefined') Swal.fire('لا يوجد إنترنت', 'تسجيل الدخول لـ Google يحتاج اتصالاً. العمل اليومي يعمل بالكامل بدون نت.', 'info');
       return;
     }
     if (!window.firebaseAuth || !window.firebaseSignIn) {
-      if (typeof Swal !== 'undefined') Swal.fire('تنبيه', 'خدمات السحابة غير مجهزة حالياً. بياناتك محفوظة محلياً.', 'info');
+      if (typeof Swal !== 'undefined') Swal.fire('تنبيه', 'خدمات السحابة غير مجهزة. بياناتك محفوظة محلياً.', 'info');
       return;
     }
     try {
@@ -192,11 +174,11 @@ const FireSync = {
       console.error('Login failed:', error);
       if (typeof Swal === 'undefined') return;
       let msg = 'فشل تسجيل الدخول.';
-      if (error.code === 'auth/popup-blocked') msg = 'المتصفح منع النافذة المنبثقة. اسمح بها من إعدادات المتصفح.';
-      else if (error.code === 'auth/unauthorized-domain') msg = `النطاق (${location.hostname}) غير مصرّح به في Firebase. أضفه من Firebase Console → Authentication → Settings → Authorized Domains.`;
+      if (error.code === 'auth/popup-blocked') msg = 'المتصفح منع النافذة. اسمح بها من إعدادات المتصفح.';
+      else if (error.code === 'auth/unauthorized-domain') msg = `النطاق (${location.hostname}) غير مصرّح في Firebase. أضفه من Console → Authentication → Settings → Authorized Domains.`;
       else if (error.code === 'auth/cancelled-popup-request' || error.code === 'auth/popup-closed-by-user') return;
-      else if (error.code === 'auth/network-request-failed') msg = 'تحقق من اتصال الإنترنت.';
-      else if (error.code === 'auth/operation-not-allowed') msg = 'تسجيل الدخول بـ Google غير مفعّل في Firebase Console → Authentication → Sign-in method.';
+      else if (error.code === 'auth/network-request-failed') msg = 'تحقق من الإنترنت.';
+      else if (error.code === 'auth/operation-not-allowed') msg = 'تسجيل الدخول بـ Google غير مفعّل في Firebase Console.';
       Swal.fire('خطأ في تسجيل الدخول', msg, 'error');
     }
   },
@@ -205,26 +187,19 @@ const FireSync = {
     if (!window.firebaseAuth || !window.firebaseSignOut) return;
     try {
       const confirmed = await Swal.fire({
-        title: 'تسجيل خروج؟',
-        text: 'بياناتك ستبقى محفوظة محلياً 100%.',
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonColor: '#d33',
-        cancelButtonColor: '#64748b',
-        confirmButtonText: 'نعم، خروج',
-        cancelButtonText: 'إلغاء'
+        title: 'تسجيل خروج؟', text: 'بياناتك ستبقى محفوظة محلياً 100%.',
+        icon: 'question', showCancelButton: true, confirmButtonColor: '#d33',
+        cancelButtonColor: '#64748b', confirmButtonText: 'نعم، خروج', cancelButtonText: 'إلغاء'
       });
       if (confirmed.isConfirmed) {
         await window.firebaseSignOut(window.firebaseAuth);
         if (typeof toast === 'function') toast('تم تسجيل الخروج', 'success');
       }
-    } catch (e) {}
+    } catch (_) {}
   },
 
   async saveToCloud(data) {
-    if (!this.currentUser || !window.firebaseDB || !window.firebaseDoc || !window.firebaseSetDoc) {
-      return false;
-    }
+    if (!this.currentUser || !window.firebaseDB || !window.firebaseDoc || !window.firebaseSetDoc) return false;
     if (!navigator.onLine) {
       this._hasPendingUpload = true;
       this._pendingSave = data;
@@ -236,10 +211,8 @@ const FireSync = {
       this._hasPendingUpload = true;
       return false;
     }
-
     this._isSyncing = true;
     this._updateLoginUI(this.currentUser);
-
     try {
       const stamp = Date.now();
       const payload = { ...JSON.parse(JSON.stringify(data)), lastUpdated: stamp };
@@ -252,7 +225,6 @@ const FireSync = {
       if (typeof state === 'object' && state) state.lastUpdated = stamp;
       const userDoc = window.firebaseDoc(window.firebaseDB, 'users', this.currentUser.uid, 'store', 'data');
       await window.firebaseSetDoc(userDoc, payload);
-
       this._hasPendingUpload = false;
       this._isSyncing = false;
       this._updateLoginUI(this.currentUser);
@@ -276,7 +248,6 @@ const FireSync = {
     if (!navigator.onLine || !window.firebaseDB || !window.firebaseGetDoc || typeof state === 'undefined') return;
     this._isSyncing = true;
     this._updateLoginUI(this.currentUser);
-
     try {
       const userDoc = window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'data');
       const docSnap = await window.firebaseGetDoc(userDoc);
@@ -289,7 +260,6 @@ const FireSync = {
         if (cloudLastUpdate > localLastUpdate + 1000) {
           state = this._reconcileState(state, cloudData);
           if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
-          if (typeof ensureCookieProducts === 'function') await ensureCookieProducts();
           if (typeof refreshCategoryWidgets === 'function') refreshCategoryWidgets();
           if (typeof initPOSCategories === 'function') initPOSCategories();
           if (typeof renderAll === 'function') renderAll();
