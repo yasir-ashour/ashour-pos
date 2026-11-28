@@ -1,6 +1,5 @@
 /* ==========================================================================
-   app.js — نظام مركز عاشور المحدّث
-   الجزء 1/2
+   app.js — مركز عاشور — الجزء 1/2
    ========================================================================== */
 
 const CURRENCY = 'ل.س.ج';
@@ -44,7 +43,7 @@ function debounce(fn, ms = 200) {
   return function (...args) { clearTimeout(t); t = setTimeout(() => fn.apply(this, args), ms); };
 }
 
-/* ---------- نظام الصوت ---------- */
+/* ---------- الصوت ---------- */
 let audioCtx = null;
 function playSound(type = 'success') {
   try {
@@ -53,8 +52,7 @@ function playSound(type = 'success') {
     const now = audioCtx.currentTime;
     if (type === 'success') {
       [880, 1320].forEach((freq, i) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
+        const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
         osc.connect(gain); gain.connect(audioCtx.destination);
         osc.frequency.value = freq; osc.type = 'sine';
         gain.gain.setValueAtTime(0, now + i * 0.08);
@@ -63,24 +61,21 @@ function playSound(type = 'success') {
         osc.start(now + i * 0.08); osc.stop(now + i * 0.08 + 0.16);
       });
     } else if (type === 'error') {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
       osc.connect(gain); gain.connect(audioCtx.destination);
       osc.frequency.value = 200; osc.type = 'sawtooth';
       gain.gain.setValueAtTime(0.22, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
       osc.start(now); osc.stop(now + 0.3);
     } else if (type === 'scan') {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
       osc.connect(gain); gain.connect(audioCtx.destination);
       osc.frequency.value = 1500; osc.type = 'square';
       gain.gain.setValueAtTime(0.15, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
       osc.start(now); osc.stop(now + 0.08);
     } else if (type === 'add') {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
       osc.connect(gain); gain.connect(audioCtx.destination);
       osc.frequency.value = 660; osc.type = 'triangle';
       gain.gain.setValueAtTime(0.18, now);
@@ -91,7 +86,7 @@ function playSound(type = 'success') {
 }
 window.playSound = playSound;
 
-/* ---------- SweetAlert wrappers ---------- */
+/* ---------- SweetAlert ---------- */
 const warn = (title, text, icon = 'warning') => Swal.fire({ icon, title, text, confirmButtonColor: '#0F5C4E' });
 const toast = (title, icon = 'success') => Swal.fire({ toast: true, position: 'top-end', icon, title, showConfirmButton: false, timer: 1600 });
 
@@ -114,7 +109,7 @@ function defaultState() {
   return {
     pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0,
     pinChangedByUser: false,
-    storeInfo: { name: 'مركز عاشور للتجارة', phone: '0991234567', address: 'السوق المركزي - صالة الجملة' },
+    storeInfo: { name: 'مركز عاشور', phone: '0991234567', address: 'السوق المركزي - صالة الجملة' },
     displayCurrency: 'SYP',
     exchangeRate: 15000,
     printerWidth: 80,
@@ -124,6 +119,7 @@ function defaultState() {
       { id: 'c1', name: 'زبون نقدي مباشر', type: 'retail', phone: '-', address: '-', openingDebt: 0, customPrices: {}, creditLimit: 0 }
     ],
     invoices: [], expenses: [], payments: [], returns: [], directSales: [], noInvoiceItems: [],
+    refunds: [], // NEW: استردادات إلغاء الفواتير المدفوعة
     companies: [], purchases: [], companyPayments: [], personDebts: [],
     orders: [], dailyCloses: [],
     auditLog: [{ ts: Date.now(), date: nowStr(), type: 'النظام', details: 'بدء تشغيل النظام', status: 'مكتمل' }],
@@ -170,7 +166,7 @@ async function loadFromStorage() {
     state = defaultState();
     isInitialEmptyStart = true;
   }
-  ['returns', 'directSales', 'noInvoiceItems', 'companies', 'payments', 'expenses', 'invoices', 'products', 'clients', 'purchases', 'companyPayments', 'personDebts', 'orders', 'dailyCloses'].forEach(k => {
+  ['returns', 'directSales', 'noInvoiceItems', 'companies', 'payments', 'expenses', 'invoices', 'products', 'clients', 'purchases', 'companyPayments', 'personDebts', 'orders', 'dailyCloses', 'refunds'].forEach(k => {
     if (!Array.isArray(state[k])) state[k] = [];
   });
   state.clients.forEach(c => {
@@ -193,6 +189,7 @@ async function loadFromStorage() {
   if (!state.pinLength) state.pinLength = 4;
   await AshourDB.save(state);
   applyTheme(state.darkMode);
+  applyPrinterWidth(state.printerWidth);
   startAutoBackup();
 }
 
@@ -235,9 +232,22 @@ function pressPin(n) {
   }
 }
 function clearPin() { enteredPin = ''; updatePinDots(); }
+
+/* FIXED: نقاط ديناميكية 4-6 */
 function updatePinDots() {
-  document.querySelectorAll('.pin-dot').forEach((d, i) => {
-    d.classList.toggle('bg-ashour', i < enteredPin.length);
+  const container = $('pinDots');
+  if (!container) return;
+  const targetLen = state.pinLength || 4;
+  if (container.children.length !== targetLen) {
+    container.innerHTML = '';
+    for (let i = 0; i < targetLen; i++) {
+      const d = document.createElement('div');
+      d.className = 'pin-dot';
+      container.appendChild(d);
+    }
+  }
+  container.querySelectorAll('.pin-dot').forEach((d, i) => {
+    d.classList.toggle('filled', i < enteredPin.length);
     d.classList.remove('bg-rose-500', 'border-rose-500');
   });
 }
@@ -249,9 +259,7 @@ async function submitPin() {
     const secs = Math.ceil((state.pinLockUntil - Date.now()) / 1000);
     errEl.textContent = `محاولات كثيرة. انتظر ${secs} ثانية.`;
     errEl.classList.remove('hidden');
-    clearPin();
-    playSound('error');
-    return;
+    clearPin(); playSound('error'); return;
   }
   const h = await hashPin(enteredPin, state.pinSalt);
   if (h === state.pinHash) {
@@ -260,7 +268,6 @@ async function submitPin() {
     await saveToStorage({ touchTime: false });
     clearPin();
     resetAutoLock();
-    // إجبار تغيير PIN عند أول استخدام (أو إذا كان ما زال افتراضياً)
     if (!state.pinChangedByUser) {
       isInitialEmptyStart = false;
       setTimeout(() => {
@@ -268,16 +275,12 @@ async function submitPin() {
           icon: 'warning',
           title: 'تغيير رمز PIN مطلوب',
           html: 'لأمان حسابك، يجب تغيير الرمز الافتراضي (1234) إلى رمز خاص بك الآن.<br><small class="text-slate-500">لن يمكنك استخدام النظام قبل التغيير.</small>',
-          allowOutsideClick: false,
-          allowEscapeKey: false,
-          showCancelButton: false,
-          confirmButtonColor: '#0F5C4E',
-          confirmButtonText: 'الذهاب لتغيير الرمز'
+          allowOutsideClick: false, allowEscapeKey: false, showCancelButton: false,
+          confirmButtonColor: '#0F5C4E', confirmButtonText: 'الذهاب لتغيير الرمز'
         }).then(() => {
           switchTab('settings');
           setTimeout(() => {
-            const newPin = $('newPinInput');
-            if (newPin) newPin.focus();
+            const newPin = $('newPinInput'); if (newPin) newPin.focus();
             Swal.fire({ icon: 'info', title: 'خطوة أخيرة', text: 'أدخل الرمز الحالي 1234 ثم اختر رقماً جديداً.' });
           }, 300);
         });
@@ -324,7 +327,7 @@ function logAudit(type, details) {
   AshourDB.addAudit(entry);
 }
 
-/* ---------- عملة + وضع ليلي + قائمة الجوال ---------- */
+/* ---------- العملة والوضع الليلي ---------- */
 async function toggleCurrency() {
   state.displayCurrency = state.displayCurrency === 'USD' ? 'SYP' : 'USD';
   const label = state.displayCurrency === 'USD' ? 'USD' : 'ل.س.ج';
@@ -346,8 +349,19 @@ async function toggleDarkMode() {
   toast(state.darkMode ? 'الوضع الليلي مفعّل' : 'الوضع النهاري مفعّل', 'info');
 }
 
-function openMobileMenu() { const p = $('mobileMenuPanel'); if (p) p.classList.add('open'); }
-function closeMobileMenu() { const p = $('mobileMenuPanel'); if (p) p.classList.remove('open'); }
+/* FIXED: القائمة مع backdrop + قفل تمرير */
+function openMobileMenu() {
+  const p = $('mobileMenuPanel'); const b = $('mobileMenuBackdrop');
+  if (p) p.classList.add('open');
+  if (b) b.classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+function closeMobileMenu() {
+  const p = $('mobileMenuPanel'); const b = $('mobileMenuBackdrop');
+  if (p) p.classList.remove('open');
+  if (b) b.classList.remove('open');
+  document.body.style.overflow = '';
+}
 window.openMobileMenu = openMobileMenu;
 window.closeMobileMenu = closeMobileMenu;
 
@@ -400,6 +414,27 @@ function closeModal(id) {
   el.classList.add('hidden'); el.style.display = 'none';
 }
 
+/* ---------- PIN Prompt (NEW: للتأكيد قبل العمليات الخطرة) ---------- */
+async function promptForPin(title = 'أدخل رمز PIN للتأكيد') {
+  const { value: pin } = await Swal.fire({
+    title, input: 'password',
+    inputPlaceholder: '••••',
+    inputAttributes: { maxlength: 6, inputmode: 'numeric' },
+    showCancelButton: true,
+    confirmButtonText: 'تأكيد', cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#0F5C4E',
+    inputValidator: (v) => (!v || !/^\d{4,6}$/.test(v)) ? 'رمز غير صالح (4-6 أرقام)' : null
+  });
+  if (!pin) return false;
+  const h = await hashPin(pin, state.pinSalt);
+  if (h !== state.pinHash) {
+    await warn('خطأ', 'رمز PIN غير صحيح', 'error');
+    return false;
+  }
+  return true;
+}
+
+/* ---------- الفئات ---------- */
 function allCategories() {
   const set = new Set(DEFAULT_CATEGORIES);
   state.products.forEach(p => { if (p.category) set.add(p.category); });
@@ -432,17 +467,18 @@ function selectInvoiceStatus(val, label) {
 }
 
 /* ---------- المخزون ---------- */
+/* FIXED: السماح بالمخزون السالب (لا Math.max) */
 function adjustProductStockDelta(productId, delta) {
   const p = state.products.find(x => x.id === productId);
   if (!p) return;
-  const next = Math.max(0, roundMoney(toNum(p.stock) + toNum(delta)));
+  const next = roundMoney(toNum(p.stock) + toNum(delta));
   setProductStockExact(productId, next);
 }
 
 async function setProductStockExact(productId, newStockVal) {
   const p = state.products.find(x => x.id === productId);
   if (!p) return;
-  const cleanStock = Math.max(0, roundMoney(newStockVal));
+  const cleanStock = roundMoney(newStockVal);
   const prev = toNum(p.stock);
   if (cleanStock === prev) return;
   p.stock = cleanStock;
@@ -511,7 +547,7 @@ function renderInventory() {
       <td class="p-3 text-center">
         <div class="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border">
           <button type="button" onclick="adjustProductStockDelta('${esc(p.id)}', -1)" class="w-8 h-8 bg-white hover:bg-rose-500 hover:text-white rounded-lg text-xs font-bold shadow-sm transition">−</button>
-          <input type="number" step="any" min="0" value="${s}" onchange="setProductStockExact('${esc(p.id)}', this.value)" class="w-16 text-center bg-white border border-slate-300 rounded-lg text-xs font-bold py-1">
+          <input type="number" step="any" value="${s}" onchange="setProductStockExact('${esc(p.id)}', this.value)" class="w-16 text-center bg-white border border-slate-300 rounded-lg text-xs font-bold py-1">
           <button type="button" onclick="adjustProductStockDelta('${esc(p.id)}', 1)" class="w-8 h-8 bg-white hover:bg-ashour hover:text-white rounded-lg text-xs font-bold shadow-sm transition">+</button>
           <button type="button" onclick="adjustProductStockDelta('${esc(p.id)}', 10)" class="bg-emerald-100 hover:bg-emerald-600 hover:text-white text-emerald-800 px-2 py-1 rounded-lg text-[11px] font-bold transition">+10</button>
         </div>
@@ -520,13 +556,15 @@ function renderInventory() {
   }).join('') || `<tr><td colspan="8" class="p-6 text-center text-slate-400 text-sm">لا توجد أصناف مطابقة</td></tr>`;
 }
 
-/* ---------- ديون الزبائن والأسعار ---------- */
+/* ---------- أرصدة الزبائن ---------- */
+/* FIXED: يشمل متبقي البيع السريع */
 function getClientRawBalance(clientId) {
   const c = state.clients.find(x => x.id === clientId);
   if (!c) return 0;
   return roundMoney(
     toNum(c.openingDebt) +
-    sumList(state.invoices.filter(i => i.clientId === clientId && i.status === 'active'), i => i.remaining) -
+    sumList(state.invoices.filter(i => i.clientId === clientId && i.status === 'active'), i => i.remaining) +
+    sumList((state.directSales || []).filter(s => s.clientId === clientId), s => s.remaining) -
     sumList(state.payments.filter(p => p.clientId === clientId), p => p.amount) -
     sumList(state.returns.filter(r => r.clientId === clientId), r => r.amount)
   );
@@ -652,7 +690,7 @@ async function clearAllCustomPrices() {
   toast('سيتم المسح عند الحفظ', 'info');
 }
 
-/* ---------- الكاشير والسلة ---------- */
+/* ---------- الكاشير ---------- */
 function initPOSCategories() {
   const cats = ['الكل', ...allCategories()];
   if (!cats.includes(state.selectedPosCategory)) state.selectedPosCategory = 'الكل';
@@ -1267,9 +1305,6 @@ function updateOrdersBadge() {
   if (pendingCount > 0) { badge.textContent = pendingCount; badge.classList.remove('hidden'); }
   else badge.classList.add('hidden');
 }
-/* ==========================================================================
-   app.js — الجزء 2/2
-   ========================================================================== */
 
 /* ---------- الباركود ---------- */
 let html5QrCode = null;
@@ -1279,8 +1314,7 @@ async function openBarcodeScanner(targetId = 'quickEntryInput') {
   currentScanTarget = targetId;
   await closeBarcodeScanner();
   const modal = $('barcodeScannerModal');
-  modal.classList.remove('hidden');
-  modal.style.display = 'flex';
+  modal.classList.remove('hidden'); modal.style.display = 'flex';
   try {
     html5QrCode = new Html5Qrcode("barcode-reader");
     await html5QrCode.start(
@@ -1318,12 +1352,17 @@ async function closeBarcodeScanner() {
   if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
 }
 
-/* ---------- البيع السريع ---------- */
+/* ---------- البيع السريع (FIXED: مربوط بالزبون + ربح صحيح) ---------- */
 function openDirectSaleModal() {
   $('dsName').value = '';
   $('dsQty').value = '1';
   $('dsPrice').value = '';
   $('dsPaid').value = '';
+  const sel = $('dsClientSelect');
+  if (sel) {
+    sel.innerHTML = state.clients.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    sel.value = 'c1';
+  }
   updateDirectSaleCalc();
   openModal('directSaleModal');
 }
@@ -1336,7 +1375,10 @@ function updateDirectSaleCalc() {
   const paidEntered = parseEnteredSyp($('dsPaid').value, total);
   const change = paidEntered > total ? roundMoney(paidEntered - total) : 0;
   const remaining = paidEntered < total ? roundMoney(total - paidEntered) : 0;
-  $('dsSummaryText').textContent = `الإجمالي: ${fmtCur(total)} • المدفوع: ${fmtCur(paidEntered)} • الباقي: ${fmtCur(change)} • متبقي: ${fmtCur(remaining)}`;
+  const clientId = $('dsClientSelect')?.value || 'c1';
+  let warnText = '';
+  if (remaining > 0 && clientId === 'c1') warnText = ' ⚠️ اختر زبوناً للتسجيل الآجل';
+  $('dsSummaryText').textContent = `الإجمالي: ${fmtCur(total)} • المدفوع: ${fmtCur(paidEntered)} • الباقي: ${fmtCur(change)} • متبقي: ${fmtCur(remaining)}${warnText}`;
 }
 
 async function saveDirectSale() {
@@ -1347,19 +1389,28 @@ async function saveDirectSale() {
   if (!name) return warn('خطأ', 'أدخل اسم الصنف');
   if (price <= 0) return warn('خطأ', 'أدخل سعراً صحيحاً');
 
+  const clientId = $('dsClientSelect')?.value || 'c1';
+  const client = state.clients.find(c => c.id === clientId) || state.clients[0];
+
   const total = calcLineTotal(price, qty);
   const paidEntered = parseEnteredSyp($('dsPaid').value, total);
   const paidRecorded = roundMoney(Math.min(paidEntered, total));
   const remaining = roundMoney(total - paidRecorded);
 
+  if (remaining > 0 && (!client || client.id === 'c1')) {
+    return warn('اختيار الزبون مطلوب', 'لتسجيل بيع سريع آجل، اختر زبوناً مسجلاً.', 'warning');
+  }
+
   const newSale = {
     id: 'QS-' + Date.now(), ts: Date.now(), date: nowStr(),
     name, price, qty, total,
-    paid: paidRecorded, remaining, profit: paidRecorded,
+    clientId: client.id, clientName: client.name,
+    paid: paidRecorded, remaining,
+    profit: roundMoney(total), // FIXED: الربح = قيمة البيع وليس المدفوع
     exchangeRate: getRate()
   };
   state.directSales.push(newSale);
-  logAudit('بيع سريع', `${qty} × ${name} بقيمة ${fmtCur(total)}`);
+  logAudit('بيع سريع', `${qty} × ${name} بقيمة ${fmtCur(total)} — ${client.name}`);
   const ok = await saveToStorage();
   if (!ok) { state.directSales.pop(); return; }
   closeModal('directSaleModal');
@@ -1463,7 +1514,7 @@ async function saveProduct() {
   const barcode = $('prodBarcodeInput').value.trim();
   const name = $('prodNameInput').value.trim();
   const category = $('prodCatInput').value.trim() || 'مواد غذائية';
-  const stock = Math.max(0, roundMoney(toNum($('prodStockInput').value)));
+  const stock = roundMoney(toNum($('prodStockInput').value));
   const lowStockThreshold = Math.max(0, Math.round(toNum($('prodThresholdInput').value)));
   const inputCur = $('prodInputCurrency').value || 'SYP';
 
@@ -1566,7 +1617,6 @@ async function importProductsCSV(ev) {
       const lines = text.split(/\r?\n/).filter(l => l.trim());
       if (lines.length < 2) return warn('ملف فارغ', 'الملف لا يحتوي على بيانات', 'error');
 
-      // الأعمدة المتوقعة: name,sku,barcode,category,stock,cost,retailPrice,wholesalePrice,lowStockThreshold
       const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
       let added = 0, skipped = 0;
       for (let i = 1; i < lines.length; i++) {
@@ -1636,6 +1686,9 @@ async function loadDemoData() {
   playSound('success');
   toast('تم تحميل البيانات التجريبية');
 }
+/* ==========================================================================
+   app.js — مركز عاشور — الجزء 2/2
+   ========================================================================== */
 
 /* ---------- الزبائن ---------- */
 function openClientModal(clientId = null) {
@@ -1664,13 +1717,14 @@ function openClientModal(clientId = null) {
   openModal('clientModal');
 }
 
+/* FIXED: العملة موحّدة للرصيد الافتتاحي والحد الائتماني */
 async function saveClient() {
   const editId = $('clientEditId').value;
   const name = $('clientNameInput').value.trim();
   const phone = $('clientPhoneInput').value.trim() || '-';
   const address = $('clientAddressInput').value.trim() || '-';
-  const openingDebt = roundMoney(toNum($('clientOpeningInput').value));
-  const creditLimit = roundMoney(toNum($('clientCreditLimitInput').value));
+  const openingDebt = parseEnteredSyp($('clientOpeningInput').value, 0);
+  const creditLimit = parseEnteredSyp($('clientCreditLimitInput').value, 0);
   const checkedRadio = document.querySelector('input[name="clientTypeRadio"]:checked');
   const type = checkedRadio ? checkedRadio.value : 'retail';
   if (!name) return warn('خطأ', 'أدخل اسم الزبون');
@@ -1681,7 +1735,7 @@ async function saveClient() {
     if (!c) return;
     previous = { ...c, customPrices: { ...(c.customPrices || {}) } };
     Object.assign(c, { name, type, phone, address, openingDebt, creditLimit });
-    logAudit('تعديل زبون', `${name} (حد ائتماني: ${fmtCur(creditLimit)})`);
+    logAudit('تعديل زبون', name);
   } else {
     state.clients.push({ id: 'c_' + Date.now(), name, type, phone, address, openingDebt, creditLimit, customPrices: {} });
     logAudit('إضافة زبون', name);
@@ -1783,8 +1837,9 @@ function renderLedgerSummary(clientId) {
   const c = state.clients.find(x => x.id === clientId);
   if (!c) return;
   const activeInvs = state.invoices.filter(i => i.clientId === clientId && i.status === 'active');
-  const totalPurchases = sumList(activeInvs, i => i.total);
-  const totalPaid = sumList(activeInvs, i => i.paid) + sumList(state.payments.filter(p => p.clientId === clientId), p => p.amount);
+  const clientDirectSales = (state.directSales || []).filter(s => s.clientId === clientId);
+  const totalPurchases = sumList(activeInvs, i => i.total) + sumList(clientDirectSales, s => s.total);
+  const totalPaid = sumList(activeInvs, i => i.paid) + sumList(clientDirectSales, s => s.paid) + sumList(state.payments.filter(p => p.clientId === clientId), p => p.amount);
   const totalReturns = sumList(state.returns.filter(r => r.clientId === clientId), r => r.amount);
   const rawBal = getClientRawBalance(clientId);
 
@@ -1801,6 +1856,7 @@ function renderLedgerSummary(clientId) {
   const rows = [];
   if (toNum(c.openingDebt) > 0) rows.push({ id: 'op', type: 'opening', ts: 0, label: 'رصيد افتتاحي', debit: toNum(c.openingDebt), credit: 0 });
   activeInvs.forEach(i => rows.push({ id: i.id, type: 'invoice', ts: i.ts, label: `فاتورة ${i.id} — [${i.items.map(it => `${it.qty} × ${it.name} (${fmt(it.price)})`).join(' ، ')}]`, debit: i.total, credit: i.paid }));
+  clientDirectSales.forEach(s => rows.push({ id: s.id, type: 'directSale', ts: s.ts, label: `بيع سريع: ${s.qty} × ${s.name} بسعر ${fmtCur(s.price)}`, debit: s.total, credit: s.paid }));
   state.payments.filter(p => p.clientId === clientId).forEach(p => rows.push({ id: p.id, type: 'payment', ts: p.ts, label: 'تسديد دفعة', debit: 0, credit: p.amount }));
   state.returns.filter(r => r.clientId === clientId).forEach(r => rows.push({ id: r.id, type: 'return', ts: r.ts, label: `مرتجع: ${r.qty} × ${r.productName} بسعر ${fmtCur(r.unitPrice)}`, debit: 0, credit: r.amount }));
 
@@ -1955,8 +2011,7 @@ async function recordDebtPayment() {
   const clientId = state.currentLedgerClientId;
   const c = state.clients.find(x => x.id === clientId);
   if (!c) return;
-  const rawVal = toNum($('payDebtAmount').value);
-  const amount = state.displayCurrency === 'USD' ? usdToSyp(rawVal) : roundMoney(rawVal);
+  const amount = parseEnteredSyp($('payDebtAmount').value, 0);
   if (amount <= 0) return warn('تنبيه', 'أدخل مبلغاً صحيحاً');
 
   const newPay = { id: 'PAY-' + Date.now(), ts: Date.now(), date: nowStr(), clientId, amount, note: '' };
@@ -2204,11 +2259,12 @@ function openCompanyPaymentModal() {
   openModal('companyPaymentModal');
 }
 
+/* FIXED: العملة موحّدة */
 async function recordCompanyPayment() {
   const compId = state.activeCompanyId;
   const comp = state.companies.find(c => c.id === compId);
   if (!comp) return;
-  const amount = roundMoney(toNum($('payCompanyAmount').value));
+  const amount = parseEnteredSyp($('payCompanyAmount').value, 0);
   const notes = $('payCompanyNotes').value.trim();
   if (amount <= 0) return warn('تنبيه', 'أدخل مبلغاً صحيحاً');
   const newPay = { id: 'CPAY-' + Date.now(), ts: Date.now(), date: nowStr(), companyId: compId, amount, notes };
@@ -2275,25 +2331,28 @@ async function quickAddCompanyForPurchase() {
   toast('تمت إضافة الشركة');
 }
 
+/* FIXED: العملة موحّدة */
 function updatePurchaseCalc() {
-  const total = Math.max(0, roundMoney(toNum($('purTotalAmount').value)));
+  const total = parseEnteredSyp($('purTotalAmount').value, 0);
   const paidRaw = $('purPaidAmount').value.trim();
-  const paidEntered = paidRaw === '' ? total : Math.max(0, roundMoney(toNum(paidRaw)));
+  const paidEntered = paidRaw === '' ? total : parseEnteredSyp(paidRaw, total);
   const remaining = Math.max(0, roundMoney(total - paidEntered));
   const infoEl = $('purDebtAfterInfo');
   if (!infoEl) return;
   infoEl.textContent = `المتبقي (يُضاف إلى دين الشركة): ${fmtCur(remaining)}`;
-  infoEl.className = remaining > 0 ? 'text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 rounded-xl p-2.5' : 'text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl p-2.5';
+  infoEl.className = remaining > 0
+    ? 'text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 rounded-xl p-2.5'
+    : 'text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl p-2.5';
 }
 
 async function savePurchase() {
   const compId = $('purCompanySelect').value;
   const comp = state.companies.find(c => c.id === compId);
   if (!comp) return warn('خطأ', 'اختر الشركة');
-  const total = roundMoney(toNum($('purTotalAmount').value));
+  const total = parseEnteredSyp($('purTotalAmount').value, 0);
   if (!(total > 0)) return warn('خطأ', 'أدخل سعر الفاتورة');
   const paidRaw = $('purPaidAmount').value.trim();
-  const paidEntered = paidRaw === '' ? total : Math.max(0, roundMoney(toNum(paidRaw)));
+  const paidEntered = paidRaw === '' ? total : parseEnteredSyp(paidRaw, total);
   const paidRecorded = roundMoney(Math.min(paidEntered, total));
   const remaining = Math.max(0, roundMoney(total - paidRecorded));
   const pur = {
@@ -2302,7 +2361,7 @@ async function savePurchase() {
     total, paid: paidRecorded, remaining, status: 'active'
   };
   state.purchases.push(pur);
-  logAudit('فاتورة شراء', `فاتورة شراء #${pur.id} من ${comp.name} بقيمة ${fmtCur(total)}`);
+  logAudit('فاتورة شراء', `#${pur.id} من ${comp.name} بقيمة ${fmtCur(total)}`);
   const ok = await saveToStorage();
   if (!ok) { state.purchases.pop(); return; }
   closeModal('purchaseModal');
@@ -2396,10 +2455,11 @@ function openPersonDebtModal() {
   openModal('personDebtModal');
 }
 
+/* FIXED: العملة موحّدة */
 async function savePersonDebt() {
   const name = $('debtPersonName').value.trim();
   const phone = $('debtPersonPhone').value.trim() || '-';
-  const amount = roundMoney(toNum($('debtPersonAmount').value));
+  const amount = parseEnteredSyp($('debtPersonAmount').value, 0);
   const notes = $('debtPersonNotes').value.trim() || '-';
   const checked = document.querySelector('input[name="debtTypeRadio"]:checked');
   const type = checked ? checked.value : currentDebtTab;
@@ -2459,8 +2519,8 @@ function renderInvoicesTable() {
     ...state.invoices.map(i => ({ ...i, _kind: 'invoice' })),
     ...state.directSales.map(s => ({
       id: s.id, ts: s.ts, date: s.date,
-      clientId: null, clientName: 'بيع سريع — ' + s.name,
-      paymentType: toNum(s.remaining) > 0 ? 'partial' : 'cash',
+      clientId: s.clientId, clientName: s.clientName ? ('بيع سريع — ' + s.clientName) : ('بيع سريع — ' + s.name),
+      paymentType: toNum(s.remaining) > 0 ? (toNum(s.paid) > 0 ? 'partial' : 'debt') : 'cash',
       total: toNum(s.total), paid: toNum(s.paid),
       remaining: toNum(s.remaining), profit: toNum(s.profit),
       status: 'active', _kind: 'direct'
@@ -2533,30 +2593,60 @@ function viewPastInvoice(invId) {
   if (inv) showReceiptModal(inv);
 }
 
-function cancelInvoice(invId) {
-  Swal.fire({ title: 'إلغاء الفاتورة؟', text: 'سيتم إرجاع الكميات للمخزون وإلغاء تأثير الفاتورة على الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' }).then(async res => {
-    if (!res.isConfirmed) return;
-    const inv = state.invoices.find(i => i.id === invId);
-    if (!inv || inv.status === 'cancelled') return;
-    const prevStatus = inv.status;
-    const prevStockMap = new Map(state.products.map(p => [p.id, toNum(p.stock)]));
-    (inv.items || []).forEach(it => {
-      if (!it.isQuickOnly) {
-        const prod = state.products.find(p => p.id === it.productId);
-        if (prod) prod.stock = roundMoney(toNum(prod.stock) + toNum(it.qty));
-      }
-    });
-    inv.status = 'cancelled';
-    logAudit('إلغاء فاتورة', `فاتورة ${inv.id}`);
-    const ok = await saveToStorage();
-    if (!ok) {
-      inv.status = prevStatus;
-      state.products.forEach(p => { if (prevStockMap.has(p.id)) p.stock = prevStockMap.get(p.id); });
-      return;
-    }
-    renderAll();
-    toast('تم إلغاء الفاتورة وإرجاع المخزون');
+/* FIXED: إلغاء الفاتورة مع PIN + تسجيل استرداد نقدي */
+async function cancelInvoice(invId) {
+  const pinOk = await promptForPin('إلغاء الفاتورة — أدخل رمز PIN');
+  if (!pinOk) return;
+
+  const res = await Swal.fire({
+    title: 'إلغاء الفاتورة؟',
+    html: 'سيتم إرجاع الكميات للمخزون.<br><b>إذا كانت مدفوعة</b> سيُسجَّل استرداد نقدي ويُخصم من الصندوق.',
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#d33', cancelButtonColor: '#3085d6',
+    confirmButtonText: 'نعم، إلغاء', cancelButtonText: 'تراجع'
   });
+  if (!res.isConfirmed) return;
+
+  const inv = state.invoices.find(i => i.id === invId);
+  if (!inv || inv.status === 'cancelled') return;
+
+  const prevStatus = inv.status;
+  const prevStockMap = new Map(state.products.map(p => [p.id, toNum(p.stock)]));
+  const prevRefundsLen = (state.refunds || []).length;
+
+  (inv.items || []).forEach(it => {
+    if (!it.isQuickOnly) {
+      const prod = state.products.find(p => p.id === it.productId);
+      if (prod) prod.stock = roundMoney(toNum(prod.stock) + toNum(it.qty));
+    }
+  });
+
+  inv.status = 'cancelled';
+
+  // FIXED: تسجيل استرداد نقدي إذا كان المبلغ مدفوعاً
+  if (toNum(inv.paid) > 0) {
+    if (!Array.isArray(state.refunds)) state.refunds = [];
+    state.refunds.push({
+      id: 'REF-' + Date.now(),
+      ts: Date.now(),
+      date: nowStr(),
+      type: 'invoice_cancel',
+      invoiceId: inv.id,
+      clientId: inv.clientId,
+      amount: toNum(inv.paid)
+    });
+  }
+
+  logAudit('إلغاء فاتورة', `فاتورة ${inv.id}${toNum(inv.paid) > 0 ? ' — استرداد ' + fmtCur(inv.paid) : ''}`);
+  const ok = await saveToStorage();
+  if (!ok) {
+    inv.status = prevStatus;
+    state.products.forEach(p => { if (prevStockMap.has(p.id)) p.stock = prevStockMap.get(p.id); });
+    if (Array.isArray(state.refunds) && state.refunds.length > prevRefundsLen) state.refunds.length = prevRefundsLen;
+    return;
+  }
+  renderAll();
+  toast('تم إلغاء الفاتورة وإرجاع المخزون');
 }
 
 /* ---------- المصاريف ---------- */
@@ -2571,8 +2661,7 @@ function openExpenseModal() {
 async function saveExpense() {
   const title = $('expTitle').value.trim();
   const category = $('expCategory').value || 'عام';
-  const rawAmt = toNum($('expAmount').value);
-  const amount = state.displayCurrency === 'USD' ? usdToSyp(rawAmt) : roundMoney(rawAmt);
+  const amount = parseEnteredSyp($('expAmount').value, 0);
   const notes = $('expNotes').value.trim();
   if (!title) return warn('خطأ', 'أدخل البند');
   if (!(amount > 0)) return warn('خطأ', 'أدخل مبلغاً صحيحاً');
@@ -2706,7 +2795,7 @@ async function savePrinterWidth() {
 async function saveStoreSettings() {
   const prev = { ...state.storeInfo };
   state.storeInfo = {
-    name: $('setStoreName').value.trim() || 'مركز عاشور للتجارة',
+    name: $('setStoreName').value.trim() || 'مركز عاشور',
     phone: $('setStorePhone').value.trim() || '',
     address: $('setStoreAddress').value.trim() || ''
   };
@@ -2736,15 +2825,22 @@ async function changePinCode() {
   toast('تم تغيير رمز PIN بنجاح');
 }
 
+/* FIXED: PIN + نسخة احتياطية تلقائية قبل التصفير */
 async function resetRecordsKeepProducts() {
+  const pinOk = await promptForPin('تصفير السجلات — أدخل رمز PIN للتأكيد');
+  if (!pinOk) return;
+
+  await AshourDB.saveBackup(state);
+
   const res = await Swal.fire({
     title: 'تصفير السجلات والإبقاء على المنتجات؟',
-    html: 'سيتم حذف <b>الفواتير والمبيعات السريعة والمرتجعات والمصاريف والمشتريات والطلبات والديون</b>، مع <b>الإبقاء على جميع المنتجات</b>.<br><small class="text-slate-500">سيتم أخذ نسخة احتياطية محلية تلقائياً قبل التنفيذ.</small>',
-    icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6',
-    confirmButtonText: 'نعم، صفّر السجلات وأبقِ المنتجات', cancelButtonText: 'إلغاء'
+    html: 'سيتم حذف <b>الفواتير والمبيعات السريعة والمرتجعات والمصاريف والمشتريات والطلبات والديون</b>، مع <b>الإبقاء على جميع المنتجات</b>.<br><small class="text-emerald-600 font-bold">✓ تم حفظ نسخة احتياطية تلقائياً قبل التنفيذ.</small>',
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#d33', cancelButtonColor: '#3085d6',
+    confirmButtonText: 'نعم، صفّر السجلات', cancelButtonText: 'إلغاء'
   });
   if (!res.isConfirmed) return;
-  await AshourDB.saveBackup(state);
+
   state.invoices = [];
   state.expenses = [];
   state.payments = [];
@@ -2756,6 +2852,7 @@ async function resetRecordsKeepProducts() {
   state.personDebts = [];
   state.orders = [];
   state.dailyCloses = [];
+  state.refunds = [];
   state.cart = [];
   state.invoiceCounter = 1000;
   state.clients = [{ id: 'c1', name: 'زبون نقدي مباشر', type: 'retail', phone: '-', address: '-', openingDebt: 0, customPrices: {}, creditLimit: 0 }];
@@ -2767,29 +2864,40 @@ async function resetRecordsKeepProducts() {
   toast('تم تصفير السجلات مع الإبقاء على المنتجات');
 }
 
-/* ---------- إغلاق الصندوق اليومي ---------- */
+/* FIXED: الحساب الصحيح للصندوق */
 function openDailyCloseModal() {
   const today = dayKey(Date.now());
+
   const todayInvs = state.invoices.filter(i => i.status === 'active' && dayKey(i.ts) === today);
   const todayDS = state.directSales.filter(s => dayKey(s.ts) === today);
   const todayExps = state.expenses.filter(e => dayKey(e.ts) === today);
-  const todayReturns = state.returns.filter(r => dayKey(r.ts) === today);
+  const todayPays = (state.payments || []).filter(p => dayKey(p.ts) === today);
+  const todayPurchases = state.purchases.filter(p => p.status === 'active' && dayKey(p.ts) === today);
+  const todayCompPays = (state.companyPayments || []).filter(p => dayKey(p.ts) === today);
+  const todayRefunds = (state.refunds || []).filter(r => dayKey(r.ts) === today);
 
   const cashSales = sumList(todayInvs, i => i.paid) + sumList(todayDS, s => s.paid);
+  const customerPays = sumList(todayPays, p => p.amount);
+  const totalExpenses = sumList(todayExps, e => e.amount);
+  const cashPurchases = sumList(todayPurchases, p => p.paid);
+  const supplierPays = sumList(todayCompPays, p => p.amount);
+  const invoiceRefunds = sumList(todayRefunds, r => r.amount);
+
+  const expectedCash = roundMoney(cashSales + customerPays - totalExpenses - cashPurchases - supplierPays - invoiceRefunds);
   const creditSales = sumList(todayInvs, i => i.remaining) + sumList(todayDS, s => s.remaining);
   const totalSales = sumList(todayInvs, i => i.total) + sumList(todayDS, s => s.total);
-  const totalExpenses = sumList(todayExps, e => e.amount);
-  const totalReturns = sumList(todayReturns, r => r.amount);
-  const expectedCash = roundMoney(cashSales - totalExpenses - totalReturns);
 
   $('dailyCloseDate').textContent = 'اليوم: ' + new Date().toLocaleDateString('ar-SY');
   $('dailyCloseSummary').innerHTML = `
     <div class="flex justify-between bg-slate-50 border rounded-lg p-2"><span>عدد الفواتير:</span><span class="font-bold">${fmt(todayInvs.length + todayDS.length)}</span></div>
     <div class="flex justify-between bg-slate-50 border rounded-lg p-2"><span>إجمالي المبيعات:</span><span class="font-bold text-ashour">${fmtCur(totalSales)}</span></div>
-    <div class="flex justify-between bg-emerald-50 border border-emerald-200 rounded-lg p-2"><span>نقدي (مدفوع):</span><span class="font-bold text-emerald-700">${fmtCur(cashSales)}</span></div>
-    <div class="flex justify-between bg-rose-50 border border-rose-200 rounded-lg p-2"><span>آجل (دين):</span><span class="font-bold text-rose-700">${fmtCur(creditSales)}</span></div>
-    <div class="flex justify-between bg-purple-50 border border-purple-200 rounded-lg p-2"><span>مصاريف اليوم:</span><span class="font-bold text-purple-700">${fmtCur(totalExpenses)}</span></div>
-    <div class="flex justify-between bg-amber-50 border border-amber-200 rounded-lg p-2"><span>مرتجعات:</span><span class="font-bold text-amber-700">${fmtCur(totalReturns)}</span></div>
+    <div class="flex justify-between bg-emerald-50 border border-emerald-200 rounded-lg p-2"><span>+ نقد مبيعات:</span><span class="font-bold text-emerald-700">${fmtCur(cashSales)}</span></div>
+    <div class="flex justify-between bg-emerald-50 border border-emerald-200 rounded-lg p-2"><span>+ تسديد زبائن:</span><span class="font-bold text-emerald-700">${fmtCur(customerPays)}</span></div>
+    <div class="flex justify-between bg-rose-50 border border-rose-200 rounded-lg p-2"><span>− مصاريف:</span><span class="font-bold text-rose-700">${fmtCur(totalExpenses)}</span></div>
+    <div class="flex justify-between bg-rose-50 border border-rose-200 rounded-lg p-2"><span>− مشتريات نقدية:</span><span class="font-bold text-rose-700">${fmtCur(cashPurchases)}</span></div>
+    <div class="flex justify-between bg-rose-50 border border-rose-200 rounded-lg p-2"><span>− دفعات موردين:</span><span class="font-bold text-rose-700">${fmtCur(supplierPays)}</span></div>
+    <div class="flex justify-between bg-rose-50 border border-rose-200 rounded-lg p-2"><span>− استردادات إلغاء:</span><span class="font-bold text-rose-700">${fmtCur(invoiceRefunds)}</span></div>
+    <div class="flex justify-between bg-slate-100 border rounded-lg p-2 text-xs"><span>آجل اليوم (لا يمس الصندوق):</span><span class="font-bold">${fmtCur(creditSales)}</span></div>
     <div class="flex justify-between bg-emerald-100 border-2 border-emerald-400 rounded-lg p-2 text-base"><span>النقدية المتوقعة:</span><span class="font-bold text-emerald-800">${fmtCur(expectedCash)}</span></div>
   `;
   $('dailyCloseActualCash').value = '';
@@ -2806,22 +2914,31 @@ async function saveDailyClose() {
   const todayInvs = state.invoices.filter(i => i.status === 'active' && dayKey(i.ts) === today);
   const todayDS = state.directSales.filter(s => dayKey(s.ts) === today);
   const todayExps = state.expenses.filter(e => dayKey(e.ts) === today);
-  const todayReturns = state.returns.filter(r => dayKey(r.ts) === today);
+  const todayPays = (state.payments || []).filter(p => dayKey(p.ts) === today);
+  const todayPurchases = state.purchases.filter(p => p.status === 'active' && dayKey(p.ts) === today);
+  const todayCompPays = (state.companyPayments || []).filter(p => dayKey(p.ts) === today);
+  const todayRefunds = (state.refunds || []).filter(r => dayKey(r.ts) === today);
+
   const cashSales = sumList(todayInvs, i => i.paid) + sumList(todayDS, s => s.paid);
+  const customerPays = sumList(todayPays, p => p.amount);
+  const totalExpenses = sumList(todayExps, e => e.amount);
+  const cashPurchases = sumList(todayPurchases, p => p.paid);
+  const supplierPays = sumList(todayCompPays, p => p.amount);
+  const invoiceRefunds = sumList(todayRefunds, r => r.amount);
+
+  const expectedCash = roundMoney(cashSales + customerPays - totalExpenses - cashPurchases - supplierPays - invoiceRefunds);
   const creditSales = sumList(todayInvs, i => i.remaining) + sumList(todayDS, s => s.remaining);
   const totalSales = sumList(todayInvs, i => i.total) + sumList(todayDS, s => s.total);
-  const totalExpenses = sumList(todayExps, e => e.amount);
-  const totalReturns = sumList(todayReturns, r => r.amount);
-  const expectedCash = roundMoney(cashSales - totalExpenses - totalReturns);
   const diff = roundMoney(actualCash - expectedCash);
 
   const closeObj = {
     id: 'CLOSE-' + Date.now(), ts: Date.now(), date: nowStr(), dayKey: today,
-    totalSales, cashSales, creditSales, totalExpenses, totalReturns,
+    totalSales, cashSales, customerPays, creditSales,
+    totalExpenses, cashPurchases, supplierPays, invoiceRefunds,
     expectedCash, actualCash, diff, notes
   };
   state.dailyCloses.push(closeObj);
-  logAudit('إغلاق الصندوق', `النقدية المتوقعة ${fmtCur(expectedCash)} • الفعلية ${fmtCur(actualCash)} • الفرق ${fmtCur(diff)}`);
+  logAudit('إغلاق الصندوق', `متوقع ${fmtCur(expectedCash)} • فعلي ${fmtCur(actualCash)} • فرق ${fmtCur(diff)}`);
   const ok = await saveToStorage();
   if (!ok) { state.dailyCloses.pop(); return; }
   closeModal('dailyCloseModal');
@@ -2829,7 +2946,7 @@ async function saveDailyClose() {
   Swal.fire({
     icon: diff === 0 ? 'success' : (Math.abs(diff) < expectedCash * 0.05 ? 'info' : 'warning'),
     title: 'تم إغلاق الصندوق',
-    html: `النقدية المتوقعة: <b>${fmtCur(expectedCash)}</b><br>النقدية الفعلية: <b>${fmtCur(actualCash)}</b><br>الفرق: <b class="${diff === 0 ? 'text-emerald-700' : (diff > 0 ? 'text-blue-700' : 'text-rose-700')}">${fmtCur(diff)}</b>`,
+    html: `المتوقع: <b>${fmtCur(expectedCash)}</b><br>الفعلي: <b>${fmtCur(actualCash)}</b><br>الفرق: <b class="${diff === 0 ? 'text-emerald-700' : (diff > 0 ? 'text-blue-700' : 'text-rose-700')}">${fmtCur(diff)}</b>`,
     confirmButtonColor: '#0F5C4E'
   });
 }
@@ -2843,10 +2960,13 @@ function viewLastDailyClose() {
     html: `
       <div class="text-right space-y-1 text-sm font-bold">
         <div>إجمالي المبيعات: <b>${fmtCur(last.totalSales)}</b></div>
-        <div>نقدي: <b class="text-emerald-700">${fmtCur(last.cashSales)}</b></div>
+        <div>نقد مبيعات: <b class="text-emerald-700">${fmtCur(last.cashSales)}</b></div>
+        <div>تسديد زبائن: <b class="text-emerald-700">${fmtCur(last.customerPays || 0)}</b></div>
         <div>آجل: <b class="text-rose-700">${fmtCur(last.creditSales)}</b></div>
         <div>مصاريف: <b>${fmtCur(last.totalExpenses)}</b></div>
-        <div>مرتجعات: <b>${fmtCur(last.totalReturns)}</b></div>
+        <div>مشتريات نقدية: <b>${fmtCur(last.cashPurchases || 0)}</b></div>
+        <div>دفعات موردين: <b>${fmtCur(last.supplierPays || 0)}</b></div>
+        <div>استردادات إلغاء: <b>${fmtCur(last.invoiceRefunds || 0)}</b></div>
         <div class="border-t pt-1">النقدية المتوقعة: <b>${fmtCur(last.expectedCash)}</b></div>
         <div>النقدية الفعلية: <b>${fmtCur(last.actualCash)}</b></div>
         <div>الفرق: <b class="${last.diff === 0 ? 'text-emerald-700' : 'text-rose-700'}">${fmtCur(last.diff)}</b></div>
@@ -2939,6 +3059,7 @@ function shareReceiptWhatsApp() {
   window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
 }
 
+/* ---------- النسخ الاحتياطي ---------- */
 function exportDataBackup() {
   const exportObj = { ...state };
   delete exportObj.pinHash;
@@ -2958,6 +3079,7 @@ function triggerImportBackup() {
   inp.click();
 }
 
+/* FIXED: PIN + نسخة احتياطية قبل الاستعادة */
 function importDataBackup(ev) {
   const file = ev.target.files?.[0];
   if (!file) return;
@@ -2968,14 +3090,27 @@ function importDataBackup(ev) {
       if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.products)) {
         return warn('ملف غير صالح', 'تأكد من اختيار ملف نسخة احتياطية صحيح', 'error');
       }
+
+      const pinOk = await promptForPin('استعادة نسخة احتياطية — أدخل رمز PIN');
+      if (!pinOk) return;
+
       await AshourDB.saveBackup(state);
+
       const keepPinHash = state.pinHash;
       const keepPinSalt = state.pinSalt;
       const keepPinLen = state.pinLength;
+      const keepChanged = state.pinChangedByUser;
+
       state = deepMerge(defaultState(), parsed);
       state.pinHash = keepPinHash;
       state.pinSalt = keepPinSalt;
       state.pinLength = keepPinLen;
+      state.pinChangedByUser = keepChanged;
+
+      ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','purchases','companyPayments','personDebts','orders','dailyCloses','refunds'].forEach(k => {
+        if (!Array.isArray(state[k])) state[k] = [];
+      });
+
       await saveToStorage();
       refreshCategoryWidgets();
       applyTheme(state.darkMode);
@@ -2983,7 +3118,7 @@ function importDataBackup(ev) {
       renderAll();
       toast('تمت استعادة النسخة الاحتياطية');
     } catch (_) {
-      warn('خطأ في القراءة', 'تعذر قراءة ملف النسخة الاحتياطية', 'error');
+      warn('خطأ في القراءة', 'تعذر قراءة الملف', 'error');
     }
   };
   reader.readAsText(file);
@@ -3021,6 +3156,41 @@ async function testStorageCapacity() {
   }
 }
 
+/* ---------- التخزين الدائم + تذكير النسخ ---------- */
+async function requestPersistentStorage() {
+  try {
+    if (navigator.storage && navigator.storage.persist) {
+      const granted = await navigator.storage.persist();
+      if (granted) { console.log('✓ تم منح التخزين الدائم'); return true; }
+      const est = await navigator.storage.estimate();
+      if (est && est.quota > 500 * 1024 * 1024) { console.log('✓ مساحة كبيرة متاحة'); return true; }
+    }
+  } catch (_) {}
+  return false;
+}
+
+function scheduleWeeklyBackupReminder() {
+  const lastReminder = parseInt(localStorage.getItem('ashour_last_backup_reminder') || '0', 10);
+  const weekMs = 7 * 24 * 60 * 60 * 1000;
+  if (Date.now() - lastReminder < weekMs) return;
+
+  setTimeout(() => {
+    Swal.fire({
+      icon: 'info',
+      title: 'تذكير: نسخة احتياطية أسبوعية',
+      html: 'يُنصح بأخذ نسخة احتياطية من بياناتك مرة أسبوعياً على الأقل.<br><small class="text-slate-500">الإعدادات → النسخ الاحتياطي</small>',
+      showCancelButton: true,
+      confirmButtonText: 'أخذ نسخة الآن',
+      cancelButtonText: 'لاحقاً',
+      confirmButtonColor: '#0F5C4E',
+      cancelButtonColor: '#64748b'
+    }).then(r => {
+      if (r.isConfirmed) { if (typeof exportDataBackup === 'function') exportDataBackup(); }
+      localStorage.setItem('ashour_last_backup_reminder', String(Date.now()));
+    });
+  }, 12000);
+}
+
 /* ---------- Render All + Initialization ---------- */
 function renderAll() {
   if ($('headerStoreName')) $('headerStoreName').textContent = state.storeInfo.name;
@@ -3048,7 +3218,10 @@ function renderAll() {
 
 document.addEventListener('DOMContentLoaded', async () => {
   await loadFromStorage();
+  updatePinDots();
   refreshCategoryWidgets();
   setReportRange(30);
   renderAll();
+  requestPersistentStorage();
+  scheduleWeeklyBackupReminder();
 });
