@@ -1,5 +1,5 @@
 /* ==========================================================================
-   app.js — مركز عاشور — الجزء 1/2
+   app.js — مركز عاشور — الجزء 1/2 (التصميم الجديد + فاتورة الشراء بالأصناف)
    ========================================================================== */
 
 const CURRENCY = 'ل.س.ج';
@@ -105,6 +105,9 @@ let isCheckoutSubmitting = false;
 let currentDebtTab = 'take';
 let isInitialEmptyStart = false;
 
+// ذاكرة مؤقتة لأصناف فاتورة الشراء
+let tempPurchaseItems = [];
+
 function defaultState() {
   return {
     pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0,
@@ -119,7 +122,7 @@ function defaultState() {
       { id: 'c1', name: 'زبون نقدي مباشر', type: 'retail', phone: '-', address: '-', openingDebt: 0, customPrices: {}, creditLimit: 0 }
     ],
     invoices: [], expenses: [], payments: [], returns: [], directSales: [], noInvoiceItems: [],
-    refunds: [], // NEW: استردادات إلغاء الفواتير المدفوعة
+    refunds: [], // استردادات إلغاء الفواتير
     companies: [], purchases: [], companyPayments: [], personDebts: [],
     orders: [], dailyCloses: [],
     auditLog: [{ ts: Date.now(), date: nowStr(), type: 'النظام', details: 'بدء تشغيل النظام', status: 'مكتمل' }],
@@ -131,6 +134,7 @@ function defaultState() {
     currentReceiptInv: null,
     activeCompanyId: null,
     customPricesEditing: null,
+    syncedInvoices: [], // للفواتير التي تمت مزامنتها
     lastUpdated: 0
   };
 }
@@ -166,7 +170,7 @@ async function loadFromStorage() {
     state = defaultState();
     isInitialEmptyStart = true;
   }
-  ['returns', 'directSales', 'noInvoiceItems', 'companies', 'payments', 'expenses', 'invoices', 'products', 'clients', 'purchases', 'companyPayments', 'personDebts', 'orders', 'dailyCloses', 'refunds'].forEach(k => {
+  ['returns', 'directSales', 'noInvoiceItems', 'companies', 'payments', 'expenses', 'invoices', 'products', 'clients', 'purchases', 'companyPayments', 'personDebts', 'orders', 'dailyCloses', 'refunds', 'syncedInvoices'].forEach(k => {
     if (!Array.isArray(state[k])) state[k] = [];
   });
   state.clients.forEach(c => {
@@ -233,7 +237,6 @@ function pressPin(n) {
 }
 function clearPin() { enteredPin = ''; updatePinDots(); }
 
-/* FIXED: نقاط ديناميكية 4-6 */
 function updatePinDots() {
   const container = $('pinDots');
   if (!container) return;
@@ -349,7 +352,7 @@ async function toggleDarkMode() {
   toast(state.darkMode ? 'الوضع الليلي مفعّل' : 'الوضع النهاري مفعّل', 'info');
 }
 
-/* FIXED: القائمة مع backdrop + قفل تمرير */
+/* ---------- القائمة والتبويبات ---------- */
 function openMobileMenu() {
   const p = $('mobileMenuPanel'); const b = $('mobileMenuBackdrop');
   if (p) p.classList.add('open');
@@ -365,7 +368,18 @@ function closeMobileMenu() {
 window.openMobileMenu = openMobileMenu;
 window.closeMobileMenu = closeMobileMenu;
 
-/* ---------- Dropdowns & Tabs ---------- */
+// دالة طي قائمة الفئات في الكاشير
+function togglePosCategories() {
+  const layout = document.querySelector('.pos-layout');
+  if (!layout) return;
+  const isCollapsed = layout.classList.toggle('categories-collapsed');
+  const icon = document.getElementById('toggleCatIcon');
+  if (icon) {
+    icon.className = isCollapsed ? 'fa-solid fa-chevron-left text-xs' : 'fa-solid fa-chevron-right text-xs';
+  }
+}
+window.togglePosCategories = togglePosCategories;
+
 function closeAllDropdowns() { document.querySelectorAll('.dropdown-panel').forEach(el => el.classList.add('hidden')); }
 function toggleDropdown(id) {
   const target = $(id); if (!target) return;
@@ -383,6 +397,7 @@ function switchTab(tabId) {
   document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('bg-white/20', 'active'));
   const btn = $('tab-' + tabId);
   if (btn) btn.classList.add('bg-white/20', 'active');
+  
   if (tabId === 'settings') { loadStoreInfoToSettings(); refreshStorageStatus(); if (window.FireSync) window.FireSync._updateLoginUI(window.FireSync.currentUser); }
   if (tabId === 'reports') renderReports();
   if (tabId === 'purchases') renderPurchases();
@@ -414,7 +429,7 @@ function closeModal(id) {
   el.classList.add('hidden'); el.style.display = 'none';
 }
 
-/* ---------- PIN Prompt (NEW: للتأكيد قبل العمليات الخطرة) ---------- */
+/* ---------- PIN Prompt (للتأكيد قبل العمليات الخطرة) ---------- */
 async function promptForPin(title = 'أدخل رمز PIN للتأكيد') {
   const { value: pin } = await Swal.fire({
     title, input: 'password',
@@ -467,7 +482,6 @@ function selectInvoiceStatus(val, label) {
 }
 
 /* ---------- المخزون ---------- */
-/* FIXED: السماح بالمخزون السالب (لا Math.max) */
 function adjustProductStockDelta(productId, delta) {
   const p = state.products.find(x => x.id === productId);
   if (!p) return;
@@ -557,7 +571,6 @@ function renderInventory() {
 }
 
 /* ---------- أرصدة الزبائن ---------- */
-/* FIXED: يشمل متبقي البيع السريع */
 function getClientRawBalance(clientId) {
   const c = state.clients.find(x => x.id === clientId);
   if (!c) return 0;
@@ -690,7 +703,7 @@ async function clearAllCustomPrices() {
   toast('سيتم المسح عند الحفظ', 'info');
 }
 
-/* ---------- الكاشير ---------- */
+/* ---------- الكاشير والسلة ---------- */
 function initPOSCategories() {
   const cats = ['الكل', ...allCategories()];
   if (!cats.includes(state.selectedPosCategory)) state.selectedPosCategory = 'الكل';
@@ -1352,7 +1365,7 @@ async function closeBarcodeScanner() {
   if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
 }
 
-/* ---------- البيع السريع (FIXED: مربوط بالزبون + ربح صحيح) ---------- */
+/* ---------- البيع السريع ---------- */
 function openDirectSaleModal() {
   $('dsName').value = '';
   $('dsQty').value = '1';
@@ -1406,7 +1419,7 @@ async function saveDirectSale() {
     name, price, qty, total,
     clientId: client.id, clientName: client.name,
     paid: paidRecorded, remaining,
-    profit: roundMoney(total), // FIXED: الربح = قيمة البيع وليس المدفوع
+    profit: roundMoney(total), // الربح هنا هو كامل المبلغ لعدم وجود تكلفة مسجلة
     exchangeRate: getRate()
   };
   state.directSales.push(newSale);
@@ -1687,7 +1700,7 @@ async function loadDemoData() {
   toast('تم تحميل البيانات التجريبية');
 }
 /* ==========================================================================
-   app.js — مركز عاشور — الجزء 2/2
+   app.js — مركز عاشور — الجزء 2/2 (فاتورة الشراء بالأصناف + كافة التقارير والإعدادات)
    ========================================================================== */
 
 /* ---------- الزبائن ---------- */
@@ -1717,7 +1730,6 @@ function openClientModal(clientId = null) {
   openModal('clientModal');
 }
 
-/* FIXED: العملة موحّدة للرصيد الافتتاحي والحد الائتماني */
 async function saveClient() {
   const editId = $('clientEditId').value;
   const name = $('clientNameInput').value.trim();
@@ -2259,7 +2271,6 @@ function openCompanyPaymentModal() {
   openModal('companyPaymentModal');
 }
 
-/* FIXED: العملة موحّدة */
 async function recordCompanyPayment() {
   const compId = state.activeCompanyId;
   const comp = state.companies.find(c => c.id === compId);
@@ -2277,7 +2288,7 @@ async function recordCompanyPayment() {
   toast('تم تسجيل الدفعة للشركة');
 }
 
-/* ---------- المشتريات ---------- */
+/* ---------- المشتريات (المحدثة: فاتورة شراء بالأصناف) ---------- */
 function generatePurchaseCode() {
   const used = new Set(state.purchases.map(p => String(p.id)));
   let code = '';
@@ -2294,13 +2305,23 @@ function openPurchaseModal(preselectCompanyId = null) {
     }).then(r => { if (r.isConfirmed) openCompanyModal(); });
     return;
   }
+  
+  tempPurchaseItems = []; // تصفير الأصناف المؤقتة
   $('purPreviewCode').textContent = generatePurchaseCode();
+  
   const sel = $('purCompanySelect');
   sel.innerHTML = state.companies.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   if (preselectCompanyId && state.companies.some(c => c.id === preselectCompanyId)) sel.value = preselectCompanyId;
   else if (state.activeCompanyId && state.companies.some(c => c.id === state.activeCompanyId)) sel.value = state.activeCompanyId;
-  $('purTotalAmount').value = '';
+  
+  const prodSelect = $('purAddItemSelect');
+  prodSelect.innerHTML = `<option value="">-- اختر منتجاً لإضافته --</option>` + 
+    state.products.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (مخزون: ${p.stock})</option>`).join('');
+
+  $('purTotalAmount').value = '0';
   $('purPaidAmount').value = '';
+  
+  renderPurItems();
   onPurchaseCompanyChange();
   updatePurchaseCalc();
   openModal('purchaseModal');
@@ -2331,11 +2352,72 @@ async function quickAddCompanyForPurchase() {
   toast('تمت إضافة الشركة');
 }
 
-/* FIXED: العملة موحّدة */
+function addPurchaseItemRow() {
+  const pid = $('purAddItemSelect').value;
+  if (!pid) return;
+  const prod = state.products.find(p => p.id === pid);
+  if (!prod) return;
+  
+  if (tempPurchaseItems.some(i => i.productId === pid)) {
+    return warn('تنبيه', 'هذا المنتج مضاف مسبقاً في الفاتورة', 'info');
+  }
+
+  tempPurchaseItems.push({
+    productId: prod.id,
+    name: prod.name,
+    qty: 1,
+    cost: toNum(prod.cost) || 0
+  });
+  
+  $('purAddItemSelect').value = '';
+  renderPurItems();
+}
+
+function removePurchaseItemRow(idx) {
+  tempPurchaseItems.splice(idx, 1);
+  renderPurItems();
+}
+
+function onPurchaseItemInput(idx, field, val) {
+  if (!tempPurchaseItems[idx]) return;
+  if (field === 'qty') tempPurchaseItems[idx].qty = Math.max(1, toNum(val));
+  if (field === 'cost') tempPurchaseItems[idx].cost = Math.max(0, toNum(val));
+  updatePurchaseCalc();
+}
+
+function renderPurItems() {
+  const container = $('purItemsList');
+  if (!container) return;
+  
+  if (!tempPurchaseItems.length) {
+    container.innerHTML = `<div class="text-center py-4 text-slate-400 text-sm font-bold">لم تتم إضافة أي أصناف بعد.</div>`;
+    updatePurchaseCalc();
+    return;
+  }
+
+  container.innerHTML = tempPurchaseItems.map((item, idx) => {
+    const total = calcLineTotal(item.cost, item.qty);
+    return `<div class="grid grid-cols-12 gap-2 items-center bg-slate-50 border border-slate-200 p-1.5 rounded-lg mb-1 text-center">
+      <div class="col-span-6 text-right font-bold text-sm truncate px-1">${esc(item.name)}</div>
+      <div class="col-span-2"><input type="number" min="1" step="any" value="${item.qty}" onchange="onPurchaseItemInput(${idx}, 'qty', this.value)" class="w-full text-center border rounded p-1 text-sm font-bold"></div>
+      <div class="col-span-3"><input type="number" min="0" step="any" value="${item.cost}" onchange="onPurchaseItemInput(${idx}, 'cost', this.value)" class="w-full text-center border rounded p-1 text-sm font-bold"></div>
+      <div class="col-span-1 flex justify-center">
+        <button type="button" onclick="removePurchaseItemRow(${idx})" class="text-rose-500 hover:text-rose-700 w-6 h-6 flex items-center justify-center"><i class="fa-solid fa-trash"></i></button>
+      </div>
+    </div>`;
+  }).join('');
+  
+  updatePurchaseCalc();
+}
+
 function updatePurchaseCalc() {
-  const total = parseEnteredSyp($('purTotalAmount').value, 0);
+  let total = 0;
+  tempPurchaseItems.forEach(it => { total = roundMoney(total + calcLineTotal(it.cost, it.qty)); });
+  
+  $('purTotalAmount').value = total;
+  
   const paidRaw = $('purPaidAmount').value.trim();
-  const paidEntered = paidRaw === '' ? total : parseEnteredSyp(paidRaw, total);
+  const paidEntered = paidRaw === '' ? total : Math.max(0, roundMoney(toNum(paidRaw)));
   const remaining = Math.max(0, roundMoney(total - paidEntered));
   const infoEl = $('purDebtAfterInfo');
   if (!infoEl) return;
@@ -2349,26 +2431,52 @@ async function savePurchase() {
   const compId = $('purCompanySelect').value;
   const comp = state.companies.find(c => c.id === compId);
   if (!comp) return warn('خطأ', 'اختر الشركة');
-  const total = parseEnteredSyp($('purTotalAmount').value, 0);
-  if (!(total > 0)) return warn('خطأ', 'أدخل سعر الفاتورة');
+  if (!tempPurchaseItems.length) return warn('خطأ', 'الفاتورة لا تحتوي على أصناف');
+  
+  const total = roundMoney(toNum($('purTotalAmount').value));
+  if (!(total > 0)) return warn('خطأ', 'إجمالي الفاتورة يجب أن يكون أكبر من صفر');
+  
   const paidRaw = $('purPaidAmount').value.trim();
-  const paidEntered = paidRaw === '' ? total : parseEnteredSyp(paidRaw, total);
+  const paidEntered = paidRaw === '' ? total : Math.max(0, roundMoney(toNum(paidRaw)));
   const paidRecorded = roundMoney(Math.min(paidEntered, total));
   const remaining = Math.max(0, roundMoney(total - paidRecorded));
+
   const pur = {
     id: generatePurchaseCode(), ts: Date.now(), date: nowStr(),
     companyId: comp.id, companyName: comp.name,
+    items: JSON.parse(JSON.stringify(tempPurchaseItems)),
     total, paid: paidRecorded, remaining, status: 'active'
   };
+
+  // 1. تحديث المخزون وسعر التكلفة لكل منتج
+  const prevProducts = JSON.parse(JSON.stringify(state.products)); // نسخة احتياطية للتراجع
+  tempPurchaseItems.forEach(it => {
+    const prod = state.products.find(p => p.id === it.productId);
+    if (prod) {
+      prod.stock = roundMoney(toNum(prod.stock) + toNum(it.qty)); // زيادة المخزون
+      prod.cost = roundMoney(it.cost); // تحديث سعر التكلفة لآخر سعر شراء
+    }
+  });
+
   state.purchases.push(pur);
-  logAudit('فاتورة شراء', `#${pur.id} من ${comp.name} بقيمة ${fmtCur(total)}`);
+  logAudit('فاتورة شراء', `#${pur.id} من ${comp.name} بقيمة ${fmtCur(total)} (${tempPurchaseItems.length} صنف)`);
+  
   const ok = await saveToStorage();
-  if (!ok) { state.purchases.pop(); return; }
+  if (!ok) { 
+    state.purchases.pop(); 
+    state.products = prevProducts; // تراجع
+    return; 
+  }
+  
   closeModal('purchaseModal');
   renderPurchases();
   renderCompaniesGrid();
+  renderProductsTable();
+  renderInventory();
+  renderPosProducts();
   if (state.activeCompanyId === comp.id) $('compDetailDebt').textContent = fmtCur(getCompanyDebt(comp.id));
-  toast('تم تسجيل فاتورة الشراء');
+  playSound('success');
+  toast('تم تسجيل الفاتورة وتحديث المخزون بنجاح');
 }
 
 function renderPurchases() {
@@ -2414,21 +2522,41 @@ function renderPurchases() {
 
 function deletePurchase(purId) {
   Swal.fire({
-    title: 'حذف فاتورة الشراء؟', text: 'سيتم إلغاء الفاتورة وتحديث دين الشركة.',
+    title: 'حذف فاتورة الشراء؟', text: 'سيتم إلغاء الفاتورة، إرجاع المخزون، وتحديث دين الشركة.',
     icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6',
     confirmButtonText: 'نعم، حذف', cancelButtonText: 'إلغاء'
   }).then(async res => {
     if (!res.isConfirmed) return;
     const pur = state.purchases.find(p => p.id === purId);
     if (!pur) return;
+    
+    // التراجع عن المخزون (إذا كانت الفاتورة تحتوي أصنافاً)
+    if (Array.isArray(pur.items)) {
+      pur.items.forEach(it => {
+        const prod = state.products.find(p => p.id === it.productId);
+        if (prod) prod.stock = roundMoney(toNum(prod.stock) - toNum(it.qty));
+      });
+    }
+
     const prevStatus = pur.status;
     pur.status = 'cancelled';
     logAudit('حذف فاتورة شراء', `فاتورة شراء #${pur.id} (${pur.companyName})`);
     const ok = await saveToStorage();
-    if (!ok) { pur.status = prevStatus; return; }
+    if (!ok) { 
+      pur.status = prevStatus; 
+      if (Array.isArray(pur.items)) {
+        pur.items.forEach(it => {
+          const prod = state.products.find(p => p.id === it.productId);
+          if (prod) prod.stock = roundMoney(toNum(prod.stock) + toNum(it.qty));
+        });
+      }
+      return; 
+    }
     renderPurchases();
     renderCompaniesGrid();
-    toast('تم حذف فاتورة الشراء');
+    renderProductsTable();
+    renderInventory();
+    toast('تم حذف فاتورة الشراء وإرجاع المخزون');
   });
 }
 
@@ -2455,7 +2583,6 @@ function openPersonDebtModal() {
   openModal('personDebtModal');
 }
 
-/* FIXED: العملة موحّدة */
 async function savePersonDebt() {
   const name = $('debtPersonName').value.trim();
   const phone = $('debtPersonPhone').value.trim() || '-';
@@ -2593,7 +2720,6 @@ function viewPastInvoice(invId) {
   if (inv) showReceiptModal(inv);
 }
 
-/* FIXED: إلغاء الفاتورة مع PIN + تسجيل استرداد نقدي */
 async function cancelInvoice(invId) {
   const pinOk = await promptForPin('إلغاء الفاتورة — أدخل رمز PIN');
   if (!pinOk) return;
@@ -2623,7 +2749,6 @@ async function cancelInvoice(invId) {
 
   inv.status = 'cancelled';
 
-  // FIXED: تسجيل استرداد نقدي إذا كان المبلغ مدفوعاً
   if (toNum(inv.paid) > 0) {
     if (!Array.isArray(state.refunds)) state.refunds = [];
     state.refunds.push({
@@ -2825,7 +2950,6 @@ async function changePinCode() {
   toast('تم تغيير رمز PIN بنجاح');
 }
 
-/* FIXED: PIN + نسخة احتياطية تلقائية قبل التصفير */
 async function resetRecordsKeepProducts() {
   const pinOk = await promptForPin('تصفير السجلات — أدخل رمز PIN للتأكيد');
   if (!pinOk) return;
@@ -2864,7 +2988,7 @@ async function resetRecordsKeepProducts() {
   toast('تم تصفير السجلات مع الإبقاء على المنتجات');
 }
 
-/* FIXED: الحساب الصحيح للصندوق */
+/* ---------- إغلاق الصندوق اليومي (الحساب الدقيق) ---------- */
 function openDailyCloseModal() {
   const today = dayKey(Date.now());
 
@@ -2876,8 +3000,11 @@ function openDailyCloseModal() {
   const todayCompPays = (state.companyPayments || []).filter(p => dayKey(p.ts) === today);
   const todayRefunds = (state.refunds || []).filter(r => dayKey(r.ts) === today);
 
+  // نقد داخل
   const cashSales = sumList(todayInvs, i => i.paid) + sumList(todayDS, s => s.paid);
   const customerPays = sumList(todayPays, p => p.amount);
+
+  // نقد خارج
   const totalExpenses = sumList(todayExps, e => e.amount);
   const cashPurchases = sumList(todayPurchases, p => p.paid);
   const supplierPays = sumList(todayCompPays, p => p.amount);
@@ -3079,7 +3206,6 @@ function triggerImportBackup() {
   inp.click();
 }
 
-/* FIXED: PIN + نسخة احتياطية قبل الاستعادة */
 function importDataBackup(ev) {
   const file = ev.target.files?.[0];
   if (!file) return;
@@ -3107,7 +3233,7 @@ function importDataBackup(ev) {
       state.pinLength = keepPinLen;
       state.pinChangedByUser = keepChanged;
 
-      ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','purchases','companyPayments','personDebts','orders','dailyCloses','refunds'].forEach(k => {
+      ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','purchases','companyPayments','personDebts','orders','dailyCloses','refunds','syncedInvoices'].forEach(k => {
         if (!Array.isArray(state[k])) state[k] = [];
       });
 
@@ -3224,4 +3350,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderAll();
   requestPersistentStorage();
   scheduleWeeklyBackupReminder();
+
+  // اختصار F2 للتركيز على حقل الباركود
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'F2') {
+      e.preventDefault();
+      const barcodeInput = document.getElementById('quickEntryInput');
+      if (barcodeInput) {
+        barcodeInput.focus();
+        barcodeInput.select();
+      }
+    }
+  });
 });
