@@ -2,12 +2,13 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<meta name="color-scheme" content="light only">
-<title>نظام الفواتير - مركز عاشور</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>مركز عاشور — نقطة البيع</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0F5C4E">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="مركز عاشور">
 <link rel="icon" type="image/png" href="./icon-192.png">
 <link rel="apple-touch-icon" href="./icon-192.png">
 
@@ -20,7 +21,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <script>
 tailwind.config = {
-  darkMode: 'class', /* تفعيل الوضع الليلي بشكل صحيح */
+  darkMode: 'class',
   theme: {
     extend: {
       colors: {
@@ -35,8 +36,10 @@ tailwind.config = {
 }
 </script>
 <style>
-  html { scroll-behavior: smooth; }
-  :root, body, input, select, textarea, button { color-scheme: light !important; }
+  html { scroll-behavior: smooth; overflow-x: hidden; }
+  :root { color-scheme: light; }
+  html.dark { color-scheme: dark; }
+
   body {
     font-family: 'IBM Plex Sans Arabic', 'Inter', sans-serif;
     background: #F4F7F9;
@@ -46,8 +49,8 @@ tailwind.config = {
   }
   .num-tabular { font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif; font-variant-numeric: tabular-nums; }
 
+  /* حقول التاريخ والوقت */
   input[type="date"], input[type="datetime-local"], input[type="time"], input[type="month"], input[type="week"] {
-    color-scheme: light !important;
     background-color: #F8FAFC;
     border: 1px solid #CBD5E1;
     border-radius: 0.75rem;
@@ -56,9 +59,14 @@ tailwind.config = {
     font-weight: 700;
     color: #0F172A;
   }
+  html.dark input[type="date"], html.dark input[type="datetime-local"], html.dark input[type="time"], html.dark input[type="month"], html.dark input[type="week"] {
+    background-color: #0f172a !important;
+    border-color: #334155 !important;
+    color: #e2e8f0 !important;
+  }
 
+  /* select عام */
   select {
-    color-scheme: light !important;
     background-color: #F8FAFC;
     background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230F5C4E' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
     background-repeat: no-repeat;
@@ -72,6 +80,7 @@ tailwind.config = {
     -webkit-appearance: none; -moz-appearance: none; appearance: none;
   }
 
+  /* Splash */
   #ashour-intro {
     position: fixed; inset: 0; z-index: 9999;
     background: radial-gradient(circle at center, #0d2240 0%, #071326 100%);
@@ -87,9 +96,9 @@ tailwind.config = {
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), 0 0 30px rgba(0, 229, 255, 0.1);
     direction: ltr;
   }
-  .ashour-splash-container .ar-title { font-family: 'Cairo', sans-serif; font-size: 1.15rem; font-weight: 600; color: #e5c17b; }
-  .ashour-splash-container .en-title { font-family: 'Montserrat', sans-serif; font-size: 2.5rem; font-weight: 800; color: #ffffff; }
-  .ashour-splash-container .subtitle { font-family: 'Cairo', sans-serif; font-size: 1rem; font-weight: 600; color: #00e5ff; }
+  .ashour-splash-container .ar-title { font-family: 'Cairo', sans-serif; font-size: 1.15rem; font-weight: 600; color: #e5c17b; display: block; }
+  .ashour-splash-container .en-title { font-family: 'Montserrat', sans-serif; font-size: 2.5rem; font-weight: 800; color: #ffffff; margin: 0; }
+  .ashour-splash-container .subtitle { font-family: 'Cairo', sans-serif; font-size: 1rem; font-weight: 600; color: #00e5ff; display: block; }
 
   .tab-view { display: none; opacity: 0; }
   .tab-view.active { display: block; animation: slideFadeIn 0.25s ease forwards; }
@@ -134,17 +143,50 @@ tailwind.config = {
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: #e2e8f0; }
   ::-webkit-scrollbar-thumb { background: #0F5C4E; border-radius: 4px; }
+  html.dark ::-webkit-scrollbar-track { background: #1e293b; }
+  html.dark ::-webkit-scrollbar-thumb { background: #10b981; }
 
   .card-hover { transition: all 0.2s ease; }
   .card-hover:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -12px rgba(15,92,78,0.35); }
   button:active { transform: scale(0.98); }
   .header-gradient { background: linear-gradient(135deg, #0F5C4E 0%, #0A3F35 100%); }
 
-  /* تخطيط الكاشير */
+  /* زر الوضع الليلي */
+  .theme-toggle {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.15);
+    border: 1px solid rgba(255,255,255,0.3);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    overflow: hidden;
+    transition: background-color 0.3s ease, transform 0.2s ease;
+    flex-shrink: 0;
+  }
+  .theme-toggle:hover { background: rgba(255,255,255,0.28); transform: scale(1.06); }
+  .theme-toggle .theme-icon {
+    position: absolute;
+    font-size: 1.05rem;
+    transition: opacity 0.4s ease, transform 0.45s cubic-bezier(0.4, 0, 0.2, 1), color 0.3s ease;
+    line-height: 1;
+  }
+  .theme-toggle .sun { color: #fbbf24; opacity: 1; transform: rotate(0deg) scale(1); }
+  .theme-toggle .moon { color: #cbd5e1; opacity: 0; transform: rotate(90deg) scale(0.4); }
+  html.dark .theme-toggle .sun { opacity: 0; transform: rotate(-90deg) scale(0.4); }
+  html.dark .theme-toggle .moon { opacity: 1; transform: rotate(0deg) scale(1); color: #60a5fa; }
+
+  /* شبكة المنتجات */
   #posProductsGrid {
     display: grid; gap: 0.85rem;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     max-height: calc(100vh - 230px); overflow-y: auto; padding: 0.4rem;
+  }
+  @supports (height: 100dvh) {
+    #posProductsGrid { max-height: calc(100dvh - 230px); }
   }
   @media (min-width: 640px) { #posProductsGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (min-width: 1024px) {
@@ -152,22 +194,23 @@ tailwind.config = {
       grid-template-columns: repeat(4, minmax(0, 1fr));
       max-height: calc(100vh - 185px);
     }
+    @supports (height: 100dvh) { #posProductsGrid { max-height: calc(100dvh - 185px); } }
   }
   @media (min-width: 1366px) { #posProductsGrid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-  
-  /* إصلاح شبكة المنتجات للهواتف */
+
   @media (max-width: 640px) {
     #posProductsGrid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      max-height: none; /* تمدد طبيعي بدون صندوق صغير */
+      max-height: none;
       overflow-y: visible;
       gap: 0.5rem;
     }
   }
 
+  /* تخطيط POS */
   .pos-layout { display: grid; gap: 1rem; grid-template-columns: 1fr; width: 100%; align-items: start; }
   @media (min-width: 1024px) {
-    .pos-layout { grid-template-columns: 195px 1fr 440px; }
+    .pos-layout { grid-template-columns: 190px minmax(0, 1fr) 420px; align-items: start; }
     .pos-sidebar { display: flex !important; }
   }
   @media (max-width: 1023px) { .pos-sidebar { display: none !important; } }
@@ -184,27 +227,26 @@ tailwind.config = {
   .receipt-shot table { border-collapse: separate; border-spacing: 0 4px; }
   .receipt-shot th, .receipt-shot td { padding-top: 4px !important; padding-bottom: 4px !important; }
 
-  /* أزرار أكبر للهاتف واللمس */
   @media (max-width: 640px) {
     .tab-btn { padding: 0.55rem 0.75rem !important; font-size: 0.85rem; }
     button, .btn { min-height: 40px; }
     .touch-btn { padding: 0.75rem 1rem !important; min-height: 48px; }
   }
 
-  /* إصلاح قائمة الهامبرغر (تنزلق من اليمين) */
+  /* قائمة الجوال */
   #mobileMenuPanel {
     position: fixed;
     top: 0; bottom: 0; right: 0;
     width: 280px;
     z-index: 100;
-    background: #0A3F35; /* ashour-dark */
+    background: #0A3F35;
     transform: translateX(100%);
     transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
     display: flex;
     flex-direction: column;
   }
   #mobileMenuPanel.open { transform: translateX(0) !important; }
-  
+
   #mobileMenuBackdrop {
     position: fixed; inset: 0;
     background: rgba(0,0,0,0.6);
@@ -213,10 +255,21 @@ tailwind.config = {
     transition: opacity 0.3s ease;
   }
   #mobileMenuBackdrop.open { opacity: 1; pointer-events: auto; }
-  
+
   @media (min-width: 1024px) {
     #mobileMenuPanel, #mobileMenuBackdrop { display: none !important; }
   }
+
+  /* نقاط PIN */
+  .pin-dot {
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    border: 2px solid #0F5C4E;
+    transition: background-color 0.15s ease, transform 0.15s ease;
+  }
+  .pin-dot.filled { background-color: #0F5C4E; transform: scale(1.1); }
+  html.dark .pin-dot { border-color: #10b981; }
+  html.dark .pin-dot.filled { background-color: #10b981; }
 
   /* الوضع الليلي */
   html.dark body { background: #0b1220; color: #e2e8f0; }
@@ -263,11 +316,11 @@ tailwind.config = {
     </div>
     <h2 class="text-2xl font-bold text-ashour mb-1">مركز عاشور</h2>
     <p class="text-sm text-slate-500 mb-5">أدخل رمز PIN للمتابعة</p>
-    <div id="pinDots" class="flex justify-center gap-3 mb-5">
-      <div class="w-3.5 h-3.5 rounded-full border-2 border-ashour pin-dot transition"></div>
-      <div class="w-3.5 h-3.5 rounded-full border-2 border-ashour pin-dot transition"></div>
-      <div class="w-3.5 h-3.5 rounded-full border-2 border-ashour pin-dot transition"></div>
-      <div class="w-3.5 h-3.5 rounded-full border-2 border-ashour pin-dot transition"></div>
+    <div id="pinDots" class="flex justify-center gap-2.5 mb-5">
+      <div class="pin-dot"></div>
+      <div class="pin-dot"></div>
+      <div class="pin-dot"></div>
+      <div class="pin-dot"></div>
     </div>
     <div class="grid grid-cols-3 gap-2 mb-3 num-tabular">
       <button onclick="pressPin('1')" class="h-12 bg-slate-100 hover:bg-ashour hover:text-white rounded-xl text-lg font-bold transition">1</button>
@@ -301,11 +354,14 @@ tailwind.config = {
         </div>
       </div>
 
-      <div class="flex xl:hidden items-center gap-1 shrink-0">
-        <button type="button" onclick="toggleCurrency()" id="currencyToggleBtn" class="bg-amber-500 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold shadow-sm" title="تبديل العملة">ل.س.ج</button>
-        <button type="button" onclick="toggleDarkMode()" class="bg-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-bold" title="الوضع الليلي"><i class="fa-solid fa-moon"></i></button>
-        <button type="button" onclick="openMobileMenu()" id="mobileMenuBtn" class="bg-white/15 px-2.5 py-1.5 rounded-lg text-xs font-bold" title="القائمة"><i class="fa-solid fa-bars"></i></button>
-        <button type="button" onclick="lockApp()" class="bg-rose-500/90 px-2.5 py-1.5 rounded-lg text-xs font-bold" title="قفل"><i class="fa-solid fa-lock"></i></button>
+      <div class="flex xl:hidden items-center gap-1.5 shrink-0">
+        <button type="button" onclick="toggleCurrency()" id="currencyToggleBtn" class="bg-amber-500 hover:bg-amber-600 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold shadow-sm min-h-0" title="تبديل العملة">ل.س.ج</button>
+        <button type="button" onclick="toggleDarkMode()" class="theme-toggle" title="الوضع الليلي" aria-label="تبديل الوضع الليلي">
+          <i class="fa-solid fa-sun theme-icon sun"></i>
+          <i class="fa-solid fa-moon theme-icon moon"></i>
+        </button>
+        <button type="button" onclick="openMobileMenu()" id="mobileMenuBtn" class="bg-white/15 hover:bg-white/25 text-white w-10 h-10 rounded-lg flex items-center justify-center min-h-0" title="القائمة"><i class="fa-solid fa-bars"></i></button>
+        <button type="button" onclick="lockApp()" class="bg-rose-500/90 hover:bg-rose-600 text-white w-10 h-10 rounded-lg flex items-center justify-center min-h-0" title="قفل"><i class="fa-solid fa-lock"></i></button>
       </div>
     </div>
 
@@ -331,20 +387,23 @@ tailwind.config = {
     </nav>
 
     <div class="hidden xl:flex items-center gap-2 shrink-0">
-      <button type="button" onclick="toggleCurrency()" class="bg-amber-500 hover:bg-amber-600 px-3 py-1.5 rounded-lg text-xs font-bold transition" id="currencyToggleBtnDesktop">ل.س.ج</button>
-      <button type="button" onclick="toggleDarkMode()" class="bg-slate-700 hover:bg-slate-800 px-3 py-1.5 rounded-lg text-xs font-bold transition" title="الوضع الليلي"><i class="fa-solid fa-moon"></i></button>
-      <button onclick="exportDataBackup()" class="bg-emerald-500 hover:bg-emerald-600 px-3 py-1.5 rounded-lg text-xs font-bold transition"><i class="fa-solid fa-cloud-arrow-down"></i> نسخة احتياطية</button>
-      <button onclick="lockApp()" class="bg-rose-500/90 hover:bg-rose-600 px-3 py-1.5 rounded-lg text-xs font-bold transition"><i class="fa-solid fa-lock"></i> قفل</button>
+      <button type="button" onclick="toggleCurrency()" class="bg-amber-500 hover:bg-amber-600 px-3 py-1.5 rounded-lg text-xs font-bold transition min-h-0" id="currencyToggleBtnDesktop">ل.س.ج</button>
+      <button type="button" onclick="toggleDarkMode()" class="theme-toggle" title="الوضع الليلي" aria-label="تبديل الوضع الليلي">
+        <i class="fa-solid fa-sun theme-icon sun"></i>
+        <i class="fa-solid fa-moon theme-icon moon"></i>
+      </button>
+      <button onclick="exportDataBackup()" class="bg-emerald-500 hover:bg-emerald-600 px-3 py-1.5 rounded-lg text-xs font-bold transition text-white min-h-0"><i class="fa-solid fa-cloud-arrow-down"></i> نسخة احتياطية</button>
+      <button onclick="lockApp()" class="bg-rose-500/90 hover:bg-rose-600 px-3 py-1.5 rounded-lg text-xs font-bold transition text-white min-h-0"><i class="fa-solid fa-lock"></i> قفل</button>
     </div>
   </div>
 </header>
 
-<!-- قائمة الهامبرغر المنزلقة (Side Drawer) + الخلفية المعتمة -->
+<!-- قائمة الهامبرغر -->
 <div id="mobileMenuBackdrop" onclick="closeMobileMenu()"></div>
 <div id="mobileMenuPanel" class="text-white p-4 text-sm font-bold shadow-2xl">
   <div class="flex justify-between items-center mb-4 pb-3 border-b border-white/20 shrink-0">
     <span class="text-lg text-ashour-gold font-bold">القائمة الرئيسية</span>
-    <button onclick="closeMobileMenu()" class="text-white hover:text-rose-500 text-2xl transition">&times;</button>
+    <button onclick="closeMobileMenu()" class="text-white hover:text-rose-500 text-2xl transition w-8 h-8 flex items-center justify-center min-h-0">&times;</button>
   </div>
   <div class="flex-1 overflow-y-auto space-y-1">
     <button onclick="switchTab('pos');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3 transition"><i class="fa-solid fa-cash-register w-5 text-center"></i> الكاشير</button>
@@ -399,14 +458,14 @@ tailwind.config = {
           <h3 class="font-bold text-base flex items-center gap-2"><i class="fa-solid fa-cart-shopping text-ashour-gold"></i> الفاتورة الحالية</h3>
           <span id="posInvoicePriceBadge" class="text-[11px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/25 text-white border border-white/20">تسعيرة: تجزئة</span>
         </div>
-        <button onclick="clearCart()" class="text-xs bg-rose-500/90 hover:bg-rose-600 text-white px-2.5 py-1.5 rounded-lg font-bold touch-btn">إلغاء</button>
+        <button onclick="clearCart()" class="text-xs bg-rose-500/90 hover:bg-rose-600 text-white px-2.5 py-1.5 rounded-lg font-bold touch-btn min-h-0">إلغاء</button>
       </div>
 
       <div class="p-2.5 bg-slate-50 border-b border-slate-200 flex items-start justify-between gap-2">
         <div class="flex-grow">
           <div class="flex items-center justify-between mb-1">
             <label class="block text-xs font-bold text-slate-600">الزبون:</label>
-            <button type="button" onclick="openCustomPricesModal($('posClientSelect').value || 'c1')" class="text-[11px] bg-purple-600 text-white hover:bg-purple-700 px-2 py-1.5 rounded-lg font-bold flex items-center gap-1 shadow-sm transition touch-btn"><i class="fa-solid fa-sliders"></i> أسعار خاصة</button>
+            <button type="button" onclick="openCustomPricesModal($('posClientSelect').value || 'c1')" class="text-[11px] bg-purple-600 text-white hover:bg-purple-700 px-2 py-1.5 rounded-lg font-bold flex items-center gap-1 shadow-sm transition touch-btn min-h-0"><i class="fa-solid fa-sliders"></i> أسعار خاصة</button>
           </div>
           <input type="text" id="posClientSearch" oninput="debouncedPopulatePosClients()" placeholder="فلترة الزبائن..." class="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-semibold mb-1.5">
           <div class="relative">
@@ -422,22 +481,21 @@ tailwind.config = {
           <span class="block text-[10px] text-slate-500 font-bold">التسعيرة</span>
           <span id="posPriceTypeBadge" class="inline-block bg-emerald-100 text-emerald-800 text-xs px-2 py-0.5 rounded font-bold mt-1">تجزئة</span>
           <div class="mt-1">
-            <button type="button" onclick="togglePosPriceMode()" class="text-[11px] bg-slate-200 hover:bg-slate-300 text-slate-800 px-2 py-1 rounded font-bold transition touch-btn">تبديل</button>
+            <button type="button" onclick="togglePosPriceMode()" class="text-[11px] bg-slate-200 hover:bg-slate-300 text-slate-800 px-2 py-1 rounded font-bold transition touch-btn min-h-0">تبديل</button>
           </div>
         </div>
       </div>
 
       <div id="cartItemsList" class="flex-grow overflow-y-auto p-2 divide-y divide-slate-100 min-h-[130px]"></div>
 
-      <!-- أزرار زيادة الكمية للمنتج الأخير -->
       <div class="p-2 bg-slate-100 border-t border-slate-200 flex items-center justify-around gap-1 text-xs font-bold overflow-x-auto num-tabular">
         <span class="text-slate-500 text-[10px] whitespace-nowrap">أضف للمنتج الأخير:</span>
-        <button onclick="addQtyToLast(5)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn">5</button>
-        <button onclick="addQtyToLast(10)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn">10</button>
-        <button onclick="addQtyToLast(12)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn">12</button>
-        <button onclick="addQtyToLast(15)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn">15</button>
-        <button onclick="addQtyToLast(20)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn">20</button>
-        <button onclick="addQtyToLast(50)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn">50</button>
+        <button onclick="addQtyToLast(5)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn min-h-0">5</button>
+        <button onclick="addQtyToLast(10)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn min-h-0">10</button>
+        <button onclick="addQtyToLast(12)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn min-h-0">12</button>
+        <button onclick="addQtyToLast(15)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn min-h-0">15</button>
+        <button onclick="addQtyToLast(20)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn min-h-0">20</button>
+        <button onclick="addQtyToLast(50)" class="bg-white border px-2.5 py-1.5 rounded-lg hover:bg-ashour hover:text-white touch-btn min-h-0">50</button>
       </div>
 
       <div class="p-3 bg-slate-50 border-t border-slate-200 space-y-2 num-tabular">
@@ -463,8 +521,8 @@ tailwind.config = {
           <div class="flex justify-between items-center">
             <label class="block text-xs font-bold text-slate-600">المدفوع:</label>
             <div class="flex gap-1">
-              <button type="button" onclick="setPaidExact()" class="bg-emerald-100 text-emerald-800 hover:bg-emerald-200 text-[11px] px-2 py-1 rounded font-bold">نقد كامل</button>
-              <button type="button" onclick="setCreditMode()" class="bg-rose-100 text-rose-800 hover:bg-rose-200 text-[11px] px-2 py-1 rounded font-bold">آجل / دين</button>
+              <button type="button" onclick="setPaidExact()" class="bg-emerald-100 text-emerald-800 hover:bg-emerald-200 text-[11px] px-2 py-1 rounded font-bold min-h-0">نقد كامل</button>
+              <button type="button" onclick="setCreditMode()" class="bg-rose-100 text-rose-800 hover:bg-rose-200 text-[11px] px-2 py-1 rounded font-bold min-h-0">آجل / دين</button>
             </div>
           </div>
           <input type="number" step="any" min="0" id="posPaidAmount" oninput="updatePaymentSummaryPreview()" onkeydown="if(event.key==='Enter')checkoutPOS()" placeholder="المبلغ المدفوع" class="w-full bg-slate-50 border rounded-lg p-2.5 text-sm font-bold">
@@ -511,7 +569,6 @@ tailwind.config = {
     </div>
 
     <div class="bg-white rounded-2xl border shadow-sm overflow-x-auto num-tabular">
-      <!-- تم إضافة min-w-[800px] لمنع انضغاط الجدول في الهاتف -->
       <table class="w-full min-w-[800px] text-right text-sm">
         <thead class="bg-ashour text-white font-bold">
           <tr>
@@ -646,8 +703,7 @@ tailwind.config = {
       <input type="hidden" id="prodCategoryFilter" value="" onchange="renderProductsTable()">
       <span class="text-sm text-slate-500 font-bold mr-auto num-tabular">الإجمالي: <span id="prodCountBadge" class="text-ashour font-bold">0</span> منتج</span>
     </div>
-    
-    <!-- تم إضافة min-w-[900px] هنا لحل مشكلة الانضغاط في الصورة الأولى -->
+
     <div class="bg-white rounded-2xl border shadow-sm overflow-x-auto num-tabular">
       <table class="w-full min-w-[900px] text-right text-sm">
         <thead class="bg-ashour text-white font-bold">
@@ -888,7 +944,7 @@ tailwind.config = {
       <div class="space-y-2 pb-4 border-b border-slate-100">
         <h3 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-palette text-indigo-600"></i> المظهر</h3>
         <div class="flex flex-wrap gap-2 items-center text-sm font-bold">
-          <button onclick="toggleDarkMode()" class="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-xl text-sm font-bold"><i class="fa-solid fa-moon"></i> تبديل الوضع الليلي</button>
+          <button onclick="toggleDarkMode()" class="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2"><i class="fa-solid fa-circle-half-stroke"></i> تبديل الوضع الليلي</button>
         </div>
       </div>
 
@@ -950,6 +1006,7 @@ tailwind.config = {
       <hr class="border-slate-100 mt-4">
       <div class="space-y-2 mt-4 bg-rose-50/60 border border-rose-200 rounded-2xl p-3.5">
         <h3 class="font-bold text-sm text-rose-700"><i class="fa-solid fa-broom"></i> تصفير السجلات</h3>
+        <p class="text-xs text-rose-600 font-semibold">⚠️ يتطلب رمز PIN + نسخة احتياطية تلقائية قبل التنفيذ</p>
         <button onclick="resetRecordsKeepProducts()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm px-4 py-2 rounded-xl"><i class="fa-solid fa-trash-can"></i> تصفير السجلات والإبقاء على المنتجات</button>
       </div>
 
@@ -1037,6 +1094,10 @@ tailwind.config = {
         <div><label class="block mb-1">السعر:</label><input type="number" step="any" id="dsPrice" oninput="updateDirectSaleCalc()" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
       </div>
       <div>
+        <label class="block mb-1">الزبون:</label>
+        <select id="dsClientSelect" class="w-full bg-slate-50 border rounded-xl p-2.5 font-bold"></select>
+      </div>
+      <div>
         <label class="block mb-1">المدفوع (نقدي كامل عند تركه فارغاً):</label>
         <input type="number" step="any" id="dsPaid" oninput="updateDirectSaleCalc()" placeholder="دفع نقدي كامل تلقائياً" class="w-full bg-emerald-50 border border-emerald-300 rounded-xl p-2.5">
       </div>
@@ -1080,7 +1141,7 @@ tailwind.config = {
       <div><label class="block mb-1 text-indigo-700">اسم المنتج:</label><input type="text" id="prodNameInput" class="w-full bg-indigo-50 border border-indigo-300 text-indigo-900 rounded-xl p-2.5"></div>
       <div class="grid grid-cols-2 gap-2">
         <div><label class="block mb-1">الفئة:</label><input type="text" id="prodCatInput" list="categoryList" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
-        <div><label class="block mb-1 text-ashour">الكمية في المخزون:</label><input type="number" step="any" min="0" id="prodStockInput" value="0" class="w-full bg-emerald-50 border border-emerald-300 rounded-xl p-2.5"></div>
+        <div><label class="block mb-1 text-ashour">الكمية في المخزون:</label><input type="number" step="any" id="prodStockInput" value="0" class="w-full bg-emerald-50 border border-emerald-300 rounded-xl p-2.5"></div>
       </div>
       <div><label class="block mb-1 text-amber-700">حد التنبيه (ينبهك عند الوصول لهذه الكمية):</label><input type="number" min="0" id="prodThresholdInput" value="10" class="w-full bg-amber-50 border border-amber-300 rounded-xl p-2.5"></div>
       <div><label class="block mb-1">سعر الشراء (للعلبة) <span class="prod-cur-unit text-amber-700">(ل.س.ج)</span>:</label><input type="number" step="any" id="prodCostInput" placeholder="0" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
@@ -1314,7 +1375,7 @@ tailwind.config = {
 
 <!-- إغلاق الصندوق اليومي -->
 <div id="dailyCloseModal" onclick="if(event.target===this)closeModal('dailyCloseModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
-  <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto modal-anim">
+  <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto modal-anim">
     <h3 class="text-lg font-bold text-ashour"><i class="fa-solid fa-cash-register"></i> إغلاق الصندوق اليومي</h3>
     <div class="text-xs text-slate-500 font-bold" id="dailyCloseDate"></div>
     <div id="dailyCloseSummary" class="space-y-2 text-sm font-bold num-tabular"></div>
