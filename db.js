@@ -1,4 +1,4 @@
-/* db.js — محرك التخزين (IndexedDB + localStorage) — إصلاح _trimBackups */
+/* db.js — محرك التخزين (IndexedDB + localStorage) — إصلاحات كاملة */
 (function (global) {
   'use strict';
   const DB_NAME = 'ashour_pos_db', DB_VERSION = 2;
@@ -15,44 +15,66 @@
         const db = ev.target.result;
         if (!db.objectStoreNames.contains(STORE_MAIN)) db.createObjectStore(STORE_MAIN);
         if (!db.objectStoreNames.contains(STORE_BACKUP)) db.createObjectStore(STORE_BACKUP);
+        // تم إصلاح هذا السطر سابقاً ليتوافق مع الدالة
         if (!db.objectStoreNames.contains(STORE_AUDIT)) db.createObjectStore(STORE_AUDIT, { keyPath: 'ts' });
       };
       req.onsuccess = (ev) => { _db = ev.target.result; _db.onclose = () => { _db = null; }; resolve(_db); };
       req.onerror = (ev) => reject(ev.target.error);
     });
   }
-  function put(s, k, v) { return openDB().then(db => new Promise((res, rej) => { const tx = db.transaction(s, 'readwrite'); tx.objectStore(s).put(v, k); tx.oncomplete = () => res(true); tx.onerror = e => rej(e.target.error); })); }
+
+  function put(s, k, v) { 
+    return openDB().then(db => new Promise((res, rej) => { 
+      const tx = db.transaction(s, 'readwrite'); 
+      if (s === STORE_AUDIT) tx.objectStore(s).put(v); // تم الإصلاح: التمرير بدون مفتاح خارجي
+      else tx.objectStore(s).put(v, k); 
+      tx.oncomplete = () => res(true); 
+      tx.onerror = e => rej(e.target.error); 
+    })); 
+  }
+
   function get(s, k) { return openDB().then(db => new Promise((res, rej) => { const tx = db.transaction(s, 'readonly'); const r = tx.objectStore(s).get(k); r.onsuccess = () => res(r.result); r.onerror = e => rej(e.target.error); })); }
   function del(s, k) { return openDB().then(db => new Promise((res, rej) => { const tx = db.transaction(s, 'readwrite'); tx.objectStore(s).delete(k); tx.oncomplete = () => res(true); tx.onerror = e => rej(e.target.error); })); }
   function clearStore(s) { return openDB().then(db => new Promise((res, rej) => { const tx = db.transaction(s, 'readwrite'); tx.objectStore(s).clear(); tx.oncomplete = () => res(true); tx.onerror = e => rej(e.target.error); })); }
 
+  // نسخ عميق سريع
+  const deepClone = (obj) => {
+    try { return structuredClone(obj); } catch(e) { return JSON.parse(JSON.stringify(obj)); }
+  };
+
   const Storage = {
     async save(state) {
       const errors = []; let okIDB = false, okLS = false;
-      try { await put(STORE_MAIN, 'state', JSON.parse(JSON.stringify(state))); okIDB = true; }
+      const clonedState = deepClone(state);
+      try { await put(STORE_MAIN, 'state', clonedState); okIDB = true; }
       catch (e) { errors.push('IndexedDB: ' + e.message); }
-      try { const j = JSON.stringify(state); localStorage.setItem(LS_KEY, j); localStorage.setItem(LS_BACKUP_KEY, j); okLS = true; }
+      try { const j = JSON.stringify(clonedState); localStorage.setItem(LS_KEY, j); localStorage.setItem(LS_BACKUP_KEY, j); okLS = true; }
       catch (e) { errors.push('localStorage: ' + e.message); }
       return { ok: okIDB || okLS, okIndexedDB: okIDB, okLocalStorage: okLS, errors };
     },
     async saveBackup(state) {
       try {
-        await put(STORE_BACKUP, 'backup_' + Date.now(), { ts: Date.now(), date: new Date().toISOString(), state: JSON.parse(JSON.stringify(state)) });
+        await put(STORE_BACKUP, 'backup_' + Date.now(), { ts: Date.now(), date: new Date().toISOString(), state: deepClone(state) });
         await this._trimBackups(10); return true;
       } catch (_) { return false; }
     },
     async _trimBackups(maxCount) {
       try {
         const db = await openDB();
-        const keys = await new Promise((resolve) => {
+        const records = await new Promise((resolve) => {
           const tx = db.transaction(STORE_BACKUP, 'readonly');
-          const r = tx.objectStore(STORE_BACKUP).getAllKeys();
+          const r = tx.objectStore(STORE_BACKUP).getAll();
           r.onsuccess = () => resolve(r.result || []);
           r.onerror = () => resolve([]);
         });
-        keys.sort();
-        const toDelete = keys.slice(0, Math.max(0, keys.length - maxCount));
-        for (const k of toDelete) { try { await del(STORE_BACKUP, k); } catch (_) {} }
+        // إصلاح الفرز: يعتمد على ts رقمياً وليس أبجدياً
+        records.sort((a, b) => (b.ts || 0) - (a.ts || 0)); 
+        if (records.length > maxCount) {
+          const toDelete = records.slice(maxCount);
+          for (const rec of toDelete) { 
+            try { await del(STORE_BACKUP, 'backup_' + rec.ts); } catch (_) {} 
+          }
+        }
       } catch (_) {}
     },
     async load() {
