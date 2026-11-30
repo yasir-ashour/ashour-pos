@@ -241,9 +241,8 @@ tailwind.config = {
           <h1 id="headerStoreName" class="text-base md:text-lg font-bold leading-tight truncate">مركز عاشور</h1>
           <div class="flex items-center gap-2 flex-wrap">
             <div id="syncStatus" class="text-[11px] opacity-90 font-bold leading-tight"></div>
-            <!-- مؤشر حالة الحفظ الجديد -->
             <div id="saveStatusIndicator" class="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 shadow-sm transition-all font-bold" title="حالة الحفظ">
-              <i class="fa-solid fa-check text-emerald-500"></i> <span>محفوظ</span>
+              <i class="fa-solid fa-check text-emerald-500"></i> <span>محفوظ محلياً</span>
             </div>
           </div>
         </div>
@@ -341,7 +340,7 @@ tailwind.config = {
             <span class="text-slate-300">|</span>
             <span class="whitespace-nowrap flex items-center gap-1"><span class="kbd-hint" style="background:#d97706;color:#fff;border-color:#d97706;">F10</span> تعليق</span>
             <span class="text-slate-300">|</span>
-            <span class="whitespace-nowrap flex items-center gap-1"><span class="kbd-hint" style="background:#4f46e5;color:#fff;border-color:#4f46e5;">F6</span> استرجاع</span>
+            <span class="whitespace-nowrap flex items-center gap-1"><span class="kbd-hint" style="background:#4f46e5;color:#fff;border-color:#4f46e5;">F6</span> الفواتير المعلقة</span>
             <span class="text-slate-300">|</span>
             <button type="button" onclick="openShortcutsHelp()" class="whitespace-nowrap bg-slate-800 text-white rounded px-1.5 py-0.5 text-[10px] font-bold">Ctrl+/ كل الاختصارات</button>
           </div>
@@ -1116,7 +1115,7 @@ tailwind.config = {
       <div class="text-center text-[11px] font-bold border-t border-b border-black py-0.5 my-1">مبيعات</div>
       
       <div class="space-y-0.5 text-[11px] font-bold mb-1">
-        <div class="flex justify-between gap-2"><span>المندوب:</span><span>مركز عاشور</span></div>
+        <div class="flex justify-between gap-2"><span>الكاشير:</span><span>مركز عاشور</span></div>
         <div class="flex justify-between gap-2"><span>رقم الفاتورة:</span><span id="recNum"></span></div>
         <div class="flex justify-between gap-2"><span>طريقة الدفع:</span><span id="recPaymentType"></span></div>
         <div class="flex justify-between gap-2"><span>التاريخ:</span><span id="recDate"></span></div>
@@ -1211,7 +1210,7 @@ tailwind.config = {
         <tr><td class="p-2"><span class="kbd-hint" style="background:#059669;color:#fff;border-color:#059669;">F8</span></td><td class="p-2">نقدي كامل + حفظ + طباعة</td></tr>
         <tr><td class="p-2"><span class="kbd-hint">Ctrl+Enter</span></td><td class="p-2">حفظ وطباعة (نفس المدفوع)</td></tr>
         <tr><td class="p-2"><span class="kbd-hint" style="background:#d97706;color:#fff;border-color:#d97706;">F10</span></td><td class="p-2">تعليق الفاتورة الحالية</td></tr>
-        <tr><td class="p-2"><span class="kbd-hint" style="background:#4f46e5;color:#fff;border-color:#4f46e5;">F6</span></td><td class="p-2">استرجاع فاتورة معلّقة</td></tr>
+        <tr><td class="p-2"><span class="kbd-hint" style="background:#4f46e5;color:#fff;border-color:#4f46e5;">F6</span></td><td class="p-2">الفواتير المعلقة</td></tr>
         <tr><td class="p-2"><span class="kbd-hint">F4</span></td><td class="p-2">منتج سريع</td></tr>
         <tr><td class="p-2"><span class="kbd-hint">F9</span></td><td class="p-2">بيع سريع</td></tr>
         <tr><td class="p-2"><span class="kbd-hint">Esc</span></td><td class="p-2">إغلاق أي نافذة</td></tr>
