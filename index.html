@@ -239,7 +239,13 @@ tailwind.config = {
         </div>
         <div class="truncate">
           <h1 id="headerStoreName" class="text-base md:text-lg font-bold leading-tight truncate">مركز عاشور</h1>
-          <div id="syncStatus" class="text-[11px] opacity-90 font-bold leading-tight"></div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <div id="syncStatus" class="text-[11px] opacity-90 font-bold leading-tight"></div>
+            <!-- مؤشر حالة الحفظ الجديد -->
+            <div id="saveStatusIndicator" class="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 shadow-sm transition-all font-bold" title="حالة الحفظ">
+              <i class="fa-solid fa-check text-emerald-500"></i> <span>محفوظ</span>
+            </div>
+          </div>
         </div>
       </div>
       <div class="flex xl:hidden items-center gap-1.5 shrink-0">
