@@ -1,4 +1,4 @@
-/* firebase-sync.js — مزامنة 10 مجموعات + طابور رفع + إصلاحات */
+/* firebase-sync.js — مزامنة ذكية ومحسنة */
 const FireSync = {
   currentUser: null, _initialized: false, _listeners: [], _isUploading: false,
 
@@ -94,7 +94,7 @@ const FireSync = {
       if (c.exchangeRate) state.exchangeRate = c.exchangeRate;
       state.lastUpdated = c.lastUpdated;
       window.AshourDB?.save(state);
-      if (typeof renderAll === 'function') renderAll();
+      if (typeof safeRenderAll === 'function') safeRenderAll(); // تم التعديل
     }));
 
     const colls = [
@@ -111,16 +111,23 @@ const FireSync = {
     this._listeners.push(window.firebaseOnSnapshot(ref, (snap) => {
       let changed = false;
       snap.docChanges().forEach(ch => {
-        if (ch.type === 'removed') return;
-        const d = ch.doc.data(); if (!d || !d.id) return;
         const arr = state[arrKey]; if (!Array.isArray(arr)) return;
+        
+        // إصلاح: معالجة الحذف
+        if (ch.type === 'removed') {
+          const index = arr.findIndex(x => x.id === ch.doc.id);
+          if (index > -1) { arr.splice(index, 1); changed = true; }
+          return;
+        }
+
+        const d = ch.doc.data(); if (!d || !d.id) return;
         const i = arr.findIndex(x => x.id === d.id);
-        if (i < 0) arr.push(d); else arr[i] = d;
-        changed = true;
+        if (i < 0) { arr.push(d); changed = true; } 
+        else if (JSON.stringify(arr[i]) !== JSON.stringify(d)) { arr[i] = d; changed = true; }
       });
       if (changed) {
         window.AshourDB?.save(state);
-        if (typeof renderAll === 'function') renderAll();
+        if (typeof safeRenderAll === 'function') safeRenderAll(); // تم التعديل
       }
     }));
   },
@@ -140,7 +147,7 @@ const FireSync = {
         state.lastUpdated = Math.max(state.lastUpdated || 0, c.lastUpdated || 0);
       }
       window.AshourDB?.save(state);
-      if (typeof renderAll === 'function') renderAll();
+      if (typeof safeRenderAll === 'function') safeRenderAll();
     } catch (_) {}
   },
 
@@ -153,18 +160,28 @@ const FireSync = {
       data.lastUpdated = stamp;
       const payload = { products: data.products, clients: data.clients, storeInfo: data.storeInfo, exchangeRate: data.exchangeRate, lastUpdated: stamp };
       await window.firebaseSetDoc(window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'main'), payload);
-      await this._syncCollection(uid, 'invoices', data.invoices, 'syncedInvoices');
-      await this._syncCollection(uid, 'payments', data.payments, 'syncedPayments');
-      await this._syncCollection(uid, 'returns', data.returns, 'syncedReturns');
-      await this._syncCollection(uid, 'purchases', data.purchases, 'syncedPurchases');
-      await this._syncCollection(uid, 'companyPayments', data.companyPayments, 'syncedCompanyPayments');
-      await this._syncCollection(uid, 'expenses', data.expenses, 'syncedExpenses');
-      await this._syncCollection(uid, 'orders', data.orders, 'syncedOrders');
-      await this._syncCollection(uid, 'personDebts', data.personDebts, 'syncedPersonDebts');
-      await this._syncCollection(uid, 'companies', data.companies, 'syncedCompanies');
-      await this._syncCollection(uid, 'directSales', data.directSales, 'syncedDirectSales');
+      
+      const syncTasks = [
+        this._syncCollection(uid, 'invoices', data.invoices, 'syncedInvoices'),
+        this._syncCollection(uid, 'payments', data.payments, 'syncedPayments'),
+        this._syncCollection(uid, 'returns', data.returns, 'syncedReturns'),
+        this._syncCollection(uid, 'purchases', data.purchases, 'syncedPurchases'),
+        this._syncCollection(uid, 'companyPayments', data.companyPayments, 'syncedCompanyPayments'),
+        this._syncCollection(uid, 'expenses', data.expenses, 'syncedExpenses'),
+        this._syncCollection(uid, 'orders', data.orders, 'syncedOrders'),
+        this._syncCollection(uid, 'personDebts', data.personDebts, 'syncedPersonDebts'),
+        this._syncCollection(uid, 'companies', data.companies, 'syncedCompanies'),
+        this._syncCollection(uid, 'directSales', data.directSales, 'syncedDirectSales')
+      ];
+      await Promise.all(syncTasks);
       return true;
     } catch (e) { console.error('Sync error:', e); this._enqueue(data); return false; }
+  },
+
+  _hash(str) {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) { hash = ((hash << 5) - hash) + str.charCodeAt(i); hash |= 0; }
+    return hash;
   },
 
   async _syncCollection(uid, collName, items, markerKey) {
@@ -174,7 +191,8 @@ const FireSync = {
     for (const item of items) {
       if (!item || !item.id) continue;
       const key = String(item.id);
-      const hash = JSON.stringify(item).length + '_' + (item.ts || 0) + '_' + (item.status || 'active');
+      // إصلاح البصمة
+      const hash = this._hash(JSON.stringify(item)) + '_' + (item.ts || 0) + '_' + (item.status || 'active');
       const composite = key + '::' + hash;
       if (synced.has(composite)) continue;
       try {
