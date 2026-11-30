@@ -1222,36 +1222,42 @@ tailwind.config = {
 
 <datalist id="categoryList"></datalist>
 
-<script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-  import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+<!-- مكتبات Firebase v8 -->
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
 
+<script>
+  // بيانات مشروعك
   const firebaseConfig = {
     apiKey: "AIzaSyDrP28cCIUEijbGkUqkz-OtUFrLlvLsmeY",
     authDomain: "ashour-pos.firebaseapp.com",
     projectId: "ashour-pos",
-    storageBucket: "ashour-pos.appspot.com",
+    storageBucket: "ashour-pos.firebasestorage.app",
     messagingSenderId: "619934148936",
     appId: "1:619934148936:web:2ab4014729d64fb8786b7d"
   };
 
-  try {
-    const app = initializeApp(firebaseConfig);
-    window.firebaseAuth = getAuth(app);
-    window.firebaseDB = getFirestore(app);
-    window.googleProvider = new GoogleAuthProvider();
-    window.firebaseSignIn = signInWithPopup;
-    window.firebaseSignOut = signOut;
-    window.firebaseOnAuthStateChanged = onAuthStateChanged;
-    window.firebaseDoc = doc;
-    window.firebaseSetDoc = setDoc;
-    window.firebaseGetDoc = getDoc;
-    window.firebaseCollection = collection;
-    window.firebaseOnSnapshot = onSnapshot;
-  } catch (_) {}
+  // تهيئة Firebase
+  if (!firebase.apps.length) {
+    firebase.initializeApp(firebaseConfig);
+  }
+
+  // ربط المتغيرات ليتعرف عليها الكود الخاص بك
+  window.firebaseAuth = firebase.auth();
+  window.firebaseDB = firebase.firestore();
+  window.googleProvider = new firebase.auth.GoogleAuthProvider();
+  window.firebaseSignIn = (provider) => firebase.auth().signInWithPopup(provider || window.googleProvider);
+  window.firebaseSignOut = () => firebase.auth().signOut();
+  window.firebaseOnAuthStateChanged = (cb) => firebase.auth().onAuthStateChanged(cb);
+  window.firebaseDoc = (db, ...path) => db.doc(path.join('/'));
+  window.firebaseCollection = (db, path) => db.collection(path);
+  window.firebaseSetDoc = (ref, data, options) => options ? ref.set(data, options) : ref.set(data);
+  window.firebaseGetDoc = (ref) => ref.get();
+  window.firebaseOnSnapshot = (ref, callback) => ref.onSnapshot(callback);
 </script>
 
+<!-- ثم استدعاء ملفك -->
 <script src="firebase-sync.js"></script>
 <script src="db.js"></script>
 <script src="app.js"></script>
