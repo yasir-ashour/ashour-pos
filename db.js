@@ -1,9 +1,9 @@
-/* db.js — محرك التخزين (IndexedDB + localStorage) — إصلاحات كاملة */
+/* db.js — محرك التخزين (IndexedDB + localStorage) — النسخة النهائية */
 (function (global) {
   'use strict';
   const DB_NAME = 'ashour_pos_db', DB_VERSION = 2;
   const STORE_MAIN = 'main', STORE_BACKUP = 'backup', STORE_AUDIT = 'audit';
-  const LS_KEY = 'ashour_pos_db_v12', LS_BACKUP_KEY = 'ashour_pos_db_v12_mirror';
+  const LS_KEY = 'ashour_pos_db_v12'; // تم إزالة LS_BACKUP_KEY لتوفير المساحة
   let _db = null;
 
   function openDB() {
@@ -15,7 +15,7 @@
         const db = ev.target.result;
         if (!db.objectStoreNames.contains(STORE_MAIN)) db.createObjectStore(STORE_MAIN);
         if (!db.objectStoreNames.contains(STORE_BACKUP)) db.createObjectStore(STORE_BACKUP);
-        // تم إصلاح هذا السطر سابقاً ليتوافق مع الدالة
+        // إصلاح: إنشاء السجل مع keyPath
         if (!db.objectStoreNames.contains(STORE_AUDIT)) db.createObjectStore(STORE_AUDIT, { keyPath: 'ts' });
       };
       req.onsuccess = (ev) => { _db = ev.target.result; _db.onclose = () => { _db = null; }; resolve(_db); };
@@ -26,7 +26,8 @@
   function put(s, k, v) { 
     return openDB().then(db => new Promise((res, rej) => { 
       const tx = db.transaction(s, 'readwrite'); 
-      if (s === STORE_AUDIT) tx.objectStore(s).put(v); // تم الإصلاح: التمرير بدون مفتاح خارجي
+      // إصلاح: إذا كان سجل التدقيق، لا نمرر مفتاح خارجي
+      if (s === STORE_AUDIT) tx.objectStore(s).put(v); 
       else tx.objectStore(s).put(v, k); 
       tx.oncomplete = () => res(true); 
       tx.onerror = e => rej(e.target.error); 
@@ -37,7 +38,6 @@
   function del(s, k) { return openDB().then(db => new Promise((res, rej) => { const tx = db.transaction(s, 'readwrite'); tx.objectStore(s).delete(k); tx.oncomplete = () => res(true); tx.onerror = e => rej(e.target.error); })); }
   function clearStore(s) { return openDB().then(db => new Promise((res, rej) => { const tx = db.transaction(s, 'readwrite'); tx.objectStore(s).clear(); tx.oncomplete = () => res(true); tx.onerror = e => rej(e.target.error); })); }
 
-  // نسخ عميق سريع
   const deepClone = (obj) => {
     try { return structuredClone(obj); } catch(e) { return JSON.parse(JSON.stringify(obj)); }
   };
@@ -48,7 +48,7 @@
       const clonedState = deepClone(state);
       try { await put(STORE_MAIN, 'state', clonedState); okIDB = true; }
       catch (e) { errors.push('IndexedDB: ' + e.message); }
-      try { const j = JSON.stringify(clonedState); localStorage.setItem(LS_KEY, j); localStorage.setItem(LS_BACKUP_KEY, j); okLS = true; }
+      try { const j = JSON.stringify(clonedState); localStorage.setItem(LS_KEY, j); okLS = true; }
       catch (e) { errors.push('localStorage: ' + e.message); }
       return { ok: okIDB || okLS, okIndexedDB: okIDB, okLocalStorage: okLS, errors };
     },
@@ -67,7 +67,6 @@
           r.onsuccess = () => resolve(r.result || []);
           r.onerror = () => resolve([]);
         });
-        // إصلاح الفرز: يعتمد على ts رقمياً وليس أبجدياً
         records.sort((a, b) => (b.ts || 0) - (a.ts || 0)); 
         if (records.length > maxCount) {
           const toDelete = records.slice(maxCount);
@@ -79,7 +78,7 @@
     },
     async load() {
       try { const d = await get(STORE_MAIN, 'state'); if (d && typeof d === 'object') return { ok: true, source: 'indexeddb', state: d }; } catch (_) {}
-      try { const raw = localStorage.getItem(LS_KEY) || localStorage.getItem(LS_BACKUP_KEY); if (raw) return { ok: true, source: 'localstorage', state: JSON.parse(raw) }; } catch (_) {}
+      try { const raw = localStorage.getItem(LS_KEY); if (raw) return { ok: true, source: 'localstorage', state: JSON.parse(raw) }; } catch (_) {}
       try {
         const db = await openDB();
         const backups = await new Promise((res) => { const tx = db.transaction(STORE_BACKUP, 'readonly'); const r = tx.objectStore(STORE_BACKUP).getAll(); r.onsuccess = () => res(r.result || []); r.onerror = () => res([]); });
@@ -113,7 +112,7 @@
       try { await clearStore(STORE_MAIN); } catch (_) {}
       try { await clearStore(STORE_BACKUP); } catch (_) {}
       try { await clearStore(STORE_AUDIT); } catch (_) {}
-      try { localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_BACKUP_KEY); } catch (_) {}
+      try { localStorage.removeItem(LS_KEY); } catch (_) {}
     }
   };
   global.AshourDB = Storage;
