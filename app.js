@@ -113,7 +113,7 @@ function defaultState() {
   return {
     pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0, pinChangedByUser: false,
     settings: { role: 'admin' },
-    storeInfo: { name: 'مركز عاشور', phone: '0991234567', address: 'السوق المركزي - صالة الجملة', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
+    storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
     displayCurrency: 'SYP', exchangeRate: 15000, printerWidth: 80, darkMode: false,
     products: [], clients: [{ id:'c1', name:'زبون نقدي مباشر', type:'retail', phone:'-', address:'-', openingDebt:0, customPrices:{}, creditLimit:0 }],
     invoices: [], expenses: [], payments: [], returns: [], directSales: [], noInvoiceItems: [], refunds: [],
@@ -712,7 +712,7 @@ function renderPosProducts() {
           <span class="text-[10px] text-ashour font-bold bg-ashour/10 px-1.5 py-0.5 rounded w-fit num-tabular">${esc(p.sku||'-')}</span>
           <span class="text-[9px] px-1.5 py-0.5 rounded font-bold num-tabular ${badge}">${fmt(s)}</span>
         </div>
-        <h4 class="font-bold text-xs text-slate-800 line-clamp-2 leading-tight mt-1">${esc(p.name)}</h4>
+        <h4 class="font-bold text-sm md:text-base text-slate-800 line-clamp-2 leading-tight mt-1">${esc(p.name)}</h4>
       </div>
       <div class="mt-1.5 flex items-end justify-between border-t border-slate-100 pt-1 num-tabular">
         <span class="text-xs ${price > 0 ? (res.isCustom ? 'text-purple-700 font-bold' : 'text-ashour font-bold') : 'text-rose-500 font-bold text-[10px]'}">${price > 0 ? fmtCur(price) : 'حدد السعر'}</span>
