@@ -1,34 +1,6 @@
-/* firebase-sync.js — مزامنة لحظية متعددة الأجهزة */
+/* firebase-sync.js — مزامنة 10 مجموعات + طابور رفع + إصلاحات */
 const FireSync = {
-  currentUser: null,
-  _isSyncing: false,
-  _initialized: false,
-  _listeners: [],
-
-  _mergeById(localArr = [], remoteArr = []) {
-    const map = new Map();
-    (Array.isArray(localArr) ? localArr : []).forEach((item) => {
-      if (item && item.id != null) map.set(String(item.id), item);
-    });
-    (Array.isArray(remoteArr) ? remoteArr : []).forEach((item) => {
-      if (item && item.id != null) {
-        const key = String(item.id);
-        const existing = map.get(key);
-        if (existing && typeof existing === 'object' && typeof item === 'object') {
-          // نحتفظ بالحقوق المحلية للحقول الحساسة (السعر، المخزون) لأنها business-critical
-          const merged = { ...existing, ...item };
-          // لو الفرق أقل من 30 ثانية، المحلي يفوز في المخزون
-          if (existing._localTs && (Date.now() - existing._localTs) < 30000) {
-            merged.stock = existing.stock;
-          }
-          map.set(key, merged);
-        } else {
-          map.set(key, item);
-        }
-      }
-    });
-    return Array.from(map.values());
-  },
+  currentUser: null, _initialized: false, _listeners: [], _isUploading: false,
 
   init() {
     const auth = window.firebaseAuth;
@@ -40,16 +12,14 @@ const FireSync = {
       this.currentUser = user;
       this._updateLoginUI(user);
       if (user) {
-        if (navigator.onLine) {
-          this.startRealtimeListeners(user.uid);
-          await this.loadInitialData(user.uid);
-        }
-      } else {
-        this.stopRealtimeListeners();
-      }
+        if (navigator.onLine) { this.startRealtimeListeners(user.uid); await this.loadInitialData(user.uid); }
+      } else this.stopRealtimeListeners();
     });
 
-    window.addEventListener('online', () => this._updateLoginUI(this.currentUser));
+    window.addEventListener('online', () => {
+      this._updateLoginUI(this.currentUser);
+      if (this.currentUser) { this.startRealtimeListeners(this.currentUser.uid); this.flushQueue(); }
+    });
     window.addEventListener('offline', () => this._updateLoginUI(this.currentUser));
   },
 
@@ -61,162 +31,180 @@ const FireSync = {
     const emailEl = document.getElementById('settingsSyncEmail');
     const headerStatus = document.getElementById('syncStatus');
 
-    if (!isOnline && headerStatus) {
-      headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين (محلي 100%)`;
-    }
-
+    if (!isOnline && headerStatus) headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين (محلي)`;
     if (user) {
       if (text) text.textContent = 'تسجيل الخروج';
-      if (btn) {
-        btn.classList.remove('bg-white', 'text-blue-700', 'border-blue-300', 'hover:bg-blue-50');
-        btn.classList.add('bg-rose-50', 'text-rose-700', 'border-rose-300', 'hover:bg-rose-100');
-      }
-      if (statusEl) {
-        if (!isOnline) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-cloud-slash"></i> غير متصل</span>`;
-        else statusEl.innerHTML = `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-bolt"></i> مزامنة لحظية متصلة</span>`;
-      }
+      if (btn) { btn.classList.remove('bg-white','text-blue-700','border-blue-300','hover:bg-blue-50'); btn.classList.add('bg-rose-50','text-rose-700','border-rose-300','hover:bg-rose-100'); }
+      if (statusEl) statusEl.innerHTML = isOnline ? `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-bolt"></i> مزامنة لحظية</span>` : `<span class="text-amber-600 font-bold"><i class="fa-solid fa-cloud-slash"></i> غير متصل</span>`;
       if (emailEl) emailEl.textContent = user.email || '';
-      if (headerStatus && isOnline) headerStatus.innerHTML = `<i class="fa-solid fa-bolt text-emerald-300"></i> متزامن لحظياً`;
+      if (headerStatus && isOnline) headerStatus.innerHTML = `<i class="fa-solid fa-bolt text-emerald-300"></i> متزامن`;
     } else {
       if (text) text.textContent = 'تسجيل الدخول بـ Google';
-      if (btn) {
-        btn.classList.add('bg-white', 'text-blue-700', 'border-blue-300', 'hover:bg-blue-50');
-        btn.classList.remove('bg-rose-50', 'text-rose-700', 'border-rose-300', 'hover:bg-rose-100');
-      }
+      if (btn) { btn.classList.add('bg-white','text-blue-700','border-blue-300','hover:bg-blue-50'); btn.classList.remove('bg-rose-50','text-rose-700','border-rose-300','hover:bg-rose-100'); }
       if (statusEl) statusEl.innerHTML = `<span class="text-slate-500"><i class="fa-solid fa-cloud-slash"></i> غير متزامن</span>`;
-      if (emailEl) emailEl.textContent = 'سجّل الدخول للمزامنة اللحظية بين أجهزتك';
-      if (headerStatus && isOnline) headerStatus.innerHTML = `<i class="fa-solid fa-hard-drive text-emerald-300"></i> تخزين محلي`;
+      if (emailEl) emailEl.textContent = 'سجّل الدخول للمزامنة';
+      if (headerStatus && isOnline) headerStatus.innerHTML = `<i class="fa-solid fa-hard-drive text-emerald-300"></i> محلي`;
     }
   },
 
   async login() {
     if (!navigator.onLine) return Swal.fire('لا يوجد إنترنت', 'تسجيل الدخول يحتاج اتصالاً.', 'info');
     if (!window.firebaseAuth || !window.firebaseSignIn) return;
-    try {
-      await window.firebaseSignIn(window.firebaseAuth, window.googleProvider);
-    } catch (error) {
-      if (error.code === 'auth/popup-blocked') Swal.fire('خطأ', 'المتصفح منع النافذة. اسمح بها.', 'error');
-      else if (error.code === 'auth/unauthorized-domain') Swal.fire('خطأ', 'النطاق غير مصرح في Firebase.', 'error');
-      else Swal.fire('خطأ', error.message || 'فشل تسجيل الدخول', 'error');
+    try { await window.firebaseSignIn(window.firebaseAuth, window.googleProvider); }
+    catch (e) {
+      if (e.code === 'auth/popup-blocked') Swal.fire('خطأ', 'المتصفح منع النافذة.', 'error');
+      else if (e.code === 'auth/unauthorized-domain') Swal.fire('خطأ', 'النطاق غير مصرح.', 'error');
     }
   },
-
   async logout() {
     if (!window.firebaseAuth || !window.firebaseSignOut) return;
-    const confirmed = await Swal.fire({ title: 'تسجيل خروج؟', icon: 'question', showCancelButton: true, confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
-    if (confirmed.isConfirmed) {
-      this.stopRealtimeListeners();
-      await window.firebaseSignOut(window.firebaseAuth);
-    }
+    const r = await Swal.fire({ title: 'تسجيل خروج؟', icon: 'question', showCancelButton: true, confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
+    if (r.isConfirmed) { this.stopRealtimeListeners(); await window.firebaseSignOut(window.firebaseAuth); }
+  },
+
+  _mergeById(localArr = [], remoteArr = []) {
+    const map = new Map();
+    (Array.isArray(localArr) ? localArr : []).forEach(it => { if (it && it.id != null) map.set(String(it.id), it); });
+    (Array.isArray(remoteArr) ? remoteArr : []).forEach(it => {
+      if (it && it.id != null) {
+        const key = String(it.id);
+        const ex = map.get(key);
+        if (ex && typeof ex === 'object' && typeof it === 'object') {
+          const merged = { ...ex, ...it };
+          if (ex._localTs && (Date.now() - ex._localTs) < 30000) merged.stock = ex.stock;
+          map.set(key, merged);
+        } else map.set(key, it);
+      }
+    });
+    return Array.from(map.values());
   },
 
   startRealtimeListeners(uid) {
     this.stopRealtimeListeners();
     if (!window.firebaseDB || !window.firebaseOnSnapshot) return;
 
-    // 1. الوثيقة الأساسية (منتجات، زبائن، إعدادات)
-    const mainDocRef = window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'main');
-    const unsubMain = window.firebaseOnSnapshot(mainDocRef, (docSnap) => {
-      if (!docSnap.exists()) return;
-      const cloudMain = docSnap.data();
-      if (!cloudMain.lastUpdated || cloudMain.lastUpdated <= (state.lastUpdated || 0)) return;
-      state.products = this._mergeById(state.products, cloudMain.products || []);
-      state.clients = this._mergeById(state.clients, cloudMain.clients || []);
-      if (cloudMain.storeInfo) state.storeInfo = { ...state.storeInfo, ...cloudMain.storeInfo };
-      if (cloudMain.exchangeRate) state.exchangeRate = cloudMain.exchangeRate;
-      state.lastUpdated = cloudMain.lastUpdated;
-      if (window.AshourDB) AshourDB.save(state);
+    const mainRef = window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'main');
+    this._listeners.push(window.firebaseOnSnapshot(mainRef, (snap) => {
+      if (!snap.exists()) return;
+      const c = snap.data();
+      if (!c.lastUpdated || c.lastUpdated <= (state.lastUpdated || 0)) return;
+      if (Array.isArray(c.products)) state.products = this._mergeById(state.products, c.products);
+      if (Array.isArray(c.clients)) state.clients = this._mergeById(state.clients, c.clients);
+      if (c.storeInfo) state.storeInfo = { ...state.storeInfo, ...c.storeInfo };
+      if (c.exchangeRate) state.exchangeRate = c.exchangeRate;
+      state.lastUpdated = c.lastUpdated;
+      window.AshourDB?.save(state);
       if (typeof renderAll === 'function') renderAll();
-      if (typeof toast === 'function') toast('تم استلام تحديث للمنتجات أو الزبائن', 'info');
-    });
-    this._listeners.push(unsubMain);
+    }));
 
-    // 2. الفواتير (added + modified + removed)
-    const invColRef = window.firebaseCollection(window.firebaseDB, 'users', uid, 'invoices');
-    const unsubInvs = window.firebaseOnSnapshot(invColRef, (snapshot) => {
-      let hasChange = false;
-      snapshot.docChanges().forEach((change) => {
-        const data = change.doc.data();
-        if (change.type === 'added') {
-          if (!state.invoices.some(i => i.id === data.id)) {
-            state.invoices.push(data);
-            hasChange = true;
-            if (typeof playSound === 'function') playSound('scan');
-            if (typeof toast === 'function') toast(`فاتورة جديدة: ${data.id}`, 'info');
-          }
-        } else if (change.type === 'modified') {
-          const idx = state.invoices.findIndex(i => i.id === data.id);
-          if (idx >= 0) { state.invoices[idx] = data; hasChange = true; }
-          else { state.invoices.push(data); hasChange = true; }
-          if (typeof toast === 'function') toast(`تحديث فاتورة: ${data.id}`, 'info');
-        } else if (change.type === 'removed') {
-          const before = state.invoices.length;
-          state.invoices = state.invoices.filter(i => i.id !== data.id);
-          if (state.invoices.length !== before) hasChange = true;
-        }
+    const colls = [
+      ['invoices', 'invoices'], ['payments', 'payments'], ['returns', 'returns'],
+      ['purchases', 'purchases'], ['companyPayments', 'companyPayments'],
+      ['expenses', 'expenses'], ['orders', 'orders'], ['personDebts', 'personDebts'],
+      ['companies', 'companies'], ['directSales', 'directSales']
+    ];
+    colls.forEach(([name, arrKey]) => this._listenCollection(uid, name, arrKey));
+  },
+
+  _listenCollection(uid, name, arrKey) {
+    const ref = window.firebaseCollection(window.firebaseDB, 'users', uid, name);
+    this._listeners.push(window.firebaseOnSnapshot(ref, (snap) => {
+      let changed = false;
+      snap.docChanges().forEach(ch => {
+        if (ch.type === 'removed') return;
+        const d = ch.doc.data(); if (!d || !d.id) return;
+        const arr = state[arrKey]; if (!Array.isArray(arr)) return;
+        const i = arr.findIndex(x => x.id === d.id);
+        if (i < 0) arr.push(d); else arr[i] = d;
+        changed = true;
       });
-      if (hasChange) {
-        if (window.AshourDB) AshourDB.save(state);
+      if (changed) {
+        window.AshourDB?.save(state);
         if (typeof renderAll === 'function') renderAll();
       }
-    });
-    this._listeners.push(unsubInvs);
+    }));
   },
 
-  stopRealtimeListeners() {
-    this._listeners.forEach(unsub => { try { unsub(); } catch (_) {} });
-    this._listeners = [];
-  },
+  stopRealtimeListeners() { this._listeners.forEach(u => { try { u(); } catch (_) {} }); this._listeners = []; },
 
   async loadInitialData(uid) {
     if (!window.firebaseDB || !window.firebaseGetDoc) return;
-    const mainDocRef = window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'main');
-    const docSnap = await window.firebaseGetDoc(mainDocRef);
-    if (docSnap.exists()) {
-      const cloudMain = docSnap.data();
-      state.products = this._mergeById(state.products, cloudMain.products || []);
-      state.clients = this._mergeById(state.clients, cloudMain.clients || []);
-      if (cloudMain.storeInfo) state.storeInfo = { ...state.storeInfo, ...cloudMain.storeInfo };
-      if (cloudMain.exchangeRate) state.exchangeRate = cloudMain.exchangeRate;
-      state.lastUpdated = Math.max(state.lastUpdated || 0, cloudMain.lastUpdated || 0);
-    }
-    if (window.AshourDB) AshourDB.save(state);
-    if (typeof renderAll === 'function') renderAll();
+    try {
+      const snap = await window.firebaseGetDoc(window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'main'));
+      if (snap.exists()) {
+        const c = snap.data();
+        if (Array.isArray(c.products)) state.products = this._mergeById(state.products, c.products);
+        if (Array.isArray(c.clients)) state.clients = this._mergeById(state.clients, c.clients);
+        if (c.storeInfo) state.storeInfo = { ...state.storeInfo, ...c.storeInfo };
+        if (c.exchangeRate) state.exchangeRate = c.exchangeRate;
+        state.lastUpdated = Math.max(state.lastUpdated || 0, c.lastUpdated || 0);
+      }
+      window.AshourDB?.save(state);
+      if (typeof renderAll === 'function') renderAll();
+    } catch (_) {}
   },
 
   async saveToCloud(data) {
     if (!this.currentUser || !window.firebaseDB) return false;
-    if (!navigator.onLine) return false;
+    if (!navigator.onLine) { this._enqueue(data); return false; }
     try {
       const uid = this.currentUser.uid;
       const stamp = Date.now();
       data.lastUpdated = stamp;
-
-      const mainPayload = {
-        products: data.products, clients: data.clients,
-        storeInfo: data.storeInfo, exchangeRate: data.exchangeRate,
-        lastUpdated: stamp
-      };
-      const mainDocRef = window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'main');
-      await window.firebaseSetDoc(mainDocRef, mainPayload);
-
-      if (!data.syncedInvoices || !Array.isArray(data.syncedInvoices)) {
-        data.syncedInvoices = JSON.parse(localStorage.getItem('ashour_synced_invoices') || '[]');
-      }
-      const newInvoices = data.invoices.filter(inv => !data.syncedInvoices.includes(inv.id));
-      for (const inv of newInvoices) {
-        const invDocRef = window.firebaseDoc(window.firebaseDB, 'users', uid, 'invoices', String(inv.id));
-        await window.firebaseSetDoc(invDocRef, inv);
-        data.syncedInvoices.push(inv.id);
-      }
-      if (newInvoices.length > 0) {
-        localStorage.setItem('ashour_synced_invoices', JSON.stringify(data.syncedInvoices));
-      }
+      const payload = { products: data.products, clients: data.clients, storeInfo: data.storeInfo, exchangeRate: data.exchangeRate, lastUpdated: stamp };
+      await window.firebaseSetDoc(window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'main'), payload);
+      await this._syncCollection(uid, 'invoices', data.invoices, 'syncedInvoices');
+      await this._syncCollection(uid, 'payments', data.payments, 'syncedPayments');
+      await this._syncCollection(uid, 'returns', data.returns, 'syncedReturns');
+      await this._syncCollection(uid, 'purchases', data.purchases, 'syncedPurchases');
+      await this._syncCollection(uid, 'companyPayments', data.companyPayments, 'syncedCompanyPayments');
+      await this._syncCollection(uid, 'expenses', data.expenses, 'syncedExpenses');
+      await this._syncCollection(uid, 'orders', data.orders, 'syncedOrders');
+      await this._syncCollection(uid, 'personDebts', data.personDebts, 'syncedPersonDebts');
+      await this._syncCollection(uid, 'companies', data.companies, 'syncedCompanies');
+      await this._syncCollection(uid, 'directSales', data.directSales, 'syncedDirectSales');
       return true;
-    } catch (e) {
-      console.error('Sync error:', e);
-      return false;
+    } catch (e) { console.error('Sync error:', e); this._enqueue(data); return false; }
+  },
+
+  async _syncCollection(uid, collName, items, markerKey) {
+    if (!Array.isArray(items) || !items.length) return;
+    if (!Array.isArray(state[markerKey])) state[markerKey] = [];
+    const synced = new Set(state[markerKey]);
+    for (const item of items) {
+      if (!item || !item.id) continue;
+      const key = String(item.id);
+      const hash = JSON.stringify(item).length + '_' + (item.ts || 0) + '_' + (item.status || 'active');
+      const composite = key + '::' + hash;
+      if (synced.has(composite)) continue;
+      try {
+        await window.firebaseSetDoc(window.firebaseDoc(window.firebaseDB, 'users', uid, collName, key), item);
+        state[markerKey].push(composite);
+        if (state[markerKey].length > 5000) state[markerKey] = state[markerKey].slice(-3000);
+      } catch (e) { console.warn(`${collName}/${key} fail:`, e); }
     }
+    try { localStorage.setItem('ashour_sync_' + markerKey, JSON.stringify(state[markerKey])); } catch (_) {}
+  },
+
+  _enqueue(data) {
+    try {
+      const q = JSON.parse(localStorage.getItem('ashour_upload_queue') || '[]');
+      q.push({ ts: Date.now() });
+      if (q.length > 50) q.splice(0, q.length - 50);
+      localStorage.setItem('ashour_upload_queue', JSON.stringify(q));
+    } catch (_) {}
+  },
+
+  async flushQueue() {
+    if (this._isUploading || !this.currentUser || !navigator.onLine) return;
+    this._isUploading = true;
+    try {
+      const q = JSON.parse(localStorage.getItem('ashour_upload_queue') || '[]');
+      if (!q.length) { this._isUploading = false; return; }
+      localStorage.removeItem('ashour_upload_queue');
+      await this.saveToCloud(state);
+    } catch (_) {}
+    this._isUploading = false;
   }
 };
 
