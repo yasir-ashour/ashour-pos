@@ -1,20 +1,24 @@
 {
-  "id": "./",
-  "name": "مركز عاشور — نقطة البيع",
-  "short_name": "مركز عاشور",
-  "description": "نظام نقاط البيع والمخزون والديون لمركز عاشور",
+  "name": "مركز عاشور - نقاط البيع",
+  "short_name": "عاشور POS",
+  "description": "نظام إدارة المبيعات والمخزون",
   "start_url": "./index.html",
-  "scope": "./",
   "display": "standalone",
-  "background_color": "#F4F7F9",
-  "theme_color": "#0F5C4E",
-  "dir": "rtl",
-  "lang": "ar",
-  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#1e293b",
+  "orientation": "portrait",
   "icons": [
-    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "./maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
-    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
   ]
 }
