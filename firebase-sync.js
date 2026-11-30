@@ -1,4 +1,4 @@
-// firebase-sync.js — المزامنة السحابية مع قائمة انتظار تلقائية ومزامنة لحظية
+// firebase-sync.js — المزامنة السحابية مع قائمة انتظار تلقائية ومزامنة لحظية (إصدار v8)
 const FireSync = {
   currentUser: null,
   _isSyncing: false,
@@ -100,13 +100,14 @@ const FireSync = {
     if (this._initialized) return;
     this._initialized = true;
 
-    window.firebaseOnAuthStateChanged(auth, async (user) => {
+    // ✅ إصلاح: إزالة تمرير auth لأن دالة onAuthStateChanged في v8 لا تحتاجه
+    window.firebaseOnAuthStateChanged(async (user) => {
       this.currentUser = user;
       this._updateLoginUI(user);
       if (user) {
         if (navigator.onLine) {
           await this.loadFromCloud(user.uid);
-          this.startRealtimeListener(user.uid); // تفعيل المزامنة اللحظية
+          this.startRealtimeListener(user.uid); // تفعيل اللحظية
           if (this._hasPendingUpload && typeof state !== 'undefined') {
             await this.saveToCloud(state);
           }
@@ -138,29 +139,27 @@ const FireSync = {
     });
   },
 
-  // ==== إضافة المزامنة اللحظية ====
+  // ==== [جديد] المزامنة اللحظية ====
   startRealtimeListener(uid) {
-    if (!window.firebaseDB || !window.firebaseOnSnapshot || !window.firebaseDoc) return;
+    if (!window.firebaseDB) return;
     this.stopRealtimeListener();
 
-    const userDoc = window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'data');
-    this._unsubscribeMain = window.firebaseOnSnapshot(userDoc, (docSnap) => {
-      if (docSnap.exists() && !this._isRemoteUpdate) {
+    const userDoc = window.firebaseDB.collection('users').doc(uid).collection('store').doc('data');
+    this._unsubscribeMain = userDoc.onSnapshot((docSnap) => {
+      if (docSnap.exists && !this._isRemoteUpdate) {
         const cloudData = docSnap.data() || {};
         const cloudLastUpdate = Number(cloudData.lastUpdated) || 0;
         const localLastUpdate = Number(state.lastUpdated) || 0;
 
-        // إذا كانت السحابة أحدث، قم بتحديث الشاشة
-        if (cloudLastUpdate > localLastUpdate) {
-          this._isRemoteUpdate = true; 
+        if (cloudLastUpdate > localLastUpdate + 1000) {
+          this._isRemoteUpdate = true;
           state = this._reconcileState(state, cloudData);
           if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
-          
           if (typeof safeRenderAll === 'function') safeRenderAll();
           else if (typeof renderAll === 'function') renderAll();
           
           if (typeof toast === 'function') toast('تم تحديث البيانات من جهاز آخر', 'info');
-          setTimeout(() => { this._isRemoteUpdate = false; }, 1000); // فك القفل بعد ثانية
+          setTimeout(() => { this._isRemoteUpdate = false; }, 1500); // فك القفل
         }
       }
     });
@@ -174,7 +173,6 @@ const FireSync = {
   },
 
   _updateLoginUI(user) {
-    // ... (نفس الكود الخاص بك بدون تغيير) ...
     const isOnline = navigator.onLine;
     const btn = document.getElementById('settingsGoogleBtn');
     const text = document.getElementById('settingsGoogleBtnText');
@@ -183,9 +181,7 @@ const FireSync = {
     const headerStatus = document.getElementById('syncStatus');
 
     if (!isOnline) {
-      if (headerStatus) {
-        headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين (محلي 100%)`;
-      }
+      if (headerStatus) headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين (محلي 100%)`;
     }
 
     if (user) {
@@ -235,7 +231,8 @@ const FireSync = {
       return;
     }
     try {
-      await window.firebaseSignIn(window.firebaseAuth, window.googleProvider);
+      // ✅ إصلاح: في v8 تمرر المزود فقط لدالة signInWithPopup
+      await window.firebaseSignIn(window.googleProvider);
     } catch (error) {
       console.error('Login failed:', error);
       if (typeof Swal === 'undefined') return;
@@ -263,7 +260,8 @@ const FireSync = {
         cancelButtonText: 'إلغاء'
       });
       if (confirmed.isConfirmed) {
-        await window.firebaseSignOut(window.firebaseAuth);
+        this.stopRealtimeListener();
+        await window.firebaseSignOut(); // إزالة تمرير auth لتتوافق مع v8
         if (typeof toast === 'function') toast('تم تسجيل الخروج', 'success');
       }
     } catch (e) {}
@@ -291,7 +289,6 @@ const FireSync = {
     try {
       const stamp = Date.now();
       const payload = { ...JSON.parse(JSON.stringify(data)), lastUpdated: stamp };
-      // حماية بيانات الـ PIN
       delete payload.pinHash;
       delete payload.pinSalt;
       delete payload.pinAttempts;
