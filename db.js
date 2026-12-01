@@ -4,7 +4,7 @@
   const DB_NAME = 'ashour_pos_db', DB_VERSION = 2;
   const STORE_MAIN = 'main', STORE_BACKUP = 'backup', STORE_AUDIT = 'audit';
   const LS_KEY = 'ashour_pos_db_v12'; 
-  // تم إزالة LS_BACKUP_KEY لتوفير المساحة ومنع تكرار النسخ في localStorage (حل مشكلة امتلاء الذاكرة)
+  // تم إزالة LS_BACKUP_KEY لتوفير المساحة ومنع تكرار النسخ في localStorage
   let _db = null;
 
   function openDB() {
@@ -27,7 +27,7 @@
   function put(s, k, v) { 
     return openDB().then(db => new Promise((res, rej) => { 
       const tx = db.transaction(s, 'readwrite'); 
-      // إصلاح: إذا كان سجل التدقيق، لا نمرر مفتاح خارجي (لأنه يحتوي keyPath داخلي)
+      // إصلاح: إذا كان سجل التدقيق، لا نمرر مفتاح خارجي
       if (s === STORE_AUDIT) tx.objectStore(s).put(v); 
       else tx.objectStore(s).put(v, k); 
       tx.oncomplete = () => res(true); 
@@ -39,7 +39,6 @@
   function del(s, k) { return openDB().then(db => new Promise((res, rej) => { const tx = db.transaction(s, 'readwrite'); tx.objectStore(s).delete(k); tx.oncomplete = () => res(true); tx.onerror = e => rej(e.target.error); })); }
   function clearStore(s) { return openDB().then(db => new Promise((res, rej) => { const tx = db.transaction(s, 'readwrite'); tx.objectStore(s).clear(); tx.oncomplete = () => res(true); tx.onerror = e => rej(e.target.error); })); }
 
-  // نسخ عميق سريع لتجنب بطء JSON.parse(JSON.stringify)
   const deepClone = (obj) => {
     try { return structuredClone(obj); } catch(e) { return JSON.parse(JSON.stringify(obj)); }
   };
@@ -58,7 +57,7 @@
     async saveBackup(state) {
       try {
         const now = Date.now();
-        // إصلاح (نقطة 11): استخدام نفس الـ now للمفتاح والداخل لضمان الحذف الصحيح لاحقاً
+        // إصلاح (نقطة 11): استخدام نفس الـ now للمفتاح والداخل
         await put(STORE_BACKUP, 'backup_' + now, { ts: now, date: new Date().toISOString(), state: deepClone(state) });
         await this._trimBackups(10); return true;
       } catch (_) { return false; }
@@ -69,16 +68,16 @@
         const db = await openDB();
         const records = await new Promise((resolve) => {
           const tx = db.transaction(STORE_BACKUP, 'readonly');
-          const r = tx.objectStore(STORE_BACKUP).getAll(); // جلب العناصر لقراءة الـ ts منها
+          const r = tx.objectStore(STORE_BACKUP).getAll(); 
           r.onsuccess = () => resolve(r.result || []);
           r.onerror = () => resolve([]);
         });
-        // إصلاح: الفرز بالاعتماد على ts رقمياً (وليس أبجدياً)
+        // إصلاح: الفرز بالاعتماد على ts رقمياً
         records.sort((a, b) => (b.ts || 0) - (a.ts || 0)); 
         if (records.length > maxCount) {
           const toDelete = records.slice(maxCount);
           for (const rec of toDelete) { 
-            // إصلاح (نقطة 11): المفتاح الآن يطابق الـ ts الموجود في السجل بدقة
+            // إصلاح (نقطة 11): المفتاح يطابق الـ ts
             try { await del(STORE_BACKUP, 'backup_' + rec.ts); } catch (_) {} 
           }
         }
@@ -105,7 +104,7 @@
         try { const e = await navigator.storage.estimate(); s.estimate = { usage: e.usage || 0, quota: e.quota || 0, percent: e.quota ? Math.round((e.usage / e.quota) * 100) : 0 }; } catch (_) {}
       }
       
-      // ✅ إصلاح (نقطة 10): إرجاع المتغيرات التي تبحث عنها الواجهة لكي لا تظهر رسالة "تعذر قراءة حالة التخزين"
+      // ✅ إصلاح (نقطة 10): إرجاع المتغيرات التي تبحث عنها الواجهة
       s.ok = s.indexedDB === 'متاح ✓' || s.localStorage.includes('متاح');
       s.mode = s.indexedDB === 'متاح ✓' ? 'IndexedDB' : 'localStorage';
       
@@ -123,7 +122,7 @@
       try { await put(STORE_MAIN, 'cap_test', payload); okIDB = true; await del(STORE_MAIN, 'cap_test'); } catch (e) { err = 'IDB: ' + e.message; }
       try { const k = '__cap_test__'; localStorage.setItem(k, JSON.stringify(payload)); localStorage.removeItem(k); okLS = true; } catch (e) { err = (err || '') + ' LS: ' + e.message; }
       
-      // ✅ إصلاح: إرجاع ms و sizeKB بدلاً من writeMs و readMs لكي تعرضها الواجهة بشكل صحيح
+      // ✅ إصلاح: إرجاع ms و sizeKB
       return { ok: okIDB || okLS, okIDB, okLS, sizeKB, ms: Math.round(performance.now() - start), error: err };
     },
 
