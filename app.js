@@ -430,9 +430,9 @@ window.setProductStockExact = setProductStockExact;
 
 function isLowStock(p) { const t = p.lowStockThreshold != null ? toNum(p.lowStockThreshold) : 10; return toNum(p.stock) <= t; }
 function updateLowStockBadge() {
-  const n = state.products.filter(isLowStock).length;
+  // تم إيقاف تنبيهات المخزون
   const b = $('lowStockBadge'); if (!b) return;
-  if (n > 0) { b.textContent = n; b.classList.remove('hidden'); } else b.classList.add('hidden');
+  b.classList.add('hidden');
 }
 
 function renderInventory() {
@@ -487,7 +487,7 @@ function renderInventory() {
 function getClientRawBalance(clientId) {
   const c = state.clients.find(x => x.id === clientId); if (!c) return 0;
   return roundMoney(toNum(c.openingDebt) +
-    sumList(state.invoices.filter(i => i.clientId === clientId && i.status === 'active'), i => i.remaining) +
+    sumList(state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active'), i => i.remaining) +
     sumList((state.directSales||[]).filter(s => s.clientId === clientId), s => s.remaining) -
     sumList(state.payments.filter(p => p.clientId === clientId), p => p.amount) -
     sumList(state.returns.filter(r => r.clientId === clientId), r => r.amount));
@@ -496,7 +496,7 @@ function getClientDebt(clientId) { return Math.max(0, getClientRawBalance(client
 function getBalanceBefore(clientId, ts) {
   const c = state.clients.find(x => x.id === clientId); if (!c) return 0;
   return roundMoney(toNum(c.openingDebt) +
-    sumList(state.invoices.filter(i => i.clientId === clientId && i.status === 'active' && i.ts < ts), i => i.remaining) +
+    sumList(state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active' && i.ts < ts), i => i.remaining) +
     sumList((state.directSales||[]).filter(s => s.clientId === clientId && s.ts < ts), s => s.remaining) -
     sumList(state.payments.filter(p => p.clientId === clientId && p.ts < ts), p => p.amount) -
     sumList(state.returns.filter(r => r.clientId === clientId && r.ts < ts), r => r.amount));
@@ -540,7 +540,7 @@ window.openCustomPricesModal = openCustomPricesModal;
 function renderCustomPricesList() {
   const e = state.customPricesEditing; if (!e) return;
   const q = normalizeArabic(($('cpSearchInput')?.value || '').trim());
-  const list = state.products.filter(p => !q || normalizeArabic(p.name).includes(q) || normalizeArabic(p.sku).includes(q) || normalizeArabic(p.barcode).includes(q));
+  const list = state.products.filter(p => !p.isDeleted && (!q || normalizeArabic(p.name).includes(q) || normalizeArabic(p.sku).includes(q) || normalizeArabic(p.barcode).includes(q)));
   const setCount = Object.values(e.draft).filter(v => toNum(v) > 0).length;
   if ($('cpStats')) $('cpStats').textContent = `${setCount} سعر مفعّل`;
   if (!list.length) { $('customPricesList').innerHTML = `<div class="text-center py-10 text-slate-400 text-sm font-bold">لا توجد منتجات</div>`; return; }
@@ -607,7 +607,8 @@ function initPOSCategories() {
   if (!container) return;
   container.innerHTML = cats.map(cat => {
     const active = state.selectedPosCategory === cat;
-    const count = cat === 'الكل' ? state.products.length : state.products.filter(p => p.category === cat).length;
+    const visibleProducts = state.products.filter(p => !p.isDeleted);
+    const count = cat === 'الكل' ? visibleProducts.length : visibleProducts.filter(p => p.category === cat).length;
     return `<button type="button" data-cat="${esc(cat)}" class="pos-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition ${active ? 'bg-ashour text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">${esc(cat)} <span class="text-[10px] opacity-75">(${count})</span></button>`;
   }).join('');
   container.querySelectorAll('.pos-cat-btn').forEach(btn => btn.addEventListener('click', () => setPosCat(btn.dataset.cat)));
@@ -697,6 +698,7 @@ function renderPosProducts() {
   const search = normalizeArabic(($('posSearch')?.value || '').trim());
   const client = getSelectedPosClient();
   const filtered = state.products.filter(p => {
+    if (p.isDeleted) return false;
     const okCat = state.selectedPosCategory === 'الكل' || p.category === state.selectedPosCategory;
     return okCat && (!search || normalizeArabic(p.name).includes(search) || normalizeArabic(p.sku).includes(search) || normalizeArabic(p.barcode).includes(search));
   });
@@ -704,13 +706,10 @@ function renderPosProducts() {
   $('posProductsGrid').innerHTML = filtered.map(p => {
     const res = resolveProductPricing(p, client, state.posPriceOverride);
     const price = res.price;
-    const s = toNum(p.stock), th = p.lowStockThreshold != null ? toNum(p.lowStockThreshold) : 10;
-    const badge = s <= 0 ? 'bg-rose-100 text-rose-700' : (s <= th ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600');
     return `<div onclick="addToCart('${esc(p.id)}', this)" class="bg-white border ${res.isCustom ? 'border-purple-300 ring-1 ring-purple-200' : 'border-slate-200'} hover:border-ashour cursor-pointer transition flex flex-col justify-between rounded-xl p-2 shadow-sm card-hover relative group">
       <div>
         <div class="flex items-center justify-between gap-1">
           <span class="text-[10px] text-ashour font-bold bg-ashour/10 px-1.5 py-0.5 rounded w-fit num-tabular">${esc(p.sku||'-')}</span>
-          <span class="text-[9px] px-1.5 py-0.5 rounded font-bold num-tabular ${badge}">${fmt(s)}</span>
         </div>
         <h4 class="font-bold text-sm md:text-base text-slate-800 line-clamp-2 leading-tight mt-1">${esc(p.name)}</h4>
       </div>
@@ -730,13 +729,13 @@ function showFloatPlus(cardEl) {
   setTimeout(() => span.remove(), 750);
 }
 
-function handleQuickEntry(ev) {
+async function handleQuickEntry(ev) {
   if (ev.key !== 'Enter') return;
   const input = ev.target; const val = input.value.trim();
   if (!val) return;
-  let code = val, qty = 1;
-  if (val.includes('*')) { const p = val.split('*'); code = p[0].trim(); qty = Math.max(1, parseInt(p[1].trim(), 10) || 1); }
-  const product = state.products.find(p => String(p.barcode||'').trim() === code || String(p.sku||'').trim() === code || normalizeArabic(p.name) === normalizeArabic(code));
+  let code = val, qty = 1, explicitQty = false;
+  if (val.includes('*')) { const p = val.split('*'); code = p[0].trim(); qty = Math.max(1, parseInt(p[1].trim(), 10) || 1); explicitQty = true; }
+  const product = state.products.find(p => !p.isDeleted && (String(p.barcode||'').trim() === code || String(p.sku||'').trim() === code || normalizeArabic(p.name) === normalizeArabic(code)));
   if (!product) {
     playSound('error');
     Swal.fire({ icon: 'question', title: 'رمز غير موجود', text: `لم يتم العثور على منتج (${code}). فتح منتج سريع؟`, showCancelButton: true, confirmButtonColor: '#4f46e5', cancelButtonColor: '#64748b', confirmButtonText: 'منتج سريع', cancelButtonText: 'إغلاق' })
@@ -749,6 +748,21 @@ function handleQuickEntry(ev) {
     playSound('error');
     Swal.fire({ icon: 'info', title: 'السعر غير محدد', text: `حدّد سعر ${product.name} أولاً.`, confirmButtonColor: '#0F5C4E' }).then(() => openProductModal(product.id));
     return;
+  }
+  if (!explicitQty) {
+    const ask = await Swal.fire({
+      title: product.name,
+      text: `السعر: ${fmtCur(res.price)} — أدخل الكمية (أو اكتب الكود*الكمية مثل 123*5 لتجاوز النافذة)`,
+      input: 'number',
+      inputValue: 1,
+      inputAttributes: { min: 1, step: 'any' },
+      showCancelButton: true,
+      confirmButtonText: 'إضافة للسلة',
+      cancelButtonText: 'إلغاء',
+      confirmButtonColor: '#0F5C4E'
+    });
+    if (!ask.isConfirmed) { input.value = ''; input.focus(); return; }
+    qty = Math.max(0.01, roundMoney(ask.value) || 1);
   }
   const existing = state.cart.find(i => i.productId === product.id && !i.isQuickOnly);
   if (existing) existing.qty = roundMoney(toNum(existing.qty) + qty);
@@ -893,7 +907,8 @@ function renderCart(animateLast = false) {
         <div class="flex-grow min-w-0">
           <h5 class="font-bold text-xs text-slate-800 truncate">${esc(info.name)} ${info.isCustom ? '<span class="text-[10px] bg-purple-100 text-purple-800 px-1 rounded">خاص</span>' : ''}</h5>
           <div class="flex items-center gap-1">
-            <button onclick="editCartItemPrice('${esc(info.key)}')" class="text-[11px] ${priceClass} font-semibold hover:underline cursor-pointer" title="اضغط لتعديل السعر">${fmtCur(info.unitPrice)}</button>
+            <button onclick="editCartItemPrice('${esc(info.key)}')" class="text-[11px] ${priceClass} font-semibold hover:underline cursor-pointer" title="تعديل السعر لهذه الفاتورة فقط">${fmtCur(info.unitPrice)}</button>
+            <button onclick="editCartItemPrice('${esc(info.key)}')" class="text-blue-500 hover:text-blue-700 mx-1" title="تعديل السعر لهذه الفاتورة فقط"><i class="fa-solid fa-pen text-xs"></i></button>
             ${info.hasCustomEdit ? `<span class="text-[10px] text-slate-400 line-through">${fmtCur(info.originalPrice)}</span><button onclick="resetCartItemPrice('${esc(info.key)}')" class="text-[9px] text-rose-500 hover:text-rose-700" title="استرجاع"><i class="fa-solid fa-rotate-left"></i></button>` : ''}
             <span class="text-[11px] text-slate-500">× ${item.qty}</span>
           </div>
@@ -964,7 +979,8 @@ async function checkoutPOS() {
     const info = getCartItemInfo(item);
     if (!info) return warn('منتج محذوف', 'أزل المنتجات المحذوفة', 'error');
     if (!(info.unitPrice > 0)) return warn('سعر غير محدد', info.name, 'error');
-    if (!info.isQuickOnly) {
+    // تم إيقاف فحص المخزون قبل البيع
+    if (false && !info.isQuickOnly) {
       const prod = state.products.find(p => p.id === info.productId);
       if (prod && toNum(prod.stock) < toNum(item.qty)) {
         const cont = await Swal.fire({ icon: 'warning', title: 'كمية غير كافية', text: `${prod.name}: المتوفر ${fmt(prod.stock)} والمطلوب ${fmt(item.qty)}. البيع بالسالب؟`, showCancelButton: true, confirmButtonColor: '#d97706', cancelButtonColor: '#64748b', confirmButtonText: 'متابعة', cancelButtonText: 'إلغاء' });
@@ -1010,14 +1026,15 @@ async function checkoutPOS() {
     const prevStockMap = new Map(state.products.map(p => [p.id, toNum(p.stock)]));
     const invId = nextInvoiceNumber();
 
+    // تم إيقاف خصم المخزون عند البيع. حقل stock يبقى كما هو.
     items.forEach(it => {
       if (!it.isQuickOnly) {
         const prod = state.products.find(p => p.id === it.productId);
         if (prod) {
-          const before = toNum(prod.stock);
-          const after = roundMoney(before - toNum(it.qty));
-          prod.stock = after;
-          logStockMovement(prod.id, 'sale', before, after, invId);
+          // const before = toNum(prod.stock);
+          // const after = roundMoney(before - toNum(it.qty));
+          // prod.stock = after;
+          // logStockMovement(prod.id, 'sale', before, after, invId);
         }
       }
     });
@@ -1033,11 +1050,16 @@ async function checkoutPOS() {
     };
     const prevInvs = [...state.invoices];
     state.invoices.push(inv);
-    state.products.forEach(p => { p._localTs = Date.now(); });
+    // لا نحدّث مخزون كل المنتجات عند البيع
     logAudit('بيع فاتورة', `فاتورة ${inv.id} للزبون ${client.name} بمبلغ ${fmtCur(total)} — متبقٍ ${fmtCur(remaining)}`);
     const ok = await saveToStorage();
     if (!ok) { state.invoices = prevInvs; state.invoiceCounter = prevCounter; state.products.forEach(p => { if (prevStockMap.has(p.id)) p.stock = prevStockMap.get(p.id); }); playSound('error'); return; }
     playSound('success');
+    const isMobileDevice = window.matchMedia('(max-width: 1023px)').matches;
+    if (isMobileDevice && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
+      window.FireSync.sendPrintJobToCloud(inv).catch(() => {});
+      toast('تم إرسال الفاتورة للطباعة على اللابتوب');
+    }
     try { showReceiptModal(inv); } catch (e) { console.error('Receipt error:', e); }
     clearCart();
     renderAll();
@@ -1077,14 +1099,15 @@ async function addCartToOrdersAndPrint() {
   const order = { id: 'ORD-' + Date.now().toString().slice(-6), ts: Date.now(), date: nowStr(), clientId: client.id, clientName: client.name, dueDate: formVals.dueDate, dueTime: '', dueTs: new Date(formVals.dueDate + 'T12:00:00').getTime(), items, discount, subtotal, total, notes: formVals.notes || '-', status: 'pending' };
 
   const prevStockMap = new Map(state.products.map(p => [p.id, toNum(p.stock)]));
-  if (state.cart && state.cart.length > 0) {
+  // تم إيقاف خصم المخزون عند تحويل السلة إلى طلب
+  if (false && state.cart && state.cart.length > 0) {
     state.cart.forEach(cartItem => {
       if (cartItem.isQuickOnly) return;
       const p = state.products.find(x => x.id === cartItem.productId);
       if (p) {
         const before = toNum(p.stock);
         const after = roundMoney(before - toNum(cartItem.qty));
-        p.stock = after;
+        // p.stock = after;
         p._localTs = Date.now();
         logStockMovement(p.id, 'order', before, after, order.id);
       }
@@ -1240,10 +1263,11 @@ async function saveDirectSale() {
 
   const saleId = 'QS-' + Date.now();
   let prevStock = null;
-  if (matched) {
+  // تم إيقاف خصم المخزون في البيع السريع
+  if (false && matched) {
     prevStock = toNum(matched.stock);
     const nextStock = roundMoney(prevStock - qty);
-    matched.stock = nextStock;
+    // matched.stock = nextStock;
     matched._localTs = Date.now();
     logStockMovement(matched.id, 'direct_sale', prevStock, nextStock, saleId);
   }
@@ -1254,7 +1278,7 @@ async function saveDirectSale() {
   const ok = await saveToStorage();
   if (!ok) { state.directSales.pop(); if (matched) matched.stock = prevStock; return; }
   closeModal('directSaleModal'); playSound('success'); renderAll();
-  toast(`تم تسجيل ${qty} × ${name}${matched ? ' (خُصم من المخزون)' : ''}`);
+  toast(`تم تسجيل ${qty} × ${name}`);
 }
 window.saveDirectSale = saveDirectSale;
 
@@ -1288,15 +1312,15 @@ window.toggleProductInputCurrency = toggleProductInputCurrency;
 function renderProductsTable() {
   const search = normalizeArabic(($('prodSearch')?.value || '').trim());
   const cat = $('prodCategoryFilter')?.value || '';
-  const list = state.products.filter(p => (!cat || p.category === cat) && (!search || normalizeArabic(p.name).includes(search) || normalizeArabic(p.sku).includes(search) || normalizeArabic(p.barcode).includes(search)));
+  const activeProducts = state.products.filter(p => !p.isDeleted);
+  const list = activeProducts.filter(p => (!cat || p.category === cat) && (!search || normalizeArabic(p.name).includes(search) || normalizeArabic(p.sku).includes(search) || normalizeArabic(p.barcode).includes(search)));
   if ($('prodCountBadge')) $('prodCountBadge').textContent = fmt(list.length);
   $('productsTableBody').innerHTML = list.map(p => {
-    const s = toNum(p.stock), th = p.lowStockThreshold != null ? toNum(p.lowStockThreshold) : 10;
+    const th = p.lowStockThreshold != null ? toNum(p.lowStockThreshold) : 10;
     return `<tr class="hover:bg-slate-50 border-b border-slate-100">
       <td class="p-3 text-ashour font-bold">${esc(p.sku||'-')}<br><span class="text-[11px] text-slate-500 font-normal">${esc(p.barcode||'')}</span></td>
       <td class="p-3 font-bold text-indigo-700">${esc(p.name)}</td>
       <td class="p-3"><span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[11px]">${esc(p.category||'-')}</span></td>
-      <td class="p-3 font-bold ${s<=0?'text-rose-600':(s<=th?'text-amber-700':'text-slate-800')}">${fmt(s)}</td>
       <td class="p-3 text-amber-700 font-bold">${fmt(th)}</td>
       <td class="p-3 text-slate-600">${fmtCur(p.cost)}</td>
       <td class="p-3 text-emerald-800">${fmtCur(p.retailPrice)}</td>
@@ -1306,7 +1330,7 @@ function renderProductsTable() {
         <button onclick="deleteProduct('${esc(p.id)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-600 hover:text-white px-2.5 py-1 rounded transition text-xs font-bold"><i class="fa-solid fa-trash"></i></button>
       </div></td>
     </tr>`;
-  }).join('') || `<tr><td colspan="9" class="p-6 text-center text-slate-400 text-sm">لا توجد منتجات</td></tr>`;
+  }).join('') || `<tr><td colspan="8" class="p-6 text-center text-slate-400 text-sm">لا توجد منتجات</td></tr>`;
 }
 
 function openProductModal(prodId = null) {
@@ -1368,11 +1392,11 @@ async function saveProduct() {
     const p = state.products.find(x => x.id === editId); if (!p) return;
     prev = { ...p };
     if (toNum(p.stock) !== stock) logStockMovement(p.id, 'edit', toNum(p.stock), stock, 'EDIT');
-    Object.assign(p, { sku, barcode, name, category, stock, cost, retailPrice: retail, wholesalePrice: wholesale, lowStockThreshold: th, _localTs: Date.now() });
+    Object.assign(p, { sku, barcode, name, category, stock, cost, retailPrice: retail, wholesalePrice: wholesale, lowStockThreshold: th, _localTs: Date.now(), _isDirty: true });
     logAudit('تعديل منتج', name);
   } else {
     const newId = Date.now().toString();
-    state.products.push({ id: newId, sku, barcode, name, category, stock, cost, retailPrice: retail, wholesalePrice: wholesale, lowStockThreshold: th, _localTs: Date.now() });
+    state.products.push({ id: newId, sku, barcode, name, category, stock, cost, retailPrice: retail, wholesalePrice: wholesale, lowStockThreshold: th, _localTs: Date.now(), _isDirty: true });
     if (stock !== 0) logStockMovement(newId, 'create', 0, stock, 'NEW');
     logAudit('إضافة منتج', `${name} (كود: ${sku})`);
   }
@@ -1388,44 +1412,35 @@ async function deleteProduct(id) {
   if (pIndex === -1) return;
 
   const confirm = await Swal.fire({
-    title: 'تأكيد الحذف',
-    text: 'سيتم حذف المنتج نهائياً',
+    title: 'تأكيد الأرشفة',
+    text: 'سيتم أرشفة المنتج ولن يظهر في الكاشير ولا في جدول المنتجات. يُحذف نهائياً بعد 30 يوماً.',
     icon: 'warning',
     showCancelButton: true,
-    confirmButtonColor: '#d33',
-    cancelButtonColor: '#3085d6',
-    confirmButtonText: 'نعم',
+    confirmButtonColor: '#d97706',
+    cancelButtonColor: '#64748b',
+    confirmButtonText: 'أرشفة',
     cancelButtonText: 'إلغاء'
   });
   if (!confirm.isConfirmed) return;
 
   const deletedProduct = state.products[pIndex];
-  const prevClients = JSON.parse(JSON.stringify(state.clients || []));
   const prevCart = [...(state.cart || [])];
-
-  state.products.splice(pIndex, 1);
+  deletedProduct.isDeleted = true;
+  deletedProduct.deletedAt = Date.now();
+  deletedProduct._localTs = Date.now();
+  deletedProduct._isDirty = true;
   state.cart = state.cart.filter(i => i.productId !== id);
-
-  if (state.clients) {
-    state.clients.forEach(c => {
-      if (c.customPrices && Object.prototype.hasOwnProperty.call(c.customPrices, id)) {
-        delete c.customPrices[id];
-      }
-    });
-  }
-
-  logAudit('حذف منتج', deletedProduct ? deletedProduct.name : id);
+  logAudit('أرشفة منتج', deletedProduct ? deletedProduct.name : id);
 
   try {
-    await window.AshourDB.save(state);
-    if (window.FireSync && window.FireSync.currentUser && typeof window.FireSync.saveToCloud === 'function') {
-      await window.FireSync.saveToCloud(state);
-    }
+    const ok = await saveToStorage();
+    if (!ok) throw new Error('save failed');
     if (typeof renderAll === 'function') renderAll();
-    Swal.fire('تم', 'تم حذف المنتج', 'success');
+    Swal.fire('تم', 'تم أرشفة المنتج بنجاح', 'success');
   } catch (e) {
-    state.products.splice(pIndex, 0, deletedProduct);
-    state.clients = prevClients;
+    delete deletedProduct.isDeleted;
+    delete deletedProduct.deletedAt;
+    delete deletedProduct._isDirty;
     state.cart = prevCart;
     if (typeof renderAll === 'function') renderAll();
     Swal.fire('خطأ', 'فشل الحفظ، تم التراجع', 'error');
@@ -1769,7 +1784,7 @@ window.removeClientSpecialPrice = removeClientSpecialPrice;
 
 function renderClientLedger(clientId) {
   const c = state.clients.find(x => x.id === clientId); if (!c) return;
-  const invs = state.invoices.filter(i => i.clientId === clientId && i.status === 'active');
+  const invs = state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active');
   const dSales = (state.directSales||[]).filter(s => s.clientId === clientId && toNum(s.remaining) > 0);
   const pays = state.payments.filter(p => p.clientId === clientId);
   const rets = state.returns.filter(r => r.clientId === clientId);
@@ -1838,7 +1853,7 @@ window.deletePayment = deletePayment;
 
 function renderClientReturnsTab(clientId) {
   const listEl = $('clientReturnableItemsList'), histEl = $('clientReturnsHistoryList'); if (!listEl) return;
-  const invs = state.invoices.filter(i => i.clientId === clientId && i.status === 'active');
+  const invs = state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active');
   const map = new Map();
   invs.forEach(inv => (inv.items||[]).forEach(it => {
     if (it.isQuickOnly) return;
@@ -1872,9 +1887,10 @@ async function processClientItemReturn(clientId, productId, unitPrice, unitCost,
   const prod = state.products.find(p => p.id === productId);
   const retId = 'ret_' + Date.now();
   const prevStock = prod ? toNum(prod.stock) : null;
-  if (prod) {
+  // تم إيقاف إرجاع الكمية للمخزون عند المرتجع
+  if (false && prod) {
     const nextStock = roundMoney(prevStock + qty);
-    prod.stock = nextStock;
+    // prod.stock = nextStock;
     prod._localTs = Date.now();
     logStockMovement(prod.id, 'return', prevStock, nextStock, retId);
   }
@@ -2103,10 +2119,11 @@ async function savePurchase() {
     if (prod) {
       const before = toNum(prod.stock);
       const after = roundMoney(before + toNum(it.qty));
-      prod.stock = after;
+      // prod.stock = after; // تم إيقاف تتبع كميات المشتريات
       prod._localTs = Date.now();
+      prod._isDirty = true;
       if (toNum(it.costPrice) > 0) prod.cost = roundMoney(it.costPrice);
-      logStockMovement(prod.id, 'purchase', before, after, purId);
+      // logStockMovement(prod.id, 'purchase', before, after, purId);
     }
   });
   const pur = { id: purId, code, ts: Date.now(), date: nowStr(), companyId: cid, companyName: comp ? comp.name : '', items: itemsCopy, total, paid, remaining: rem, exchangeRate: getRate() };
@@ -2141,7 +2158,7 @@ function renderPurchases() {
   </tr>`).join('') || `<tr><td colspan="7" class="p-6 text-center text-slate-400 text-sm">لا توجد فواتير شراء</td></tr>`;
 }
 function deletePurchase(id) {
-  Swal.fire({ title: 'حذف الفاتورة؟', text: 'سيتم عكس الكميات المضافة للمخزون.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' }).then(async r => {
+  Swal.fire({ title: 'حذف فاتورة الشراء؟', text: 'سيُحذف سجل الشراء ودين الشركة المرتبط به. لن تتغير الكميات.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' }).then(async r => {
     if (!r.isConfirmed) return;
     const idx = state.purchases.findIndex(p => p.id === id); if (idx === -1) return;
     const pur = state.purchases[idx];
@@ -2151,9 +2168,8 @@ function deletePurchase(id) {
       if (prod) {
         const before = toNum(prod.stock);
         const after = roundMoney(before - toNum(it.qty));
-        prod.stock = after;
-        prod._localTs = Date.now();
-        logStockMovement(prod.id, 'delete_purchase', before, after, pur.id);
+        // prod.stock = after;
+        // logStockMovement(prod.id, 'delete_purchase', before, after, pur.id);
       }
     });
     state.purchases.splice(idx, 1);
@@ -2258,7 +2274,8 @@ function renderInvoicesTable() {
   const sf = $('invoiceStatusFilter')?.value || 'all';
   const f = $('invoiceFromDate')?.value ? new Date($('invoiceFromDate').value + 'T00:00:00').getTime() : 0;
   const t = $('invoiceToDate')?.value ? new Date($('invoiceToDate').value + 'T23:59:59').getTime() : Infinity;
-  const list = state.invoices.filter(inv => {
+  const activeInvoices = state.invoices.filter(i => !i.isDeleted);
+  const list = activeInvoices.filter(inv => {
     const isC = inv.status === 'cancelled';
     if (sf === 'cancelled' && !isC) return false;
     if (sf !== 'cancelled' && isC) return false;
@@ -2291,7 +2308,7 @@ function renderInvoicesTable() {
       <td class="p-3">${badge}</td>
       <td class="p-3 text-center"><div class="flex justify-center gap-1">
         <button onclick="reprintInvoice('${esc(inv.id)}')" class="bg-slate-100 text-slate-700 hover:bg-ashour hover:text-white px-2.5 py-1 rounded text-xs font-bold"><i class="fa-solid fa-print"></i></button>
-        ${!isC?`<button onclick="cancelInvoice('${esc(inv.id)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-600 hover:text-white px-2.5 py-1 rounded text-xs font-bold"><i class="fa-solid fa-ban"></i></button>`:''}
+        ${!isC?`<button onclick="deleteInvoice('${esc(inv.id)}')" title="أرشفة الفاتورة" class="bg-rose-100 text-rose-700 hover:bg-rose-600 hover:text-white px-2.5 py-1 rounded text-xs font-bold"><i class="fa-solid fa-box-archive"></i></button>`:''}
       </div></td>
     </tr>`;
   }).join('') || `<tr><td colspan="9" class="p-6 text-center text-slate-400 text-sm">لا توجد فواتير</td></tr>`;
@@ -2304,7 +2321,27 @@ async function deleteInvoice(invId) {
   if (state.settings && state.settings.role === 'cashier') {
     return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
   }
-  return cancelInvoice(invId);
+  const inv = state.invoices.find(x => x.id === invId);
+  if (!inv || inv.isDeleted) return;
+  const confirm = await Swal.fire({
+    title: 'أرشفة الفاتورة؟',
+    text: 'ستختفي من السجلات ولن تُحسب في الديون. تُحذف نهائياً بعد 30 يوماً.',
+    icon: 'warning',
+    showCancelButton: true,
+    confirmButtonColor: '#d97706',
+    cancelButtonColor: '#64748b',
+    confirmButtonText: 'أرشفة',
+    cancelButtonText: 'إلغاء'
+  });
+  if (!confirm.isConfirmed) return;
+  inv.isDeleted = true;
+  inv.deletedAt = Date.now();
+  inv._isDirty = true;
+  logAudit('أرشفة فاتورة', `${inv.id} (${fmtCur(inv.total)})`);
+  const ok = await saveToStorage();
+  if (!ok) { delete inv.isDeleted; delete inv.deletedAt; delete inv._isDirty; return; }
+  renderAll();
+  Swal.fire('تم', 'تم أرشفة الفاتورة', 'success');
 }
 window.deleteInvoice = deleteInvoice;
 
@@ -2313,16 +2350,17 @@ async function cancelInvoice(invId) {
     return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
   }
   const inv = state.invoices.find(x => x.id === invId); if (!inv || inv.status === 'cancelled') return;
-  const r = await Swal.fire({ title: `إلغاء ${inv.id}؟`, text: 'سيتم إرجاع الكميات للمخزون.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
+  const r = await Swal.fire({ title: `إلغاء ${inv.id}؟`, text: 'ستُعلَّم الفاتورة كملغاة ولن تُحسب في الديون. لن تتغير الكميات.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
   if (!r.isConfirmed) return;
   const prevStockMap = new Map(state.products.map(p => [p.id, toNum(p.stock)]));
-  (inv.items||[]).forEach(it => {
+  // تم إيقاف إرجاع المخزون عند إلغاء الفاتورة
+  if (false) (inv.items||[]).forEach(it => {
     if (!it.isQuickOnly) {
       const prod = state.products.find(p => p.id === it.productId);
       if (prod) {
         const before = toNum(prod.stock);
         const after = roundMoney(before + toNum(it.qty));
-        prod.stock = after;
+        // prod.stock = after;
         prod._localTs = Date.now();
         logStockMovement(prod.id, 'cancel_invoice', before, after, inv.id);
       }
@@ -2456,7 +2494,7 @@ function renderReports() {
   const f = $('repFrom')?.value ? new Date($('repFrom').value + 'T00:00:00').getTime() : 0;
   const t = $('repTo')?.value ? new Date($('repTo').value + 'T23:59:59').getTime() : Infinity;
 
-  const invs = state.invoices.filter(i => i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
+  const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
   const dSales = (state.directSales||[]).filter(s => (s.ts||0) >= f && (s.ts||0) <= t);
   const exps = state.expenses.filter(e => (e.ts||0) >= f && (e.ts||0) <= t);
 
@@ -2494,7 +2532,7 @@ function renderReports() {
 function exportReportCSV() {
   const f = $('repFrom')?.value ? new Date($('repFrom').value + 'T00:00:00').getTime() : 0;
   const t = $('repTo')?.value ? new Date($('repTo').value + 'T23:59:59').getTime() : Infinity;
-  const invs = state.invoices.filter(i => i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
+  const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
   let csv = '\uFEFFid,date,client,total,paid,remaining,profit\n';
   invs.forEach(i => { csv += `"${i.id}","${i.date}","${i.clientName}",${i.total},${i.paid},${i.remaining},${i.profit}\n`; });
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -2506,7 +2544,7 @@ window.exportReportCSV = exportReportCSV;
 function openDailyCloseModal() {
   const today = dayKey(Date.now());
   $('dailyCloseDate').textContent = `تاريخ اليوم: ${today}`;
-  const invs = state.invoices.filter(i => i.status === 'active' && dayKey(i.ts||0) === today);
+  const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && dayKey(i.ts||0) === today);
   const dSales = (state.directSales||[]).filter(s => dayKey(s.ts||0) === today);
   const pays = state.payments.filter(p => dayKey(p.ts||0) === today);
   const exps = state.expenses.filter(e => dayKey(e.ts||0) === today);
@@ -2702,8 +2740,45 @@ function renderAll() {
 }
 window.renderAll = renderAll;
 
+
+function cleanOldDeletedItems() {
+  const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
+  let changed = false;
+  if (Array.isArray(state.products)) {
+    const initialLength = state.products.length;
+    state.products = state.products.filter(p => !(p.isDeleted && p.deletedAt && p.deletedAt < thirtyDaysAgo));
+    if (state.products.length !== initialLength) changed = true;
+  }
+  if (Array.isArray(state.invoices)) {
+    const initialLength = state.invoices.length;
+    state.invoices = state.invoices.filter(i => !(i.isDeleted && i.deletedAt && i.deletedAt < thirtyDaysAgo));
+    if (state.invoices.length !== initialLength) changed = true;
+  }
+  if (changed) {
+    console.log('تم حذف العناصر التي مر عليها أكثر من 30 يوماً');
+    if (window.AshourDB) window.AshourDB.save(state);
+    if (window.FireSync && window.FireSync.currentUser && typeof window.FireSync.saveToCloud === 'function') {
+      window.FireSync.saveToCloud(state).catch(() => {});
+    }
+  }
+}
+window.cleanOldDeletedItems = cleanOldDeletedItems;
+
+function printInvoiceByRemoteJob(invoiceData) {
+  if (!invoiceData || !invoiceData.id) return;
+  if (!state.invoices.find(i => i.id === invoiceData.id)) {
+    state.invoices.push(invoiceData);
+    if (window.AshourDB) window.AshourDB.save(state);
+    if (typeof renderInvoicesTable === 'function') renderInvoicesTable();
+  }
+  if (typeof showReceiptModal === 'function') showReceiptModal(invoiceData);
+  setTimeout(() => { try { window.print(); } catch (_) {} }, 500);
+}
+window.printInvoiceByRemoteJob = printInvoiceByRemoteJob;
+
 document.addEventListener('DOMContentLoaded', async () => {
   await loadFromStorage();
+  cleanOldDeletedItems();
   refreshCategoryWidgets();
   renderAll();
   updatePinDots();
