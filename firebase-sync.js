@@ -1,4 +1,8 @@
 // firebase-sync.js — المزامنة السحابية مع قائمة انتظار تلقائية ومزامنة لحظية (إصدار v8)
+// firebase-sync.js — مزامنة v8
+// نبقي وثيقة المتجر الكاملة حتى لا تضيع البيانات الحالية،
+// وننسخ المنتجات والزبائن والفواتير إلى مجموعات مستقلة،
+// ونضيف طابور طباعة من الهاتف إلى اللابتوب.
 const FireSync = {
   currentUser: null,
   _isSyncing: false,
@@ -6,6 +10,7 @@ const FireSync = {
   _initialized: false,
   _hasPendingUpload: false,
   _unsubscribeMain: null, // لحفظ مستمع المزامنة اللحظية
+  _unsubscribePrint: null,
   _isRemoteUpdate: false, // لمنع حلقة المزامنة اللانهائية
 
   _mergeById(localArr = [], remoteArr = []) {
@@ -163,12 +168,92 @@ const FireSync = {
         }
       }
     });
+    this.startPrintListener(uid);
   },
 
   stopRealtimeListener() {
     if (this._unsubscribeMain) {
       this._unsubscribeMain();
       this._unsubscribeMain = null;
+    }
+    if (this._unsubscribePrint) {
+      this._unsubscribePrint();
+      this._unsubscribePrint = null;
+    }
+  },
+
+  startPrintListener(uid) {
+    if (!window.firebaseDB || !uid) return;
+    const isLaptop = window.matchMedia('(min-width: 1024px)').matches;
+    if (!isLaptop) return;
+    if (this._unsubscribePrint) {
+      this._unsubscribePrint();
+      this._unsubscribePrint = null;
+    }
+    const q = window.firebaseDB.collection('users').doc(uid).collection('print_queue').where('status', '==', 'pending');
+    this._unsubscribePrint = q.onSnapshot((snap) => {
+      snap.docChanges().forEach((change) => {
+        if (change.type !== 'added') return;
+        const job = change.doc.data() || {};
+        if (typeof printInvoiceByRemoteJob === 'function') {
+          printInvoiceByRemoteJob(job.invoiceData);
+          change.doc.ref.update({ status: 'printed', printedAt: Date.now() }).catch((err) => console.error('print status', err));
+        }
+      });
+    }, (err) => console.error('print queue', err));
+  },
+
+  async sendPrintJobToCloud(invoice) {
+    if (!this.currentUser || !navigator.onLine || !window.firebaseDB || !invoice) return false;
+    try {
+      const clean = JSON.parse(JSON.stringify(invoice));
+      await window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').add({
+        status: 'pending',
+        invoiceData: clean,
+        createdAt: Date.now()
+      });
+      return true;
+    } catch (e) {
+      console.error('sendPrintJobToCloud', e);
+      return false;
+    }
+  },
+
+  async _mirrorCollections(data) {
+    if (!this.currentUser || !window.firebaseDB || !data) return;
+    const uid = this.currentUser.uid;
+    const db = window.firebaseDB;
+    const pending = [];
+    const collect = (arr, col) => {
+      (Array.isArray(arr) ? arr : []).forEach((item) => {
+        if (!item || item.id == null) return;
+        const touched = Math.max(Number(item._localTs) || 0, Number(item.deletedAt) || 0, Number(item.ts) || 0);
+        if (item._mirroredAt && !item._isDirty && Number(item._mirroredAt) >= touched) return;
+        pending.push({ col, item });
+      });
+    };
+    collect(data.products, 'products');
+    collect(data.clients, 'clients');
+    collect(data.invoices, 'invoices');
+    if (!pending.length) return;
+    const CHUNK = 400;
+    for (let i = 0; i < pending.length; i += CHUNK) {
+      const batch = db.batch();
+      pending.slice(i, i + CHUNK).forEach(({ col, item }) => {
+        const clean = JSON.parse(JSON.stringify(item));
+        delete clean._isDirty;
+        const ref = db.collection('users').doc(uid).collection(col).doc(String(item.id));
+        batch.set(ref, clean, { merge: true });
+      });
+      await batch.commit();
+    }
+    const now = Date.now();
+    pending.forEach(({ item }) => {
+      item._mirroredAt = now;
+      delete item._isDirty;
+    });
+    if (window.AshourDB && typeof AshourDB.save === 'function' && typeof state !== 'undefined') {
+      await AshourDB.save(state);
     }
   },
 
@@ -298,6 +383,7 @@ const FireSync = {
       if (typeof state === 'object' && state) state.lastUpdated = stamp;
       const userDoc = window.firebaseDoc(window.firebaseDB, 'users', this.currentUser.uid, 'store', 'data');
       await window.firebaseSetDoc(userDoc, payload);
+      try { await this._mirrorCollections(data); } catch (mirrorErr) { console.error('mirror collections', mirrorErr); }
 
       this._hasPendingUpload = false;
       this._isSyncing = false;
