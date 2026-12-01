@@ -1,5 +1,5 @@
-/* sw.js — Service Worker لتحديث فوري */
-const CACHE_NAME = 'ashour-pos-v15'; // تحديث رقم الكاش يمسح القديم
+/* sw.js — Service Worker لتحديث فوري (Network First) */
+const CACHE_NAME = 'ashour-pos-v16'; // ⚠️ هام: قم بتغيير هذا الرقم (v16, v17...) في كل مرة ترفع تحديثاً للموقع
 const ASSETS = [
   './',
   './index.html',
@@ -22,7 +22,9 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((cache) => {
-          if (cache !== CACHE_NAME) return caches.delete(cache);
+          if (cache !== CACHE_NAME) {
+            return caches.delete(cache); // مسح الكاش القديم
+          }
         })
       );
     }).then(() => self.clients.claim())
@@ -30,7 +32,9 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // استراتيجية Network-First (الشبكة أولاً، ثم الكاش)
+  // استراتيجية Network-First: يحاول جلب الملف من الإنترنت أولاً، وإذا فشل يجليه من الكاش
+  if (event.request.method !== 'GET') return; // لا تخزن طلبات POST
+  
   event.respondWith(
     fetch(event.request).then((response) => {
       if (response && response.status === 200) {
