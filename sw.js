@@ -1,49 +1,26 @@
-/* sw.js — Service Worker لتحديث فوري (Network First) */
-const CACHE_NAME = 'ashour-pos-v17'; // ⚠️ هام: قم بتغيير هذا الرقم (v16, v17...) في كل مرة ترفع تحديثاً للموقع
-const ASSETS = [
-  './',
-  './index.html',
-  './app.js',
-  './db.js',
-  './firebase-sync.js',
-  './updates.js',
-  './manifest.json'
-];
+const CACHE_NAME = 'ashour-pos-v18'; // ⚠️ غير الرقم هذا في كل مرة ترفع فيها تحديث
+const ASSETS = ['./', './index.html', './app.js', './db.js', './firebase-sync.js', './updates.js', './manifest.json'];
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting(); // تفعيل فوري
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
-  );
+  self.skipWaiting();
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)));
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((cache) => {
-          if (cache !== CACHE_NAME) {
-            return caches.delete(cache); // مسح الكاش القديم
-          }
-        })
-      );
-    }).then(() => self.clients.claim())
+    caches.keys().then(keys => Promise.all(keys.map(k => k !== CACHE_NAME ? caches.delete(k) : null))).then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', (event) => {
-  // استراتيجية Network-First: يحاول جلب الملف من الإنترنت أولاً، وإذا فشل يجليه من الكاش
-  if (event.request.method !== 'GET') return; // لا تخزن طلبات POST
-  
+  if (event.request.method !== 'GET') return; // حماية من تخزين طلبات POST
   event.respondWith(
-    fetch(event.request).then((response) => {
+    fetch(event.request).then(response => {
       if (response && response.status === 200) {
-        const responseClone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));
+        const clone = response.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
       }
       return response;
-    }).catch(() => {
-      return caches.match(event.request);
-    })
+    }).catch(() => caches.match(event.request)) // يعيد الكاش، وإذا لم يوجد سيعيد undefined بأمان بدون كسر الواجهة
   );
 });
