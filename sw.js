@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ashour-pos-v18'; // ⚠️ غير الرقم هذا في كل مرة ترفع فيها تحديث
+const CACHE_NAME = 'ashour-pos-v19'; // ⚠️ غير الرقم هذا في كل مرة ترفع فيها تحديث
 const ASSETS = ['./', './index.html', './app.js', './db.js', './firebase-sync.js', './updates.js', './manifest.json'];
 
 self.addEventListener('install', (event) => {
