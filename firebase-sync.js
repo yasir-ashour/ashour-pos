@@ -7,8 +7,14 @@ const FireSync = {
   _hasPendingUpload: false,
   _unsubscribeMain: null, // لم نعد بحاجة له، لكن سنبقيه لتوافق الكود
   _unsubscribePrint: null,
-  _isRemoteUpdate: false, 
+  _isRemoteUpdate: false,
+  _suppressEchoUntil: 0,
   _unsubscribes: [], // لحفظ مستمعي المجموعات
+  _syncCollections: [
+    'products', 'clients', 'invoices', 'payments', 'returns',
+    'purchases', 'companyPayments', 'expenses', 'orders',
+    'personDebts', 'companies', 'directSales'
+  ],
 
   _mergeById(localArr = [], remoteArr = []) {
     const map = new Map();
@@ -147,11 +153,13 @@ const FireSync = {
 
     const listenToCollection = (colName, stateKey) => {
       const unsub = db.collection('users').doc(uid).collection(colName).onSnapshot((snap) => {
-        if (this._isRemoteUpdate) return;
+        if (this._isRemoteUpdate || this._isSyncing) return;
+        if (Date.now() < (this._suppressEchoUntil || 0)) return;
         let hasChanges = false;
+        if (!Array.isArray(state[stateKey])) state[stateKey] = [];
         snap.docChanges().forEach((change) => {
           const data = change.doc.data();
-          const arr = state[stateKey] || [];
+          const arr = state[stateKey];
           if (change.type === 'added' || change.type === 'modified') {
             const idx = arr.findIndex(x => String(x.id) === String(data.id));
             if (idx > -1) arr[idx] = this._mergeById([arr[idx]], [data])[0];
@@ -163,18 +171,18 @@ const FireSync = {
           }
         });
         if (hasChanges) {
+          this._isRemoteUpdate = true;
           if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
           if (typeof safeRenderAll === 'function') safeRenderAll();
           else if (typeof renderAll === 'function') renderAll();
           if (typeof toast === 'function') toast('تم تحديث البيانات من جهاز آخر', 'info');
+          setTimeout(() => { this._isRemoteUpdate = false; }, 1500);
         }
       });
       this._unsubscribes.push(unsub);
     };
 
-    listenToCollection('products', 'products');
-    listenToCollection('clients', 'clients');
-    listenToCollection('invoices', 'invoices');
+    this._syncCollections.forEach((key) => listenToCollection(key, key));
 
     this.startPrintListener(uid);
   },
@@ -234,9 +242,7 @@ const FireSync = {
       });
     };
     
-    collect(data.products, 'products');
-    collect(data.clients, 'clients');
-    collect(data.invoices, 'invoices');
+    this._syncCollections.forEach((key) => collect(data[key], key));
     
     if (!pending.length) return;
     
@@ -361,10 +367,11 @@ const FireSync = {
     try {
       // ✅ إصلاح: تم إزالة حفظ الوثيقة الكبيرة (store/data) لمنع حد 1 ميجابايت.
       // نحن نعتمد الآن كلياً على _mirrorCollections
-      try { 
-        await this._mirrorCollections(data); 
-      } catch (mirrorErr) { 
-        console.error('mirror collections error', mirrorErr); 
+      try {
+        await this._mirrorCollections(data);
+        this._suppressEchoUntil = Date.now() + 2000;
+      } catch (mirrorErr) {
+        console.error('mirror collections error', mirrorErr);
       }
 
       this._hasPendingUpload = false;
@@ -393,31 +400,21 @@ const FireSync = {
 
     try {
       const db = window.firebaseDB;
-      
-      // ✅ إصلاح: جلب البيانات من المجموعات مباشرة بدلاً من الملف الكبير
-      const [prodSnap, clientSnap, invSnap] = await Promise.all([
-        db.collection('users').doc(uid).collection('products').get(),
-        db.collection('users').doc(uid).collection('clients').get(),
-        db.collection('users').doc(uid).collection('invoices').get()
-      ]);
+
+      // جلب كل المجموعات (منتجات، زبائن، فواتير، مدفوعات، ديون، مصاريف، مرتجعات...)
+      const snaps = await Promise.all(
+        this._syncCollections.map((col) => db.collection('users').doc(uid).collection(col).get())
+      );
 
       let hasCloudData = false;
-
-      if (!prodSnap.empty) {
-        const remoteProds = prodSnap.docs.map(d => d.data());
-        state.products = this._mergeById(state.products, remoteProds);
+      this._syncCollections.forEach((key, i) => {
+        const snap = snaps[i];
+        if (!snap || snap.empty) return;
+        const remote = snap.docs.map((d) => d.data());
+        const local = Array.isArray(state[key]) ? state[key] : [];
+        state[key] = this._mergeById(local, remote);
         hasCloudData = true;
-      }
-      if (!clientSnap.empty) {
-        const remoteClients = clientSnap.docs.map(d => d.data());
-        state.clients = this._mergeById(state.clients, remoteClients);
-        hasCloudData = true;
-      }
-      if (!invSnap.empty) {
-        const remoteInvoices = invSnap.docs.map(d => d.data());
-        state.invoices = this._mergeById(state.invoices, remoteInvoices);
-        hasCloudData = true;
-      }
+      });
 
       if (hasCloudData) {
         if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
