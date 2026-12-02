@@ -1,5 +1,5 @@
 /* sw.js — Service Worker لتحديث فوري (Network First) */
-const CACHE_NAME = 'ashour-pos-v16'; // ⚠️ هام: قم بتغيير هذا الرقم (v16, v17...) في كل مرة ترفع تحديثاً للموقع
+const CACHE_NAME = 'ashour-pos-v17'; // ⚠️ هام: قم بتغيير هذا الرقم (v16, v17...) في كل مرة ترفع تحديثاً للموقع
 const ASSETS = [
   './',
   './index.html',
