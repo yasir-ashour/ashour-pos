@@ -1,17 +1,14 @@
-// firebase-sync.js — المزامنة السحابية مع قائمة انتظار تلقائية ومزامنة لحظية (إصدار v8)
-// firebase-sync.js — مزامنة v8
-// نبقي وثيقة المتجر الكاملة حتى لا تضيع البيانات الحالية،
-// وننسخ المنتجات والزبائن والفواتير إلى مجموعات مستقلة،
-// ونضيف طابور طباعة من الهاتف إلى اللابتوب.
+// firebase-sync.js — المزامنة السحابية الاحترافية (تحديث المجموعات لحل مشكلة 1MB)
 const FireSync = {
   currentUser: null,
   _isSyncing: false,
   _pendingSave: null,
   _initialized: false,
   _hasPendingUpload: false,
-  _unsubscribeMain: null, // لحفظ مستمع المزامنة اللحظية
+  _unsubscribeMain: null, // لم نعد بحاجة له، لكن سنبقيه لتوافق الكود
   _unsubscribePrint: null,
-  _isRemoteUpdate: false, // لمنع حلقة المزامنة اللانهائية
+  _isRemoteUpdate: false, 
+  _unsubscribes: [], // لحفظ مستمعي المجموعات
 
   _mergeById(localArr = [], remoteArr = []) {
     const map = new Map();
@@ -25,9 +22,15 @@ const FireSync = {
         if (existing && typeof existing === 'object' && typeof item === 'object') {
           const merged = { ...existing, ...item };
           
-          // حماية المخزون المحلي لمدة 30 ثانية من التعديل السحابي
+          // حماية المخزون المحلي لمدة 30 ثانية
           if (existing._localTs && (Date.now() - existing._localTs) < 30000) {
             merged.stock = existing.stock; 
+          }
+
+          // ✅ إصلاح: انتشار الحذف بين الأجهزة (Soft Delete)
+          if (item.isDeleted || existing.isDeleted) {
+            merged.isDeleted = true;
+            merged.deletedAt = item.deletedAt || existing.deletedAt;
           }
 
           if (existing.customPrices || item.customPrices) {
@@ -98,21 +101,17 @@ const FireSync = {
 
   init() {
     const auth = window.firebaseAuth;
-    if (!auth) {
-      setTimeout(() => this.init(), 500);
-      return;
-    }
+    if (!auth) { setTimeout(() => this.init(), 500); return; }
     if (this._initialized) return;
     this._initialized = true;
 
-    // ✅ إصلاح: إزالة تمرير auth لأن دالة onAuthStateChanged في v8 لا تحتاجه
     window.firebaseOnAuthStateChanged(async (user) => {
       this.currentUser = user;
       this._updateLoginUI(user);
       if (user) {
         if (navigator.onLine) {
           await this.loadFromCloud(user.uid);
-          this.startRealtimeListener(user.uid); // تفعيل اللحظية
+          this.startRealtimeListener(user.uid);
           if (this._hasPendingUpload && typeof state !== 'undefined') {
             await this.saveToCloud(state);
           }
@@ -130,66 +129,69 @@ const FireSync = {
       if (this.currentUser && typeof state !== 'undefined') {
         this.startRealtimeListener(this.currentUser.uid);
         const ok = await this.saveToCloud(state);
-        if (ok && typeof toast === 'function') {
-          toast('تمت مزامنة البيانات بعد عودة الاتصال', 'success');
-        }
+        if (ok && typeof toast === 'function') toast('تمت مزامنة البيانات بعد عودة الاتصال', 'success');
       }
     });
 
     window.addEventListener('offline', () => {
       this._updateLoginUI(this.currentUser);
-      if (typeof toast === 'function') {
-        toast('وضع عدم الاتصال: العمل مستمر محلياً 100%', 'info');
-      }
+      if (typeof toast === 'function') toast('وضع عدم الاتصال: العمل مستمر محلياً 100%', 'info');
     });
   },
 
-  // ==== [جديد] المزامنة اللحظية ====
+  // ==== المزامنة اللحظية (تستمع للمجموعات مباشرة) ====
   startRealtimeListener(uid) {
     if (!window.firebaseDB) return;
     this.stopRealtimeListener();
+    const db = window.firebaseDB;
 
-    const userDoc = window.firebaseDB.collection('users').doc(uid).collection('store').doc('data');
-    this._unsubscribeMain = userDoc.onSnapshot((docSnap) => {
-      if (docSnap.exists && !this._isRemoteUpdate) {
-        const cloudData = docSnap.data() || {};
-        const cloudLastUpdate = Number(cloudData.lastUpdated) || 0;
-        const localLastUpdate = Number(state.lastUpdated) || 0;
-
-        if (cloudLastUpdate > localLastUpdate + 1000) {
-          this._isRemoteUpdate = true;
-          state = this._reconcileState(state, cloudData);
+    const listenToCollection = (colName, stateKey) => {
+      const unsub = db.collection('users').doc(uid).collection(colName).onSnapshot((snap) => {
+        if (this._isRemoteUpdate) return;
+        let hasChanges = false;
+        snap.docChanges().forEach((change) => {
+          const data = change.doc.data();
+          const arr = state[stateKey] || [];
+          if (change.type === 'added' || change.type === 'modified') {
+            const idx = arr.findIndex(x => String(x.id) === String(data.id));
+            if (idx > -1) arr[idx] = this._mergeById([arr[idx]], [data])[0];
+            else arr.push(data);
+            hasChanges = true;
+          } else if (change.type === 'removed') {
+            state[stateKey] = arr.filter(x => String(x.id) !== String(data.id));
+            hasChanges = true;
+          }
+        });
+        if (hasChanges) {
           if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
           if (typeof safeRenderAll === 'function') safeRenderAll();
           else if (typeof renderAll === 'function') renderAll();
-          
           if (typeof toast === 'function') toast('تم تحديث البيانات من جهاز آخر', 'info');
-          setTimeout(() => { this._isRemoteUpdate = false; }, 1500); // فك القفل
         }
-      }
-    });
+      });
+      this._unsubscribes.push(unsub);
+    };
+
+    listenToCollection('products', 'products');
+    listenToCollection('clients', 'clients');
+    listenToCollection('invoices', 'invoices');
+
     this.startPrintListener(uid);
   },
 
   stopRealtimeListener() {
-    if (this._unsubscribeMain) {
-      this._unsubscribeMain();
-      this._unsubscribeMain = null;
-    }
-    if (this._unsubscribePrint) {
-      this._unsubscribePrint();
-      this._unsubscribePrint = null;
-    }
+    this._unsubscribes.forEach(unsub => { try { unsub(); } catch(e){} });
+    this._unsubscribes = [];
+    if (this._unsubscribePrint) { this._unsubscribePrint(); this._unsubscribePrint = null; }
   },
 
   startPrintListener(uid) {
     if (!window.firebaseDB || !uid) return;
     const isLaptop = window.matchMedia('(min-width: 1024px)').matches;
     if (!isLaptop) return;
-    if (this._unsubscribePrint) {
-      this._unsubscribePrint();
-      this._unsubscribePrint = null;
-    }
+    
+    if (this._unsubscribePrint) this._unsubscribePrint();
+    
     const q = window.firebaseDB.collection('users').doc(uid).collection('print_queue').where('status', '==', 'pending');
     this._unsubscribePrint = q.onSnapshot((snap) => {
       snap.docChanges().forEach((change) => {
@@ -197,7 +199,8 @@ const FireSync = {
         const job = change.doc.data() || {};
         if (typeof printInvoiceByRemoteJob === 'function') {
           printInvoiceByRemoteJob(job.invoiceData);
-          change.doc.ref.update({ status: 'printed', printedAt: Date.now() }).catch((err) => console.error('print status', err));
+          // ✅ إصلاح: حذف الطلب بعد الطباعة لتنظيف السحابة
+          change.doc.ref.delete().catch((err) => console.error('print delete', err));
         }
       });
     }, (err) => console.error('print queue', err));
@@ -213,10 +216,7 @@ const FireSync = {
         createdAt: Date.now()
       });
       return true;
-    } catch (e) {
-      console.error('sendPrintJobToCloud', e);
-      return false;
-    }
+    } catch (e) { console.error('sendPrintJobToCloud', e); return false; }
   },
 
   async _mirrorCollections(data) {
@@ -224,6 +224,7 @@ const FireSync = {
     const uid = this.currentUser.uid;
     const db = window.firebaseDB;
     const pending = [];
+    
     const collect = (arr, col) => {
       (Array.isArray(arr) ? arr : []).forEach((item) => {
         if (!item || item.id == null) return;
@@ -232,10 +233,13 @@ const FireSync = {
         pending.push({ col, item });
       });
     };
+    
     collect(data.products, 'products');
     collect(data.clients, 'clients');
     collect(data.invoices, 'invoices');
+    
     if (!pending.length) return;
+    
     const CHUNK = 400;
     for (let i = 0; i < pending.length; i += CHUNK) {
       const batch = db.batch();
@@ -247,11 +251,13 @@ const FireSync = {
       });
       await batch.commit();
     }
+    
     const now = Date.now();
     pending.forEach(({ item }) => {
       item._mirroredAt = now;
       delete item._isDirty;
     });
+    
     if (window.AshourDB && typeof AshourDB.save === 'function' && typeof state !== 'undefined') {
       await AshourDB.save(state);
     }
@@ -276,15 +282,10 @@ const FireSync = {
         btn.classList.add('bg-rose-50', 'text-rose-700', 'border-rose-300', 'hover:bg-rose-100');
       }
       if (statusEl) {
-        if (!isOnline) {
-          statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-cloud-slash"></i> غير متصل (بانتظار المزامنة)</span>`;
-        } else if (this._isSyncing) {
-          statusEl.innerHTML = `<span class="text-blue-600 font-bold"><i class="fa-solid fa-rotate fa-spin"></i> جاري المزامنة...</span>`;
-        } else if (this._hasPendingUpload) {
-          statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-clock"></i> بانتظار إرسال التعديلات</span>`;
-        } else {
-          statusEl.innerHTML = `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-cloud"></i> متزامن</span>`;
-        }
+        if (!isOnline) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-cloud-slash"></i> غير متصل</span>`;
+        else if (this._isSyncing) statusEl.innerHTML = `<span class="text-blue-600 font-bold"><i class="fa-solid fa-rotate fa-spin"></i> جاري المزامنة...</span>`;
+        else if (this._hasPendingUpload) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-clock"></i> بانتظار الإرسال</span>`;
+        else statusEl.innerHTML = `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-cloud"></i> متزامن</span>`;
       }
       if (emailEl) emailEl.textContent = user.email || '';
       if (headerStatus && isOnline) {
@@ -299,35 +300,30 @@ const FireSync = {
         btn.classList.remove('bg-rose-50', 'text-rose-700', 'border-rose-300', 'hover:bg-rose-100');
       }
       if (statusEl) statusEl.innerHTML = `<span class="text-slate-500"><i class="fa-solid fa-cloud-slash"></i> غير متزامن</span>`;
-      if (emailEl) emailEl.textContent = 'سجّل الدخول لمزامنة بياناتك على كل الأجهزة (يعمل أيضاً بدون نت)';
-      if (headerStatus && isOnline) {
-        headerStatus.innerHTML = `<i class="fa-solid fa-hard-drive text-emerald-300"></i> تخزين محلي جاهز`;
-      }
+      if (emailEl) emailEl.textContent = 'سجّل الدخول لمزامنة بياناتك على كل الأجهزة';
+      if (headerStatus && isOnline) headerStatus.innerHTML = `<i class="fa-solid fa-hard-drive text-emerald-300"></i> تخزين محلي جاهز`;
     }
   },
 
   async login() {
     if (!navigator.onLine) {
-      if (typeof Swal !== 'undefined') Swal.fire('لا يوجد إنترنت', 'تسجيل الدخول لـ Google يحتاج اتصالاً بالإنترنت، بينما العمل اليومي يعمل بالكامل بدون نت.', 'info');
+      if (typeof Swal !== 'undefined') Swal.fire('لا يوجد إنترنت', 'تسجيل الدخول يحتاج اتصالاً.', 'info');
       return;
     }
     if (!window.firebaseAuth || !window.firebaseSignIn) {
-      if (typeof Swal !== 'undefined') Swal.fire('تنبيه', 'خدمات السحابة غير مجهزة حالياً. بياناتك محفوظة محلياً.', 'info');
+      if (typeof Swal !== 'undefined') Swal.fire('تنبيه', 'خدمات السحابة غير مجهزة.', 'info');
       return;
     }
     try {
-      // ✅ إصلاح: في v8 تمرر المزود فقط لدالة signInWithPopup
       await window.firebaseSignIn(window.googleProvider);
     } catch (error) {
       console.error('Login failed:', error);
       if (typeof Swal === 'undefined') return;
       let msg = 'فشل تسجيل الدخول.';
-      if (error.code === 'auth/popup-blocked') msg = 'المتصفح منع النافذة المنبثقة. اسمح بها من إعدادات المتصفح.';
-      else if (error.code === 'auth/unauthorized-domain') msg = `النطاق (${location.hostname}) غير مصرّح به في Firebase. أضفه من Firebase Console → Authentication → Settings → Authorized Domains.`;
+      if (error.code === 'auth/popup-blocked') msg = 'المتصفح منع النافذة المنبثقة.';
+      else if (error.code === 'auth/unauthorized-domain') msg = `النطاق غير مصرّح به في Firebase.`;
       else if (error.code === 'auth/cancelled-popup-request' || error.code === 'auth/popup-closed-by-user') return;
-      else if (error.code === 'auth/network-request-failed') msg = 'تحقق من اتصال الإنترنت.';
-      else if (error.code === 'auth/operation-not-allowed') msg = 'تسجيل الدخول بـ Google غير مفعّل في Firebase Console → Authentication → Sign-in method.';
-      Swal.fire('خطأ في تسجيل الدخول', msg, 'error');
+      Swal.fire('خطأ', msg, 'error');
     }
   },
 
@@ -335,27 +331,18 @@ const FireSync = {
     if (!window.firebaseAuth || !window.firebaseSignOut) return;
     try {
       const confirmed = await Swal.fire({
-        title: 'تسجيل خروج؟',
-        text: 'بياناتك ستبقى محفوظة محلياً 100%.',
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonColor: '#d33',
-        cancelButtonColor: '#64748b',
-        confirmButtonText: 'نعم، خروج',
-        cancelButtonText: 'إلغاء'
+        title: 'تسجيل خروج؟', text: 'بياناتك ستبقى محفوظة محلياً.', icon: 'question', showCancelButton: true, confirmButtonText: 'نعم', cancelButtonText: 'إلغاء'
       });
       if (confirmed.isConfirmed) {
         this.stopRealtimeListener();
-        await window.firebaseSignOut(); // إزالة تمرير auth لتتوافق مع v8
+        await window.firebaseSignOut();
         if (typeof toast === 'function') toast('تم تسجيل الخروج', 'success');
       }
     } catch (e) {}
   },
 
   async saveToCloud(data) {
-    if (!this.currentUser || !window.firebaseDB || !window.firebaseDoc || !window.firebaseSetDoc) {
-      return false;
-    }
+    if (!this.currentUser || !window.firebaseDB) return false;
     if (!navigator.onLine) {
       this._hasPendingUpload = true;
       this._pendingSave = data;
@@ -372,18 +359,13 @@ const FireSync = {
     this._updateLoginUI(this.currentUser);
 
     try {
-      const stamp = Date.now();
-      const payload = { ...JSON.parse(JSON.stringify(data)), lastUpdated: stamp };
-      delete payload.pinHash;
-      delete payload.pinSalt;
-      delete payload.pinAttempts;
-      delete payload.pinLockUntil;
-      delete payload.customPricesEditing;
-
-      if (typeof state === 'object' && state) state.lastUpdated = stamp;
-      const userDoc = window.firebaseDoc(window.firebaseDB, 'users', this.currentUser.uid, 'store', 'data');
-      await window.firebaseSetDoc(userDoc, payload);
-      try { await this._mirrorCollections(data); } catch (mirrorErr) { console.error('mirror collections', mirrorErr); }
+      // ✅ إصلاح: تم إزالة حفظ الوثيقة الكبيرة (store/data) لمنع حد 1 ميجابايت.
+      // نحن نعتمد الآن كلياً على _mirrorCollections
+      try { 
+        await this._mirrorCollections(data); 
+      } catch (mirrorErr) { 
+        console.error('mirror collections error', mirrorErr); 
+      }
 
       this._hasPendingUpload = false;
       this._isSyncing = false;
@@ -405,33 +387,47 @@ const FireSync = {
   },
 
   async loadFromCloud(uid) {
-    if (!navigator.onLine || !window.firebaseDB || !window.firebaseGetDoc || typeof state === 'undefined') return;
+    if (!navigator.onLine || !window.firebaseDB || typeof state === 'undefined') return;
     this._isSyncing = true;
     this._updateLoginUI(this.currentUser);
 
     try {
-      const userDoc = window.firebaseDoc(window.firebaseDB, 'users', uid, 'store', 'data');
-      const docSnap = await window.firebaseGetDoc(userDoc);
+      const db = window.firebaseDB;
+      
+      // ✅ إصلاح: جلب البيانات من المجموعات مباشرة بدلاً من الملف الكبير
+      const [prodSnap, clientSnap, invSnap] = await Promise.all([
+        db.collection('users').doc(uid).collection('products').get(),
+        db.collection('users').doc(uid).collection('clients').get(),
+        db.collection('users').doc(uid).collection('invoices').get()
+      ]);
 
-      if (docSnap.exists()) {
-        const cloudData = docSnap.data() || {};
-        const localLastUpdate = Number(state.lastUpdated) || 0;
-        const cloudLastUpdate = Number(cloudData.lastUpdated) || 0;
+      let hasCloudData = false;
 
-        if (cloudLastUpdate > localLastUpdate + 1000) {
-          state = this._reconcileState(state, cloudData);
-          if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
-          if (typeof ensureCookieProducts === 'function') await ensureCookieProducts();
-          if (typeof refreshCategoryWidgets === 'function') refreshCategoryWidgets();
-          if (typeof initPOSCategories === 'function') initPOSCategories();
-          if (typeof renderAll === 'function') renderAll();
-          if (typeof toast === 'function') toast('تم تحديث البيانات من السحابة', 'info');
-        } else if (localLastUpdate > cloudLastUpdate + 1000) {
-          this._isSyncing = false;
-          await this.saveToCloud(state);
-          if (typeof toast === 'function') toast('تمت مزامنة تعديلاتك المحلية', 'success');
-        }
+      if (!prodSnap.empty) {
+        const remoteProds = prodSnap.docs.map(d => d.data());
+        state.products = this._mergeById(state.products, remoteProds);
+        hasCloudData = true;
+      }
+      if (!clientSnap.empty) {
+        const remoteClients = clientSnap.docs.map(d => d.data());
+        state.clients = this._mergeById(state.clients, remoteClients);
+        hasCloudData = true;
+      }
+      if (!invSnap.empty) {
+        const remoteInvoices = invSnap.docs.map(d => d.data());
+        state.invoices = this._mergeById(state.invoices, remoteInvoices);
+        hasCloudData = true;
+      }
+
+      if (hasCloudData) {
+        if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
+        if (typeof ensureCookieProducts === 'function') await ensureCookieProducts();
+        if (typeof refreshCategoryWidgets === 'function') refreshCategoryWidgets();
+        if (typeof initPOSCategories === 'function') initPOSCategories();
+        if (typeof renderAll === 'function') renderAll();
+        if (typeof toast === 'function') toast('تم تحديث البيانات من السحابة', 'info');
       } else {
+        // إذا كانت المجموعات فارغة (أول استخدام)، نرفع البيانات المحلية
         this._isSyncing = false;
         await this.saveToCloud(state);
       }
