@@ -221,7 +221,7 @@ async function hashPin(pin, salt) {
 let enteredPin = '';
 function pressPin(n) {
   const targetLen = state.pinLength || 4;
-  if (enteredPin.length < 6) { enteredPin += n; updatePinDots(); if (enteredPin.length === targetLen) submitPin(); }
+  if (enteredPin.length < 4) { enteredPin += n; updatePinDots(); if (enteredPin.length === targetLen) submitPin(); }
 }
 function clearPin() { enteredPin = ''; updatePinDots(); }
 window.pressPin = pressPin;
