@@ -64,7 +64,7 @@ function fmt(n) {
 }
 function fmtCur(syp) { if (state.displayCurrency === 'USD') { const usd = toNum(syp) / getRate(); return '$' + usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); } return `${fmt(syp)} ل.س.ج`; }
 function fmtDual(syp) { return `${fmt(syp)} ل.س.ج (≈ $${(toNum(syp)/getRate()).toFixed(2)})`; }
-function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&','<':'<','>':'>','"':'"',"'":'''}[c])); }
 function normalizeArabic(s) { return String(s||'').toLowerCase().replace(/[أآإٱ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/[\u064b-\u065f]/g,''); }
 function nowStr() { return new Date().toLocaleString('ar-SY'); }
 function dayKey(ts) { const d = new Date(ts); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
@@ -965,7 +965,7 @@ function nextInvoiceNumber() {
   return 'INV-' + state.invoiceCounter;
 }
 
-async function checkoutPOS() {
+async function checkoutPOS(isFastPrint = false) {
   if (isCheckoutSubmitting) return;
   if (!state.cart.length) return warn('السلة فارغة', 'أضف منتجات أولاً');
   const client = getSelectedPosClient();
@@ -1061,9 +1061,12 @@ async function checkoutPOS() {
       toast('تم إرسال الفاتورة للطباعة على اللابتوب');
     }
     try { showReceiptModal(inv); } catch (e) { console.error('Receipt error:', e); }
+    if (isFastPrint) setTimeout(() => { try { window.print(); } catch (_) {} }, 400);
     clearCart();
     renderAll();
-    toast('تم حفظ الفاتورة');
+    if (!isFastPrint) {
+      Swal.fire({ title: 'تم الحفظ بنجاح', icon: 'success', timer: 1500, showConfirmButton: false });
+    }
   } catch (e) {
     console.error('checkout error:', e);
     warn('خطأ', 'حدث خطأ أثناء الحفظ: ' + (e.message || ''), 'error');
@@ -1316,12 +1319,10 @@ function renderProductsTable() {
   const list = activeProducts.filter(p => (!cat || p.category === cat) && (!search || normalizeArabic(p.name).includes(search) || normalizeArabic(p.sku).includes(search) || normalizeArabic(p.barcode).includes(search)));
   if ($('prodCountBadge')) $('prodCountBadge').textContent = fmt(list.length);
   $('productsTableBody').innerHTML = list.map(p => {
-    const th = p.lowStockThreshold != null ? toNum(p.lowStockThreshold) : 10;
     return `<tr class="hover:bg-slate-50 border-b border-slate-100">
       <td class="p-3 text-ashour font-bold">${esc(p.sku||'-')}<br><span class="text-[11px] text-slate-500 font-normal">${esc(p.barcode||'')}</span></td>
       <td class="p-3 font-bold text-indigo-700">${esc(p.name)}</td>
       <td class="p-3"><span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[11px]">${esc(p.category||'-')}</span></td>
-      <td class="p-3 text-amber-700 font-bold">${fmt(th)}</td>
       <td class="p-3 text-slate-600">${fmtCur(p.cost)}</td>
       <td class="p-3 text-emerald-800">${fmtCur(p.retailPrice)}</td>
       <td class="p-3 text-amber-800">${fmtCur(p.wholesalePrice)}</td>
@@ -1330,7 +1331,7 @@ function renderProductsTable() {
         <button onclick="deleteProduct('${esc(p.id)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-600 hover:text-white px-2.5 py-1 rounded transition text-xs font-bold"><i class="fa-solid fa-trash"></i></button>
       </div></td>
     </tr>`;
-  }).join('') || `<tr><td colspan="8" class="p-6 text-center text-slate-400 text-sm">لا توجد منتجات</td></tr>`;
+  }).join('') || `<tr><td colspan="7" class="p-6 text-center text-slate-400 text-sm">لا توجد منتجات</td></tr>`;
 }
 
 function openProductModal(prodId = null) {
@@ -1492,25 +1493,34 @@ async function importProductsCSV(ev) {
     const lines = text.split('\n').filter(l => l.trim() !== '');
     try {
       if (lines.length < 2) return warn('ملف فارغ', 'لا توجد بيانات', 'error');
-      const headers = parseCSVLine(lines[0], sep).map(h => h.toLowerCase());
+      const headers = parseCSVLine(lines[0], sep).map(h => normalizeArabic(String(h || '').trim().toLowerCase()));
+      const findIdx = (keys) => headers.findIndex(h => keys.some(k => h.includes(normalizeArabic(k))));
+      const nameIdx = findIdx(['name', 'اسم', 'الصنف']);
+      const priceIdx = findIdx(['retailprice', 'retail', 'price', 'سعر']);
+      const wholesaleIdx = findIdx(['wholesaleprice', 'wholesale', 'جمله']);
+      const costIdx = findIdx(['cost', 'تكلفه']);
+      const barcodeIdx = findIdx(['barcode', 'باركود']);
+      const skuIdx = findIdx(['sku', 'كود']);
+      const stockIdx = findIdx(['stock', 'مخزون', 'كميه']);
+      const catIdx = findIdx(['category', 'تصنيف', 'فئه']);
       let added = 0, skipped = 0;
       for (let i = 1; i < lines.length; i++) {
         const cols = parseCSVLine(lines[i], sep);
-        if (cols.length < 3) { skipped++; continue; }
-        const name = cols[headers.indexOf('name') >= 0 ? headers.indexOf('name') : 0];
-        if (!name) { skipped++; continue; }
-        const idx = (k) => headers.indexOf(k);
-        const sku = idx('sku') >= 0 && cols[idx('sku')] ? cols[idx('sku')] : generateUniqueSku();
-        if (state.products.some(p => p.sku === sku)) { skipped++; continue; }
+        const name = nameIdx >= 0 ? cols[nameIdx] : cols[0];
+        if (!name || !String(name).trim()) { skipped++; continue; }
+        const barcode = barcodeIdx >= 0 ? String(cols[barcodeIdx] || '').trim() : '';
+        const sku = skuIdx >= 0 && cols[skuIdx] ? String(cols[skuIdx]).trim() : generateUniqueSku();
+        if (state.products.some(p => (sku && p.sku === sku) || (barcode && p.barcode === barcode))) { skipped++; continue; }
         state.products.push({
-          id: 'csv_' + Date.now() + '_' + Math.random().toString(36).slice(2,6),
-          sku, barcode: idx('barcode') >= 0 ? (cols[idx('barcode')] || '') : '',
-          name, category: idx('category') >= 0 ? (cols[idx('category')] || 'مواد غذائية') : 'مواد غذائية',
-          stock: idx('stock') >= 0 ? roundMoney(toNum(cols[idx('stock')])) : 0,
-          cost: idx('cost') >= 0 ? roundMoney(toNum(cols[idx('cost')])) : 0,
-          retailPrice: idx('retailprice') >= 0 ? roundMoney(toNum(cols[idx('retailprice')])) : 0,
-          wholesalePrice: idx('wholesaleprice') >= 0 ? roundMoney(toNum(cols[idx('wholesaleprice')])) : 0,
-          lowStockThreshold: idx('lowstockthreshold') >= 0 ? Math.max(0, Math.round(toNum(cols[idx('lowstockthreshold')]))) : 10,
+          id: 'csv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          sku, barcode,
+          name: String(name).trim(),
+          category: catIdx >= 0 && cols[catIdx] ? String(cols[catIdx]).trim() : 'مواد غذائية',
+          stock: stockIdx >= 0 ? roundMoney(toNum(cols[stockIdx])) : 0,
+          cost: costIdx >= 0 ? roundMoney(toNum(cols[costIdx])) : 0,
+          retailPrice: priceIdx >= 0 ? roundMoney(toNum(cols[priceIdx])) : 0,
+          wholesalePrice: wholesaleIdx >= 0 ? roundMoney(toNum(cols[wholesaleIdx])) : 0,
+          lowStockThreshold: 10,
           _localTs: Date.now()
         });
         added++;
@@ -1519,7 +1529,7 @@ async function importProductsCSV(ev) {
       Swal.fire({ icon: 'success', title: 'تم الاستيراد', html: `أضيف <b>${added}</b> — تم تجاهل <b>${skipped}</b>`, confirmButtonColor: '#0F5C4E' });
     } catch (err) { warn('خطأ', err.message, 'error'); }
   };
-  reader.readAsText(file);
+  reader.readAsText(file, 'UTF-8');
 }
 window.importProductsCSV = importProductsCSV;
 
@@ -1641,12 +1651,28 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); openShortcutsHelp(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); checkoutPOS(); return; }
 
+  if (e.key === 'F7') {
+    e.preventDefault();
+    const clientId = $('posClientSelect')?.value;
+    if (!clientId || clientId === 'c1') {
+      Swal.fire('تنبيه', 'يجب اختيار زبون مسجل لحفظ الفاتورة كآجل (دين).', 'warning');
+      $('posClientSearch')?.focus();
+      return;
+    }
+    if (!state.cart.length) return warn('السلة فارغة', 'أضف منتجات أولاً');
+    $('posPaidAmount').value = 0;
+    updatePaymentSummaryPreview();
+    checkoutPOS(true);
+    return;
+  }
   if (e.key === 'F8') {
     e.preventDefault();
-    if (!state.cart.length) return warn('السلة فارغة', 'أضف منتجات أولاً');
-    $('posPaidAmount').value = '';
+    if (!state.cart.length) return;
+    const { total } = cartTotals();
+    if (!(total > 0)) return;
+    $('posPaidAmount').value = state.displayCurrency === 'USD' ? sypToUsd(total) : total;
     updatePaymentSummaryPreview();
-    checkoutPOS();
+    checkoutPOS(true);
     return;
   }
 
@@ -1894,7 +1920,8 @@ async function processClientItemReturn(clientId, productId, unitPrice, unitCost,
     prod._localTs = Date.now();
     logStockMovement(prod.id, 'return', prevStock, nextStock, retId);
   }
-  const retObj = { id: retId, ts: Date.now(), date: nowStr(), clientId, clientName: c.name, productId, productName: prod ? prod.name : 'صنف', qty, unitPrice, unitCost, amount: amt, exchangeRate: getRate() };
+  const profit = roundMoney(calcLineTotal(toNum(unitPrice) - toNum(unitCost), qty));
+  const retObj = { id: retId, ts: Date.now(), date: nowStr(), clientId, clientName: c.name, productId, productName: prod ? prod.name : 'صنف', qty, unitPrice, unitCost, amount: amt, total: amt, profit, exchangeRate: getRate() };
   state.returns.push(retObj);
   logAudit('مرتجع زبون', `${c.name} أرجع ${fmt(qty)} × ${retObj.productName} بقيمة ${fmtCur(amt)}`);
   const ok = await saveToStorage();
@@ -2117,13 +2144,18 @@ async function savePurchase() {
   itemsCopy.forEach(it => {
     const prod = state.products.find(p => p.id === it.productId);
     if (prod) {
-      const before = toNum(prod.stock);
-      const after = roundMoney(before + toNum(it.qty));
-      // prod.stock = after; // تم إيقاف تتبع كميات المشتريات
+      const oldStock = toNum(prod.stock);
+      const oldCost = toNum(prod.cost);
+      const addedStock = toNum(it.qty);
+      const addedCost = toNum(it.costPrice);
+      const totalStock = roundMoney(oldStock + addedStock);
+      if (addedCost > 0) {
+        prod.cost = totalStock > 0
+          ? roundMoney(((oldStock * oldCost) + (addedStock * addedCost)) / totalStock)
+          : roundMoney(addedCost);
+      }
       prod._localTs = Date.now();
       prod._isDirty = true;
-      if (toNum(it.costPrice) > 0) prod.cost = roundMoney(it.costPrice);
-      // logStockMovement(prod.id, 'purchase', before, after, purId);
     }
   });
   const pur = { id: purId, code, ts: Date.now(), date: nowStr(), companyId: cid, companyName: comp ? comp.name : '', items: itemsCopy, total, paid, remaining: rem, exchangeRate: getRate() };
@@ -2166,10 +2198,8 @@ function deletePurchase(id) {
     (pur.items||[]).forEach(it => {
       const prod = state.products.find(p => p.id === it.productId);
       if (prod) {
-        const before = toNum(prod.stock);
-        const after = roundMoney(before - toNum(it.qty));
-        // prod.stock = after;
-        // logStockMovement(prod.id, 'delete_purchase', before, after, pur.id);
+        prod._localTs = Date.now();
+        prod._isDirty = true;
       }
     });
     state.purchases.splice(idx, 1);
@@ -2465,15 +2495,84 @@ function shareReceiptWhatsApp() {
   const msg = `فاتورة رقم ${inv.id} — ${state.storeInfo.name}\nالزبون: ${inv.clientName}\nالإجمالي: ${fmtCur(inv.total)}\nالمدفوع: ${fmtCur(inv.paid)}\nالمتبقي: ${fmtCur(inv.remaining)}`;
   window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
 }
-function printA4Invoice() {
-  const inv = state.currentReceiptInv; if (!inv || !window.jspdf) return warn('تنبيه', 'مكتبة PDF غير متاحة', 'info');
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF();
-  doc.text(`Invoice: ${inv.id}`, 14, 20);
-  doc.text(`Client: ${inv.clientName || ''}`, 14, 30);
-  doc.text(`Total: ${fmt(inv.total)} SYP`, 14, 40);
-  doc.save(`${inv.id}.pdf`);
+async function exportInvoicePDF(invoiceId) {
+  const inv = (invoiceId ? state.invoices.find(i => i.id === invoiceId) : null) || state.currentReceiptInv;
+  if (!inv) return warn('تنبيه', 'لا توجد فاتورة للطباعة', 'info');
+  if (!window.jspdf) return warn('تنبيه', 'مكتبة PDF غير متاحة', 'info');
+  if (typeof html2canvas !== 'function') return warn('تنبيه', 'html2canvas غير متاح', 'info');
+
+  const info = state.storeInfo || {};
+  const element = document.createElement('div');
+  element.style.width = '800px';
+  element.style.padding = '24px';
+  element.style.background = '#fff';
+  element.style.direction = 'rtl';
+  element.style.fontFamily = "'Cairo', sans-serif";
+  element.style.position = 'fixed';
+  element.style.left = '-12000px';
+  element.style.top = '0';
+  element.style.color = '#111';
+  element.innerHTML = `
+    <div style="text-align:center;margin-bottom:16px;">
+      <h1 style="margin:0;font-size:28px;">${esc(info.name || 'مركز عاشور')}</h1>
+      <p style="margin:6px 0;">${esc(info.address || '')}${info.phone ? ' | ' + esc(info.phone) : ''}</p>
+      <h3 style="margin:8px 0;">فاتورة رقم: ${esc(inv.id)}</h3>
+      <p style="margin:0;">${esc(inv.date || '')} — ${esc(inv.clientName || '')}</p>
+    </div>
+    <table style="width:100%;border-collapse:collapse;text-align:right;font-size:14px;">
+      <thead><tr style="background:#f0f0f0;">
+        <th style="border:1px solid #ddd;padding:8px;">الصنف</th>
+        <th style="border:1px solid #ddd;padding:8px;">الكمية</th>
+        <th style="border:1px solid #ddd;padding:8px;">السعر</th>
+        <th style="border:1px solid #ddd;padding:8px;">الإجمالي</th>
+      </tr></thead>
+      <tbody>
+        ${(inv.items || []).map(it => {
+          const line = it.total != null ? toNum(it.total) : calcLineTotal(it.price, it.qty);
+          return `<tr>
+            <td style="border:1px solid #ddd;padding:8px;">${esc(it.name)}</td>
+            <td style="border:1px solid #ddd;padding:8px;">${fmt(it.qty)}</td>
+            <td style="border:1px solid #ddd;padding:8px;">${fmt(it.price)}</td>
+            <td style="border:1px solid #ddd;padding:8px;">${fmt(line)}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>
+    <h3 style="text-align:left;margin-top:18px;">الإجمالي: ${fmt(inv.total)} ل.س.ج</h3>
+    <p style="text-align:left;margin:4px 0;">المدفوع: ${fmt(inv.paid)} — المتبقي: ${fmt(inv.remaining)}</p>
+  `;
+  document.body.appendChild(element);
+  try {
+    const canvas = await html2canvas(element, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
+    const imgData = canvas.toDataURL('image/png');
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF('p', 'mm', 'a4');
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const imgHeight = (canvas.height * pageWidth) / canvas.width;
+    let heightLeft = imgHeight;
+    let position = 0;
+    pdf.addImage(imgData, 'PNG', 0, position, pageWidth, imgHeight);
+    heightLeft -= pageHeight;
+    while (heightLeft > 0) {
+      position -= pageHeight;
+      pdf.addPage();
+      pdf.addImage(imgData, 'PNG', 0, position, pageWidth, imgHeight);
+      heightLeft -= pageHeight;
+    }
+    pdf.save(`فاتورة_${inv.id}.pdf`);
+  } catch (err) {
+    warn('خطأ', err.message || 'تعذر إنشاء PDF', 'error');
+  } finally {
+    element.remove();
+  }
 }
+function printA4Invoice() {
+  const inv = state.currentReceiptInv;
+  if (!inv) return warn('تنبيه', 'لا توجد فاتورة للطباعة', 'info');
+  return exportInvoicePDF(inv.id);
+}
+window.exportInvoicePDF = exportInvoicePDF;
 window.saveReceiptAsImage = saveReceiptAsImage;
 window.shareReceiptImage = shareReceiptImage;
 window.shareReceiptWhatsApp = shareReceiptWhatsApp;
@@ -2498,8 +2597,14 @@ function renderReports() {
   const dSales = (state.directSales||[]).filter(s => (s.ts||0) >= f && (s.ts||0) <= t);
   const exps = state.expenses.filter(e => (e.ts||0) >= f && (e.ts||0) <= t);
 
-  const salesTotal = sumList(invs, i => i.total) + sumList(dSales, s => s.total);
-  const grossProfit = sumList(invs, i => i.profit) + sumList(dSales, s => s.profit);
+  const periodReturns = (state.returns || []).filter(r => (r.ts || 0) >= f && (r.ts || 0) <= t);
+  const totalReturns = sumList(periodReturns, r => r.amount != null ? r.amount : r.total);
+  const returnsProfit = sumList(periodReturns, r => {
+    if (r.profit != null) return r.profit;
+    return calcLineTotal(toNum(r.unitPrice) - toNum(r.unitCost), r.qty);
+  });
+  const salesTotal = roundMoney(sumList(invs, i => i.total) + sumList(dSales, s => s.total) - totalReturns);
+  const grossProfit = roundMoney(sumList(invs, i => i.profit) + sumList(dSales, s => s.profit) - returnsProfit);
   const expTotal = sumList(exps, e => e.amount);
   const netProfit = roundMoney(grossProfit - expTotal);
 
@@ -2645,8 +2750,13 @@ async function refreshStorageStatus() {
   const el = $('storageStatus'); if (!el || !window.AshourDB) return;
   const st = await AshourDB.getStatus();
   if (!st || !st.ok) { el.innerHTML = `<div class="text-rose-600">تعذر قراءة حالة التخزين</div>`; return; }
+  const est = st.estimate;
+  const bar = est ? `<div class="w-full bg-slate-200 rounded-full h-2.5 mt-2"><div class="bg-emerald-600 h-2.5 rounded-full" style="width:${Math.min(100, est.percent || 0)}%"></div></div>
+    <div class="flex justify-between"><span>المستخدم:</span><span>${(est.usage / (1024 * 1024)).toFixed(2)} MB من ${(est.quota / (1024 * 1024)).toFixed(2)} MB (${est.percent}%)</span></div>` : '';
   el.innerHTML = `
-    <div class="flex justify-between"><span>الوضع:</span><span class="text-ashour">${esc(st.mode || 'IndexedDB')}</span></div>
+    <div class="flex justify-between"><span>التخزين الأساسي:</span><span class="text-ashour">${esc(st.mode || 'IndexedDB')}</span></div>
+    ${bar}
+    <div class="flex justify-between"><span>حجم localStorage:</span><span>${((st.localStorageSize || 0) / 1024).toFixed(2)} KB</span></div>
     <div class="flex justify-between"><span>المنتجات:</span><span>${fmt(state.products.length)}</span></div>
     <div class="flex justify-between"><span>الفواتير:</span><span>${fmt(state.invoices.length)}</span></div>
     <div class="flex justify-between"><span>آخر تحديث:</span><span class="text-xs text-slate-500">${state.lastUpdated ? new Date(state.lastUpdated).toLocaleString('ar-SY') : '-'}</span></div>`;
@@ -2667,6 +2777,8 @@ function exportDataBackup() {
     delete safeState.settings.pinHash;
     delete safeState.settings.pinSalt;
   }
+  delete safeState.pinHash;
+  delete safeState.pinSalt;
   const dataStr = JSON.stringify(safeState, null, 2);
   const blob = new Blob([dataStr], { type: 'application/json' });
   const a = document.createElement('a');
@@ -2688,7 +2800,12 @@ function importDataBackup(ev) {
       if (!r.isConfirmed) return;
       const prevPinHash = state.pinHash, prevPinSalt = state.pinSalt, prevPinLen = state.pinLength, prevPinChanged = state.pinChangedByUser;
       state = deepMerge(defaultState(), parsed);
-      if (!state.pinHash && prevPinHash) { state.pinHash = prevPinHash; state.pinSalt = prevPinSalt; state.pinLength = prevPinLen; state.pinChangedByUser = prevPinChanged; }
+      if (prevPinHash) {
+        state.pinHash = prevPinHash;
+        state.pinSalt = prevPinSalt;
+        state.pinLength = prevPinLen;
+        state.pinChangedByUser = prevPinChanged;
+      }
       await saveToStorage(); refreshCategoryWidgets(); renderAll(); playSound('success'); toast('تمت الاستعادة بنجاح');
     } catch (err) { warn('خطأ في القراءة', err.message, 'error'); }
   };
