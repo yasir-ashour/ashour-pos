@@ -13,8 +13,20 @@ const FireSync = {
   _syncCollections: [
     'products', 'clients', 'invoices', 'payments', 'returns',
     'purchases', 'companyPayments', 'expenses', 'orders',
-    'personDebts', 'companies', 'directSales'
+    'personDebts', 'companies', 'directSales',
+    'noInvoiceItems', 'heldInvoices', 'refunds', 'dailyCloses'
   ],
+
+  _normalizeProductPrices(item) {
+    if (!item || typeof item !== 'object') return item;
+    const retail = Number(item.retailPrice);
+    const wholesale = Number(item.wholesalePrice);
+    const plain = Number(item.price);
+    if (!(retail > 0) && plain > 0) item.retailPrice = plain;
+    if (!(Number(item.wholesalePrice) > 0) && Number(item.retailPrice) > 0) item.wholesalePrice = Number(item.retailPrice);
+    if (!(Number(item.retailPrice) > 0) && wholesale > 0) item.retailPrice = wholesale;
+    return item;
+  },
 
   _mergeById(localArr = [], remoteArr = []) {
     const map = new Map();
@@ -26,14 +38,17 @@ const FireSync = {
         const key = String(item.id);
         const existing = map.get(key);
         if (existing && typeof existing === 'object' && typeof item === 'object') {
-          const merged = { ...existing, ...item };
-          
-          // حماية المخزون المحلي لمدة 30 ثانية
-          if (existing._localTs && (Date.now() - existing._localTs) < 30000) {
-            merged.stock = existing.stock; 
+          const merged = { ...existing };
+          for (const k in item) {
+            if (item[k] !== undefined && item[k] !== null && item[k] !== '') {
+              merged[k] = item[k];
+            }
           }
 
-          // ✅ إصلاح: انتشار الحذف بين الأجهزة (Soft Delete)
+          if (existing._localTs && (Date.now() - existing._localTs) < 30000) {
+            merged.stock = existing.stock;
+          }
+
           if (item.isDeleted || existing.isDeleted) {
             merged.isDeleted = true;
             merged.deletedAt = item.deletedAt || existing.deletedAt;
@@ -45,9 +60,10 @@ const FireSync = {
               ...(item.customPrices && typeof item.customPrices === 'object' ? item.customPrices : {})
             };
           }
+          this._normalizeProductPrices(merged);
           map.set(key, merged);
         } else {
-          map.set(key, item);
+          map.set(key, this._normalizeProductPrices({ ...item }));
         }
       }
     });
