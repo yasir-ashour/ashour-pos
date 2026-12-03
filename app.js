@@ -529,8 +529,10 @@ function resolveProductPricing(product, client, overrideMode = null) {
   const customPrice = getClientCustomPrice(client, product.id);
   if (!overrideMode && customPrice > 0) return { price: customPrice, label: 'سعر خاص', isCustom: true };
   const mode = overrideMode || (client && client.type === 'wholesale' ? 'wholesale' : 'retail');
-  if (mode === 'wholesale') return { price: toNum(product.wholesalePrice), label: 'جملة', isCustom: false };
-  return { price: toNum(product.retailPrice), label: 'تجزئة', isCustom: false };
+  const retail = toNum(product.retailPrice) || toNum(product.price) || toNum(product.wholesalePrice);
+  const wholesale = toNum(product.wholesalePrice) || retail;
+  if (mode === 'wholesale') return { price: wholesale, label: 'جملة', isCustom: false };
+  return { price: retail, label: 'تجزئة', isCustom: false };
 }
 async function setClientSpecialPrice(clientId, productId, price) {
   const c = state.clients.find(x => x.id === clientId); const p = state.products.find(x => x.id === productId);
@@ -1544,8 +1546,10 @@ async function saveProduct() {
   }
 
   const cost = toSyp(rawCost);
-  const retail = toSyp(rawRetail);
-  const wholesale = toSyp(rawWholesale);
+  let retail = toSyp(rawRetail);
+  let wholesale = toSyp(rawWholesale);
+  if (!(retail > 0) && wholesale > 0) retail = wholesale;
+  if (!(wholesale > 0) && retail > 0) wholesale = retail;
   if (!name) return warn('خطأ', 'أدخل اسم المنتج');
   if (retail <= 0 && wholesale <= 0) return warn('خطأ', 'أدخل سعراً واحداً على الأقل');
   if (!sku) sku = generateUniqueSku();
