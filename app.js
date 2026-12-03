@@ -3,6 +3,14 @@
    ========================================================================== */
 
 const CURRENCY = 'ل.س.ج';
+
+let showAllPosProducts = false;
+function toggleShowAllPosProducts() {
+  showAllPosProducts = !showAllPosProducts;
+  renderPosProducts();
+}
+window.toggleShowAllPosProducts = toggleShowAllPosProducts;
+
 const $ = id => document.getElementById(id);
 
 // ====== [إضافات جديدة: الحفظ التلقائي ومنع القفزات] ======
@@ -270,12 +278,7 @@ async function submitPin() {
     state.pinAttempts = 0;
     await saveToStorage({ touchTime: false });
     clearPin(); resetAutoLock();
-    if (!state.pinChangedByUser) {
-      setTimeout(() => {
-        Swal.fire({ icon: 'warning', title: 'تغيير رمز PIN مطلوب', html: 'لأمان حسابك، يجب تغيير الرمز الافتراضي (1234).', allowOutsideClick: false, allowEscapeKey: false, showCancelButton: false, confirmButtonColor: '#0F5C4E', confirmButtonText: 'الذهاب لتغيير الرمز' })
-          .then(() => { switchTab('settings'); setTimeout(() => { const n = $('newPinInput'); if (n) n.focus(); }, 300); });
-      }, 200);
-    }
+    // تنبيه تغيير الرمز الافتراضي معطّل حسب الطلب
     setTimeout(() => { const q = $('quickEntryInput'); if (q) q.focus(); }, 200);
   } else {
     state.pinAttempts = toNum(state.pinAttempts) + 1;
@@ -719,7 +722,8 @@ function renderPosProducts() {
     return okCat && (!search || normalizeArabic(p.name).includes(search) || normalizeArabic(p.sku).includes(search) || normalizeArabic(p.barcode).includes(search));
   });
   if (!filtered.length) { $('posProductsGrid').innerHTML = `<div class="col-span-full text-center py-10 text-slate-400 text-sm font-bold">لا توجد منتجات</div>`; return; }
-  $('posProductsGrid').innerHTML = filtered.map(p => {
+  const productsToRender = showAllPosProducts ? filtered : filtered.slice(0, 15);
+  $('posProductsGrid').innerHTML = productsToRender.map(p => {
     const res = resolveProductPricing(p, client, state.posPriceOverride);
     const price = res.price;
     return `<div onclick="addToCart('${esc(p.id)}', this)" class="bg-white border ${res.isCustom ? 'border-purple-300 ring-1 ring-purple-200' : 'border-slate-200'} hover:border-ashour cursor-pointer transition flex flex-col justify-between rounded-xl p-2 shadow-sm card-hover relative group">
@@ -735,6 +739,16 @@ function renderPosProducts() {
       </div>
     </div>`;
   }).join('');
+  const grid = document.getElementById('posProductsGrid');
+  if (grid && filtered.length > 15) {
+    const btnHtml = `
+    <div class="col-span-full text-center mt-2 pb-4">
+      <button type="button" onclick="toggleShowAllPosProducts()" class="bg-ashour hover:bg-ashour-dark text-white font-bold py-2 px-6 rounded-xl shadow-md transition">
+        ${showAllPosProducts ? 'إظهار أقل <i class="fa-solid fa-chevron-up"></i>' : 'إظهار المزيد <i class="fa-solid fa-chevron-down"></i>'}
+      </button>
+    </div>`;
+    grid.insertAdjacentHTML('beforeend', btnHtml);
+  }
 }
 
 function showFloatPlus(cardEl) {
@@ -1602,9 +1616,51 @@ async function deleteProduct(id) {
 }
 window.deleteProduct = deleteProduct;
 
-function openQuickProductModal(prefill = '') {
-  $('qpName').value = ''; $('qpPrice').value = ''; $('qpQty').value = '1'; $('qpBarcode').value = prefill || '';
-  openModal('quickProductModal');
+async function openQuickProductModal(prefill = '') {
+  const { value: formValues } = await Swal.fire({
+    title: 'إضافة منتج سريع',
+    html: `
+      <input id="swal-q-name" class="swal2-input" placeholder="اسم المنتج">
+      <input id="swal-q-cost" type="number" step="any" class="swal2-input" placeholder="سعر الشراء (التكلفة)">
+      <input id="swal-q-price" type="number" step="any" class="swal2-input" placeholder="سعر البيع">
+    `,
+    focusConfirm: false,
+    showCancelButton: true,
+    confirmButtonText: 'إضافة للسلة',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#0F5C4E',
+    didOpen: () => {
+      const nameEl = document.getElementById('swal-q-name');
+      if (nameEl && prefill) nameEl.value = String(prefill);
+    },
+    preConfirm: () => {
+      const name = document.getElementById('swal-q-name').value.trim();
+      const cost = parseFloat(document.getElementById('swal-q-cost').value);
+      const price = parseFloat(document.getElementById('swal-q-price').value);
+      if (!name || Number.isNaN(cost) || Number.isNaN(price) || cost < 0 || !(price > 0)) {
+        Swal.showValidationMessage('يرجى إدخال الاسم وسعر الشراء وسعر بيع أكبر من صفر');
+        return false;
+      }
+      return { name, cost, price };
+    }
+  });
+
+  if (!formValues) return;
+  const price = state.displayCurrency === 'USD' ? usdToSyp(formValues.price) : roundMoney(formValues.price);
+  const cost = state.displayCurrency === 'USD' ? usdToSyp(formValues.cost) : roundMoney(formValues.cost);
+  state.cart.push({
+    isQuickOnly: true,
+    quickId: 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+    name: formValues.name,
+    price,
+    cost,
+    qty: 1,
+    barcode: ''
+  });
+  playSound('add');
+  if (typeof renderCart === 'function') renderCart(true);
+  if (typeof autoSaveCart === 'function') autoSaveCart();
+  toast('تمت إضافة 1 × ' + formValues.name);
 }
 window.openQuickProductModal = openQuickProductModal;
 function saveQuickProduct() {
@@ -2903,11 +2959,29 @@ async function refreshStorageStatus() {
     <div class="flex justify-between"><span>آخر تحديث:</span><span class="text-xs text-slate-500">${state.lastUpdated ? new Date(state.lastUpdated).toLocaleString('ar-SY') : '-'}</span></div>`;
 }
 async function testStorageCapacity() {
-  const el = $('storageStatus'); if (!el || !window.AshourDB) return;
-  const res = await AshourDB.testCapacity();
-  if (!res || !res.ok) return warn('فشل الاختبار', res?.error || 'خطأ غير معروف', 'error');
-  Swal.fire({ icon: 'success', title: 'نتيجة اختبار الذاكرة', html: `<div class="text-right text-sm font-bold">الزمن: <b>${fmt(res.ms)} ms</b> • الحجم: <b>${fmt(res.sizeKB)} KB</b></div>`, confirmButtonColor: '#0F5C4E' });
+  if (!window.AshourDB || typeof AshourDB.testCapacity !== 'function') {
+    return Swal.fire('خطأ', 'دالة فحص الذاكرة غير متوفرة في db.js', 'error');
+  }
+  Swal.fire({ title: 'جاري فحص الذاكرة...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+  try {
+    const res = await AshourDB.testCapacity();
+    Swal.fire({
+      title: 'نتيجة الفحص',
+      html: `
+        <div class="text-right">
+          <p><b>المساحة المطلوبة:</b> ${res.sizeKB} كيلوبايت</p>
+          <p><b>الوقت المستغرق:</b> ${res.ms} مللي ثانية</p>
+          <p><b>النتيجة:</b> <span class="${res.ok ? 'text-emerald-600' : 'text-rose-600'} font-bold">${res.ok ? 'نجح' : 'فشل'}</span></p>
+          ${res.error ? '<p class="text-rose-600 text-sm">' + esc(res.error) + '</p>' : ''}
+        </div>
+      `,
+      icon: res.ok ? 'success' : 'error'
+    });
+  } catch (e) {
+    Swal.fire('خطأ', 'حدث خطأ أثناء الفحص: ' + (e && e.message ? e.message : e), 'error');
+  }
 }
+window.testStorage = testStorageCapacity;
 window.refreshStorageStatus = refreshStorageStatus;
 window.testStorageCapacity = testStorageCapacity;
 
