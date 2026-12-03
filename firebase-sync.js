@@ -159,14 +159,15 @@ const FireSync = {
         if (!Array.isArray(state[stateKey])) state[stateKey] = [];
         snap.docChanges().forEach((change) => {
           const data = change.doc.data();
-          const arr = state[stateKey];
+          if (!Array.isArray(state[stateKey])) state[stateKey] = [];
           if (change.type === 'added' || change.type === 'modified') {
+            const arr = state[stateKey];
             const idx = arr.findIndex(x => String(x.id) === String(data.id));
             if (idx > -1) arr[idx] = this._mergeById([arr[idx]], [data])[0];
             else arr.push(data);
             hasChanges = true;
           } else if (change.type === 'removed') {
-            state[stateKey] = arr.filter(x => String(x.id) !== String(data.id));
+            state[stateKey] = state[stateKey].filter(x => String(x.id) !== String(data.id));
             hasChanges = true;
           }
         });
