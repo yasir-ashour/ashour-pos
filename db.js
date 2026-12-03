@@ -82,6 +82,20 @@
       s.ok = s.indexedDB === 'متاح ✓'; s.mode = 'IndexedDB';
       return s;
     },
+    async testCapacity() {
+      const t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      const payload = 'x'.repeat(100 * 1024);
+      const sizeKB = Math.round(payload.length / 1024);
+      try {
+        await put(STORE_MAIN, '__capacity_probe', { ts: Date.now(), payload });
+        await del(STORE_MAIN, '__capacity_probe');
+        const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+        return { ok: true, sizeKB, ms };
+      } catch (e) {
+        const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+        return { ok: false, sizeKB, ms, error: e && e.message ? e.message : String(e) };
+      }
+    },
     async addAudit(entry) { try { await put(STORE_AUDIT, null, entry); } catch (_) {} },
     async wipeAll() {
       await clearStore(STORE_MAIN); await clearStore(STORE_BACKUP); await clearStore(STORE_AUDIT);
