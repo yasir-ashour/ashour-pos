@@ -1027,9 +1027,31 @@ async function flushLocalPrintQueue() {
   }
   localStorage.setItem(LOCAL_PRINT_QUEUE_KEY, JSON.stringify(left));
 }
+function printThermal(invoiceId) {
+  const invoice = (invoiceId && Array.isArray(state.invoices) && state.invoices.find(i => i.id === invoiceId)) || state.currentReceiptInv;
+  if (!invoice) return Swal.fire('خطأ', 'لم يتم العثور على الفاتورة', 'error');
+
+  const isMobile = window.matchMedia('(max-width: 1024px)').matches;
+  if (isMobile) {
+    if (window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
+      window.FireSync.sendPrintJobToCloud(invoice);
+      Swal.fire({ title: 'تم الإرسال', text: 'تم إرسال الفاتورة إلى اللابتوب للطباعة فوراً.', icon: 'success', timer: 2000, showConfirmButton: false });
+      if (typeof closeModal === 'function') closeModal('receiptModal');
+    } else if (typeof queueLocalPrintJob === 'function') {
+      queueLocalPrintJob(invoice);
+      Swal.fire('تنبيه', 'لا يوجد اتصال. حُفظت الفاتورة وستُرسل للابتوب عند عودة الإنترنت.', 'warning');
+    } else {
+      Swal.fire('تنبيه', 'خدمة الطباعة عن بعد غير متوفرة. تأكد من اتصال الإنترنت.', 'warning');
+    }
+    return;
+  }
+  window.print();
+}
+window.printThermal = printThermal;
+
 function printInvoice(inv) {
   if (inv && typeof showReceiptModal === 'function') showReceiptModal(inv);
-  setTimeout(() => { try { window.print(); } catch (_) {} }, 450);
+  setTimeout(() => printThermal(inv && inv.id), 450);
 }
 window.queueLocalPrintJob = queueLocalPrintJob;
 window.flushLocalPrintQueue = flushLocalPrintQueue;
