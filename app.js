@@ -236,7 +236,7 @@ async function hashPin(pin, salt) {
 /* ---------- PIN ---------- */
 let enteredPin = '';
 function pressPin(n) {
-  if (enteredPin.length >= 6) return;
+  if (enteredPin.length >= 4) return;
   enteredPin += String(n);
   updatePinDots();
 }
@@ -246,7 +246,7 @@ window.clearPin = clearPin;
 
 function updatePinDots() {
   const container = $('pinDots'); if (!container) return;
-  const targetLen = 6;
+  const targetLen = 4;
   if (container.children.length !== targetLen) {
     container.innerHTML = '';
     for (let i = 0; i < targetLen; i++) { const d = document.createElement('div'); d.className = 'pin-dot'; container.appendChild(d); }
@@ -392,10 +392,10 @@ window.closeModal = closeModal;
 async function promptForPin(title = 'أدخل رمز PIN للتأكيد') {
   const { value: pin } = await Swal.fire({
     title, input: 'password', inputPlaceholder: '••••',
-    inputAttributes: { maxlength: 6, inputmode: 'numeric' },
+    inputAttributes: { maxlength: 4, inputmode: 'numeric' },
     showCancelButton: true, confirmButtonText: 'تأكيد', cancelButtonText: 'إلغاء',
     confirmButtonColor: '#0F5C4E',
-    inputValidator: (v) => (!v || !/^\d{4,6}$/.test(v)) ? 'رمز غير صالح' : null
+    inputValidator: (v) => (!v || !/^\d{4}$/.test(v)) ? 'رمز غير صالح' : null
   });
   if (!pin) return false;
   const h = await hashPin(pin, state.pinSalt);
@@ -2949,12 +2949,12 @@ async function saveExchangeRateSetting() {
 async function changePinCode() {
   const oldPin = ($('oldPinInput')?.value || '').trim();
   const newPin = ($('newPinInput')?.value || '').trim();
-  if (!/^\d{4,6}$/.test(newPin)) return warn('رمز غير صالح', 'يجب أن يتكون رمز PIN الجديد من 4 إلى 6 أرقام');
+  if (!/^\d{4}$/.test(newPin)) return warn('رمز غير صالح', 'يجب أن يتكون رمز PIN من 4 أرقام');
   const oldH = await hashPin(oldPin, state.pinSalt);
   if (oldH !== state.pinHash) return warn('خطأ', 'الرمز الحالي غير صحيح', 'error');
   state.pinSalt = generateSalt();
   state.pinHash = await hashPin(newPin, state.pinSalt);
-  state.pinLength = newPin.length;
+  state.pinLength = 4;
   state.pinChangedByUser = true;
   $('oldPinInput').value = ''; $('newPinInput').value = '';
   logAudit('تغيير رمز PIN', 'تم تحديث رمز الدخول');
