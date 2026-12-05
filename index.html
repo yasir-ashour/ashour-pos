@@ -406,12 +406,12 @@ tailwind.config = {
             <button type="button" onclick="openCustomPricesModal($('posClientSelect').value || 'c1')" class="text-[10px] bg-purple-600 text-white hover:bg-purple-700 px-2 py-1 rounded-lg font-bold flex items-center gap-1"><i class="fa-solid fa-sliders"></i> أسعار خاصة</button>
           </div>
           <input type="text" id="posClientSearch" oninput="debouncedPopulatePosClients()" placeholder="فلترة..." class="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-xs font-semibold mb-1">
-          <div class="relative">
+          <div class="relative z-40">
             <button type="button" onclick="toggleClientDropdown()" id="selectedClientBtn" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-bold text-right flex justify-between items-center">
               <span id="selectedClientText">اختر الزبون</span>
               <i class="fa-solid fa-chevron-down text-slate-400 text-[10px]"></i>
             </button>
-            <div id="clientDropdownList" class="hidden dropdown-panel absolute top-full left-0 right-0 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl z-30 max-h-48 overflow-y-auto divide-y divide-slate-100"></div>
+            <div id="clientDropdownList" class="hidden dropdown-panel absolute top-full left-0 right-0 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl z-50 max-h-48 overflow-y-auto divide-y divide-slate-100"></div>
           </div>
           <input type="hidden" id="posClientSelect" onchange="onPosClientChange()">
           <div class="flex items-center justify-between mt-1.5 gap-1">
