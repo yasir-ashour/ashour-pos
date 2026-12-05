@@ -273,6 +273,10 @@ async function submitPin() {
     showPinErrorTemporary(`محاولات كثيرة. انتظر ${secs} ثانية.`);
     clearPin(); playSound('error'); return;
   }
+  if (enteredPin.length !== 4) {
+    showPinErrorTemporary('الرمز يجب أن يكون 4 أرقام');
+    return;
+  }
   const h = await hashPin(enteredPin, state.pinSalt);
   if (h === state.pinHash) {
     $('pinOverlay').classList.add('hidden');
@@ -965,7 +969,7 @@ function renderCart(animateLast = false) {
       const info = getCartItemInfo(item); if (!info) return '';
       const isNew = info.key === window.lastEditedItemId || (idx === state.cart.length - 1 && animateLast && !window.lastEditedItemId);
       const priceClass = info.hasCustomEdit ? 'text-purple-700 font-bold' : 'text-slate-500';
-      return `<div class="py-2 flex items-center justify-between gap-2 num-tabular ${isNew ? 'cart-item-new' : ''}">
+      return `<div class="py-2 flex items-center justify-between gap-2 num-tabular ${isNew ? 'cart-item-new bg-emerald-100' : ''}">
         <div class="flex-grow min-w-0">
           <h5 class="font-bold text-xs text-slate-800 truncate">${esc(info.name)} ${info.isCustom ? '<span class="text-[10px] bg-purple-100 text-purple-800 px-1 rounded">خاص</span>' : ''}</h5>
           <div class="flex items-center gap-1">
@@ -1075,7 +1079,10 @@ function updatePaymentSummaryPreview() {
 window.updatePaymentSummaryPreview = updatePaymentSummaryPreview;
 
 function nextInvoiceNumber() {
-  return 'INV-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+  if (!state.invoiceCounter || state.invoiceCounter < 1000) state.invoiceCounter = 1000;
+  const used = (state.invoices || []).map((inv) => parseInt(String(inv.id), 10)).filter((n) => n >= 1000);
+  state.invoiceCounter = Math.max(state.invoiceCounter, ...used, 1000) + 1;
+  return String(state.invoiceCounter);
 }
 
 async function checkoutPOS(isFastPrint = false) {
@@ -2674,11 +2681,11 @@ function showReceiptModal(inv) {
 
   $('recItemsBody').innerHTML = (inv.items||[]).map(it => {
     const lineTot = it.total != null ? toNum(it.total) : calcLineTotal(it.price, it.qty);
-    return `<tr class="border-b border-dashed border-slate-200">
-      <td class="py-1 font-bold">${esc(it.name)}</td>
-      <td class="py-1 text-center font-bold">${fmt(it.qty)}</td>
-      <td class="py-1 text-left font-bold">${fmt(it.price)}</td>
-      <td class="py-1 text-left font-bold">${fmt(lineTot)}</td>
+    return `<tr>
+      <td class="border border-black p-1 text-right font-bold">${esc(it.name)}</td>
+      <td class="border border-black p-1 text-center font-bold">${fmt(it.qty)}</td>
+      <td class="border border-black p-1 text-center font-bold">${fmt(it.price)}</td>
+      <td class="border border-black p-1 text-center font-bold">${fmt(lineTot)}</td>
     </tr>`;
   }).join('');
 
@@ -3140,8 +3147,14 @@ function cleanOldDeletedItems() {
 }
 window.cleanOldDeletedItems = cleanOldDeletedItems;
 
+let _recentlyPrinted = new Set();
+
 function printInvoiceByRemoteJob(invoiceData) {
   if (!invoiceData || !invoiceData.id) return;
+  if (_recentlyPrinted.has(invoiceData.id)) return;
+  _recentlyPrinted.add(invoiceData.id);
+  setTimeout(() => _recentlyPrinted.delete(invoiceData.id), 10000);
+
   if (!state.invoices.find(i => i.id === invoiceData.id)) {
     state.invoices.push(invoiceData);
     if (window.AshourDB) window.AshourDB.save(state);
