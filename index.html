@@ -82,14 +82,13 @@ tailwind.config = {
     @page {
       size: 72mm auto !important;
       margin: 0 !important;
-      padding: 0 !important;
     }
     html, body {
       width: 72mm !important;
       margin: 0 !important;
       padding: 0 !important;
       background: #fff !important;
-      font-size: 12px !important;
+      font-size: 11px !important;
     }
     body * { visibility: hidden; }
     #printableReceipt, #printableReceipt * { visibility: visible; }
@@ -97,9 +96,9 @@ tailwind.config = {
       position: absolute;
       left: 0;
       top: 0;
-      width: 72mm !important;
-      margin: 0 !important;
-      padding: 2mm !important;
+      width: 70mm !important;
+      margin: 0 auto !important;
+      padding: 2mm 3mm 2mm 3mm !important;
       box-shadow: none !important;
       border: none !important;
       box-sizing: border-box !important;
@@ -107,15 +106,13 @@ tailwind.config = {
     #printableReceipt table {
       width: 100% !important;
       table-layout: fixed !important;
-      border-collapse: collapse !important;
     }
     #printableReceipt td,
     #printableReceipt th {
-      padding: 2px 0 !important;
+      padding: 1px 0 !important;
       word-wrap: break-word !important;
       text-align: right !important;
     }
-    .no-print { display: none !important; }
   }
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: #e2e8f0; }
