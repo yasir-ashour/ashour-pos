@@ -215,8 +215,11 @@ const FireSync = {
     const isLaptop = window.matchMedia('(min-width: 1024px)').matches;
     if (!isLaptop) return;
     
-    if (this._unsubscribePrint) this._unsubscribePrint();
-    
+    if (this._unsubscribePrint) {
+      this._unsubscribePrint();
+      this._unsubscribePrint = null;
+    }
+
     const q = window.firebaseDB.collection('users').doc(uid).collection('print_queue').where('status', '==', 'pending');
     this._unsubscribePrint = q.onSnapshot((snap) => {
       snap.docChanges().forEach((change) => {
@@ -224,8 +227,7 @@ const FireSync = {
         const job = change.doc.data() || {};
         if (typeof printInvoiceByRemoteJob === 'function') {
           printInvoiceByRemoteJob(job.invoiceData);
-          // ✅ إصلاح: حذف الطلب بعد الطباعة لتنظيف السحابة
-          change.doc.ref.delete().catch((err) => console.error('print delete', err));
+          change.doc.ref.update({ status: 'printed', printedAt: Date.now() }).catch((err) => console.error('print update', err));
         }
       });
     }, (err) => console.error('print queue', err));
