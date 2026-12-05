@@ -38,6 +38,10 @@ const FireSync = {
         const key = String(item.id);
         const existing = map.get(key);
         if (existing && typeof existing === 'object' && typeof item === 'object') {
+          if (Number(existing._localTs) > Number(item._localTs || 0) && existing._isDirty) {
+            map.set(key, existing);
+            return;
+          }
           const merged = { ...existing };
           for (const k in item) {
             if (item[k] !== undefined && item[k] !== null && item[k] !== '') {
@@ -190,6 +194,7 @@ const FireSync = {
         if (hasChanges) {
           this._isRemoteUpdate = true;
           if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
+          if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
           if (typeof safeRenderAll === 'function') safeRenderAll();
           else if (typeof renderAll === 'function') renderAll();
           if (typeof toast === 'function') toast('تم تحديث البيانات من جهاز آخر', 'info');
@@ -282,6 +287,7 @@ const FireSync = {
       item._mirroredAt = now;
       delete item._isDirty;
     });
+    if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
     
     if (window.AshourDB && typeof AshourDB.save === 'function' && typeof state !== 'undefined') {
       await AshourDB.save(state);
@@ -441,6 +447,7 @@ const FireSync = {
         if (typeof refreshCategoryWidgets === 'function') refreshCategoryWidgets();
         if (typeof initPOSCategories === 'function') initPOSCategories();
         if (typeof renderAll === 'function') renderAll();
+        if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
         if (typeof toast === 'function') toast('تم تحديث البيانات من السحابة', 'info');
       } else {
         // إذا كانت المجموعات فارغة (أول استخدام)، نرفع البيانات المحلية
