@@ -270,7 +270,6 @@ tailwind.config = {
       <button onclick="switchTab('expenses')" id="tab-expenses" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-wallet"></i> المصاريف</button>
       <button onclick="switchTab('reports')" id="tab-reports" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-chart-line"></i> التقارير</button>
       <button onclick="switchTab('settings')" id="tab-settings" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-gear"></i> الإعدادات</button>
-      <button type="button" onclick="if(confirm('هل أنت متأكد من مسح جميع البيانات التجريبية؟')) { state.invoices=[]; state.payments=[]; state.returns=[]; state.purchases=[]; state.companyPayments=[]; state.expenses=[]; state.orders=[]; state.personDebts=[]; state.companies=[]; state.directSales=[]; state.noInvoiceItems=[]; state.auditLog=[]; state.stockLog=[]; state.cart=[]; state.clients = [{ id: 'c1', name: 'زبون نقدي', phone: '', balance: 0, customPrices: {} }]; state.invoiceCounter = 1000; AshourDB.save(state).then(() => { const done = () => { alert('تم التصفير بنجاح'); location.reload(); }; if (window.FireSync && FireSync.saveToCloud) FireSync.saveToCloud(state).then(done); else done(); }); }" class="bg-red-600 text-white px-4 py-2 rounded-lg font-bold whitespace-nowrap">مسح البيانات التجريبية</button>
     </nav>
 
     <div class="hidden xl:flex items-center gap-2 shrink-0">
@@ -684,7 +683,6 @@ tailwind.config = {
 
   <!-- ================= الإعدادات ================= -->
   <div id="view-settings" class="tab-view hidden space-y-3 max-w-3xl mx-auto">
-    <button type="button" onclick="if(confirm('هل أنت متأكد من مسح جميع البيانات التجريبية؟')) { state.invoices=[]; state.payments=[]; state.returns=[]; state.purchases=[]; state.companyPayments=[]; state.expenses=[]; state.orders=[]; state.personDebts=[]; state.companies=[]; state.directSales=[]; state.noInvoiceItems=[]; state.auditLog=[]; state.stockLog=[]; state.cart=[]; state.clients = [{ id: 'c1', name: 'زبون نقدي', phone: '', balance: 0, customPrices: {} }]; state.invoiceCounter = 1000; AshourDB.save(state).then(() => { const done = () => { alert('تم التصفير بنجاح'); location.reload(); }; if (window.FireSync && FireSync.saveToCloud) FireSync.saveToCloud(state).then(done); else done(); }); }" class="bg-red-600 text-white px-4 py-2 rounded-lg font-bold">مسح البيانات التجريبية</button>
     <div class="bg-white p-4 md:p-5 rounded-2xl border shadow-sm space-y-5">
       <h2 class="text-xl font-bold text-ashour border-b pb-2">الإعدادات والأمان</h2>
 
