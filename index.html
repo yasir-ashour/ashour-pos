@@ -1105,9 +1105,9 @@ tailwind.config = {
     
     <div id="printableReceipt" class="receipt-shot p-4 text-sm text-black border border-dashed border-slate-400 bg-white rounded-xl num-tabular">
       <!-- الرأس -->
-      <div class="text-center mb-1">
-        <img src="./logo.png" alt="Logo" style="max-width: 130px; margin: 0 auto 4px; display: block;">
-        <h2 id="recStoreName" class="text-lg font-bold text-center mb-1 leading-tight" style="font-family: 'Cairo', sans-serif;"></h2>
+      <div class="text-center mb-1 mt-2">
+        <img src="./logo.png" alt="Logo" style="max-width: 170px; margin: 0 auto; display: block;">
+        <h2 id="recStoreName" class="text-base font-bold text-center mb-2 leading-tight" style="font-family: 'Cairo', 'Tajawal', sans-serif; letter-spacing: 0.5px;"></h2>
         <div id="recTaxInfo" class="hidden text-[10px] font-bold text-slate-800 leading-tight">
           <p>الرقم الضريبي: <span id="recTaxNumber"></span></p>
           <p>السجل التجاري: <span id="recBranchNumber"></span></p>
@@ -1127,8 +1127,8 @@ tailwind.config = {
       
       <div class="border-b border-black border-dashed my-1"></div>
       
-      <table class="w-full border-collapse border border-black text-xs text-center mb-2 font-bold">
-        <thead><tr class="bg-gray-100"><th class="border border-black p-1">الصنف</th><th class="border border-black p-1">الكمية</th><th class="border border-black p-1">السعر</th><th class="border border-black p-1">المجموع</th></tr></thead>
+      <table class="w-full border-collapse text-xs text-center mb-2 font-bold" style="border: 1px solid #444;">
+        <thead><tr class="bg-gray-100"><th class="p-1" style="border: 1px solid #444;">الصنف</th><th class="p-1" style="border: 1px solid #444;">الكمية</th><th class="p-1" style="border: 1px solid #444;">السعر</th><th class="p-1" style="border: 1px solid #444;">المجموع</th></tr></thead>
         <tbody id="recItemsBody"></tbody>
       </table>
       
