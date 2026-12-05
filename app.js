@@ -2671,10 +2671,14 @@ function showReceiptModal(inv) {
   $('recStorePhone').textContent = info.phone ? `هاتف: ${info.phone}` : '';
   $('recStoreAddress').textContent = info.address || '';
   if ($('recFooterTagline')) $('recFooterTagline').textContent = info.phone ? `هاتف: ${info.phone}` : '';
-  if ($('recTimestamp')) $('recTimestamp').textContent = inv.date || nowStr();
+  const when = inv.ts ? new Date(inv.ts) : null;
+  const dateText = when && !Number.isNaN(when.getTime())
+    ? when.toLocaleDateString('ar-EG') + ' ' + when.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
+    : String(inv.date || '').replace(/(\d{1,2}:\d{2}):\d{2}/, '$1');
+  if ($('recTimestamp')) $('recTimestamp').textContent = dateText || nowStr();
 
   $('recNum').textContent = inv.id || '';
-  $('recDate').textContent = inv.date || '';
+  $('recDate').textContent = dateText;
   $('recClient').textContent = inv.clientName || '';
   const rem = toNum(inv.remaining), paid = toNum(inv.paid), tot = toNum(inv.total);
   $('recPaymentType').textContent = rem <= 0 ? 'نقدي' : (paid > 0 ? 'جزئي' : 'آجل');
@@ -2682,10 +2686,10 @@ function showReceiptModal(inv) {
   $('recItemsBody').innerHTML = (inv.items||[]).map(it => {
     const lineTot = it.total != null ? toNum(it.total) : calcLineTotal(it.price, it.qty);
     return `<tr>
-      <td class="border border-black p-1 text-right font-bold">${esc(it.name)}</td>
-      <td class="border border-black p-1 text-center font-bold">${fmt(it.qty)}</td>
-      <td class="border border-black p-1 text-center font-bold">${fmt(it.price)}</td>
-      <td class="border border-black p-1 text-center font-bold">${fmt(lineTot)}</td>
+      <td class="p-1 text-right font-bold" style="border: 1px solid #444;">${esc(it.name)}</td>
+      <td class="p-1 text-center font-bold" style="border: 1px solid #444;">${fmt(it.qty)}</td>
+      <td class="p-1 text-center font-bold" style="border: 1px solid #444;">${fmt(it.price)}</td>
+      <td class="p-1 text-center font-bold" style="border: 1px solid #444;">${fmt(lineTot)}</td>
     </tr>`;
   }).join('');
 
