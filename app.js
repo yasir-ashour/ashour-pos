@@ -155,9 +155,45 @@ function defaultState() {
   };
 }
 
+const CLOUD_SYNC_KEYS = ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses'];
+let _cloudFp = new Map();
+
+function itemCloudFingerprint(item) {
+  const copy = { ...item };
+  delete copy._isDirty;
+  delete copy._mirroredAt;
+  delete copy._localTs;
+  return JSON.stringify(copy);
+}
+
+function captureCloudFingerprint() {
+  _cloudFp = new Map();
+  CLOUD_SYNC_KEYS.forEach((key) => {
+    (state[key] || []).forEach((item) => {
+      if (item && item.id != null) _cloudFp.set(key + ':' + item.id, itemCloudFingerprint(item));
+    });
+  });
+}
+window.captureCloudFingerprint = captureCloudFingerprint;
+
+function markChangedForCloud() {
+  if (!_cloudFp.size) return;
+  CLOUD_SYNC_KEYS.forEach((key) => {
+    (state[key] || []).forEach((item) => {
+      if (!item || item.id == null) return;
+      const id = key + ':' + item.id;
+      if (_cloudFp.get(id) !== itemCloudFingerprint(item)) {
+        item._isDirty = true;
+        item._localTs = Date.now();
+      }
+    });
+  });
+}
+
 /* ---------- حفظ / تحميل ---------- */
 async function saveToStorage(options = { touchTime: true }) {
   if (options && options.touchTime !== false) state.lastUpdated = Date.now();
+  markChangedForCloud();
   const indicator = document.getElementById('saveStatusIndicator');
   if (indicator) indicator.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-blue-500"></i> <span>جارٍ الحفظ...</span>';
   const result = await AshourDB.save(state);
@@ -203,6 +239,7 @@ async function loadFromStorage() {
   applyTheme(state.darkMode);
   applyPrinterWidth(state.printerWidth);
   startAutoBackup();
+  captureCloudFingerprint();
 }
 
 function deepMerge(target, source) {
@@ -694,9 +731,8 @@ function populatePosClients() {
     return `<div data-cid="${esc(c.id)}" class="pos-client-opt p-2.5 hover:bg-emerald-50 cursor-pointer text-xs font-bold flex justify-between items-center num-tabular">
       <span>${esc(c.name)} ${cCount > 0 ? `<span class="text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded mr-1">${cCount} خاص</span>` : ''}</span>
       <span class="text-[11px] text-slate-500">دين: ${fmtCur(getClientDebt(c.id))}</span></div>`;
-  }).join('');
+  }).join('') || `<div class="p-3 text-center text-xs text-slate-400 font-bold">لا يوجد زبائن</div>`;
   dd.querySelectorAll('.pos-client-opt').forEach(el => el.addEventListener('click', () => selectClientById(el.dataset.cid)));
-  if (list.length && !$('posClientSelect').value) selectClientById(list[0].id, true);
 }
 function selectClientById(id, silent = false) {
   const c = state.clients.find(x => x.id === id) || state.clients[0]; if (!c) return;
@@ -2014,10 +2050,10 @@ async function saveClient() {
   if (!name) return warn('خطأ', 'أدخل الاسم');
   if (editId) {
     const c = state.clients.find(x => x.id === editId); if (!c) return;
-    Object.assign(c, { name, type, phone, address, openingDebt, creditLimit });
+    Object.assign(c, { name, type, phone, address, openingDebt, creditLimit, _localTs: Date.now(), _isDirty: true });
     logAudit('تعديل زبون', name);
   } else {
-    state.clients.push({ id: 'c_' + Date.now(), name, type, phone, address, openingDebt, creditLimit, customPrices: {} });
+    state.clients.push({ id: 'c_' + Date.now(), name, type, phone, address, openingDebt, creditLimit, customPrices: {}, _localTs: Date.now(), _isDirty: true });
     logAudit('إضافة زبون', name);
   }
   await saveToStorage(); closeModal('clientModal'); renderAll(); playSound('success'); toast('تم الحفظ');
