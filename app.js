@@ -236,8 +236,9 @@ async function hashPin(pin, salt) {
 /* ---------- PIN ---------- */
 let enteredPin = '';
 function pressPin(n) {
-  const targetLen = state.pinLength || 4;
-  if (enteredPin.length < 4) { enteredPin += n; updatePinDots(); if (enteredPin.length === targetLen) submitPin(); }
+  if (enteredPin.length >= 6) return;
+  enteredPin += String(n);
+  updatePinDots();
 }
 function clearPin() { enteredPin = ''; updatePinDots(); }
 window.pressPin = pressPin;
@@ -245,7 +246,7 @@ window.clearPin = clearPin;
 
 function updatePinDots() {
   const container = $('pinDots'); if (!container) return;
-  const targetLen = state.pinLength || 4;
+  const targetLen = 6;
   if (container.children.length !== targetLen) {
     container.innerHTML = '';
     for (let i = 0; i < targetLen; i++) { const d = document.createElement('div'); d.className = 'pin-dot'; container.appendChild(d); }
@@ -818,6 +819,21 @@ async function handleQuickEntry(ev) {
 }
 window.handleQuickEntry = handleQuickEntry;
 
+function markCartEdited(itemId, scroll) {
+  window.lastEditedItemId = itemId;
+  clearTimeout(window._cartHighlightTimer);
+  renderCart(!!scroll);
+  if (scroll) {
+    const cartContainer = document.getElementById('cartItemsList');
+    if (cartContainer) setTimeout(() => { cartContainer.scrollTop = cartContainer.scrollHeight; }, 100);
+  }
+  window._cartHighlightTimer = setTimeout(() => {
+    window.lastEditedItemId = null;
+    const el = document.querySelector('#cartItemsList .cart-item-new');
+    if (el) el.classList.remove('cart-item-new');
+  }, 2000);
+}
+
 function addToCart(productId, cardEl = null) {
   const product = state.products.find(p => p.id === productId); if (!product) return;
   const client = getSelectedPosClient();
@@ -832,7 +848,7 @@ function addToCart(productId, cardEl = null) {
   else state.cart.push({ productId, qty: 1 });
   playSound('add'); showFloatPlus(cardEl);
   if (cardEl) { cardEl.classList.add('product-flash'); setTimeout(() => cardEl.classList.remove('product-flash'), 600); }
-  renderCart(true);
+  markCartEdited(productId, true);
   autoSaveCart();
 }
 window.addToCart = addToCart;
@@ -848,8 +864,8 @@ function changeQty(id, delta) {
     if (item.qty <= 0) {
       state.cart = state.cart.filter(i => (i.quickId || i.productId || i.id) !== id);
     }
-    if (typeof renderCart === 'function') renderCart();
     if (typeof updatePaymentSummaryPreview === 'function') updatePaymentSummaryPreview();
+    markCartEdited(id, false);
     autoSaveCart();
   }
 }
@@ -947,9 +963,9 @@ function renderCart(animateLast = false) {
   } else {
     container.innerHTML = state.cart.map((item, idx) => {
       const info = getCartItemInfo(item); if (!info) return '';
-      const isLast = idx === state.cart.length - 1 && animateLast;
+      const isNew = info.key === window.lastEditedItemId || (idx === state.cart.length - 1 && animateLast && !window.lastEditedItemId);
       const priceClass = info.hasCustomEdit ? 'text-purple-700 font-bold' : 'text-slate-500';
-      return `<div class="py-2 flex items-center justify-between gap-2 num-tabular ${isLast ? 'cart-item-new' : ''}">
+      return `<div class="py-2 flex items-center justify-between gap-2 num-tabular ${isNew ? 'cart-item-new' : ''}">
         <div class="flex-grow min-w-0">
           <h5 class="font-bold text-xs text-slate-800 truncate">${esc(info.name)} ${info.isCustom ? '<span class="text-[10px] bg-purple-100 text-purple-800 px-1 rounded">خاص</span>' : ''}</h5>
           <div class="flex items-center gap-1">
@@ -2363,6 +2379,8 @@ async function savePurchase() {
       const addedStock = toNum(it.qty);
       const addedCost = toNum(it.costPrice);
       const totalStock = roundMoney(oldStock + addedStock);
+      prod.stock = totalStock;
+      if (typeof logStockMovement === 'function') logStockMovement(prod.id, 'purchase', oldStock, totalStock, purId);
       if (addedCost > 0) {
         prod.cost = totalStock > 0
           ? roundMoney(((oldStock * oldCost) + (addedStock * addedCost)) / totalStock)
