@@ -223,16 +223,6 @@ async function loadFromStorage() {
   if (result.ok && result.state) state = deepMerge(defaultState(), result.state);
   else state = defaultState();
   ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','products','clients','purchases','companyPayments','personDebts','orders','dailyCloses','refunds','syncedInvoices','heldInvoices','stockLog'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
-  // استعادة الزبائن من التخزين اللحظي إذا كانت النسخة الرئيسية ناقصة
-  try {
-    if (window.AshourDB && typeof AshourDB.loadClientsInstant === 'function') {
-      const inst = AshourDB.loadClientsInstant();
-      if (inst.ok && Array.isArray(inst.clients) && inst.clients.length > (state.clients || []).length) {
-        console.log('استعادة زبائن من التخزين اللحظي');
-        state.clients = inst.clients;
-      }
-    }
-  } catch(_) {}
   state.clients.forEach(c => { if (!c.customPrices || typeof c.customPrices !== 'object') c.customPrices = {}; if (typeof c.creditLimit === 'undefined') c.creditLimit = 0; });
   state.products.forEach(p => { if (p.stock == null || !Number.isFinite(Number(p.stock))) p.stock = 0; if (p.lowStockThreshold == null) p.lowStockThreshold = 10; });
   if (!state.invoiceCounter) state.invoiceCounter = 1000;
@@ -248,7 +238,11 @@ async function loadFromStorage() {
   if (!state.pinSalt) state.pinSalt = generateSalt();
   if (!state.pinHash) { state.pinHash = await hashPin('1234', state.pinSalt); state.pinLength = 4; }
   if (!state.pinLength) state.pinLength = 4;
-  await AshourDB.save(state);
+  if (result && result.readFailed) {
+    Swal.fire({ icon: 'error', title: 'تعذرت قراءة البيانات', text: 'تم إيقاف الحفظ لحماية بياناتك. أعد تحميل الصفحة، وإذا تكرر ذلك استعد نسخة احتياطية.', confirmButtonColor: '#d33' });
+  } else {
+    await AshourDB.save(state);
+  }
   applyTheme(state.darkMode);
   applyPrinterWidth(state.printerWidth);
   startAutoBackup();
@@ -598,7 +592,6 @@ async function setClientSpecialPrice(clientId, productId, price) {
   c._localTs = Date.now();
   c._isDirty = true;
   logAudit('تسعير خاص', `${c.name} — ${p ? p.name : productId}: ${clean > 0 ? fmtCur(clean) : 'إلغاء'}`);
-  if (window.AshourDB && AshourDB.saveClientsInstant) AshourDB.saveClientsInstant(state.clients);
   const ok = await saveToStorage();
   if (window.FireSync && FireSync.currentUser) FireSync.saveToCloud(state).catch(() => {});
   return ok;
@@ -1068,7 +1061,7 @@ const LOCAL_PRINT_QUEUE_KEY = 'ashour_print_queue';
 function queueLocalPrintJob(inv) {
   try {
     const q = JSON.parse(localStorage.getItem(LOCAL_PRINT_QUEUE_KEY) || '[]');
-    const list = Array.isArray(q) ? q : [];
+    const list = (Array.isArray(q) ? q : []).filter(j => !j || String(j.id) !== String(inv.id));
     list.push(inv);
     localStorage.setItem(LOCAL_PRINT_QUEUE_KEY, JSON.stringify(list.slice(-40)));
   } catch (_) {}
@@ -1080,27 +1073,156 @@ async function flushLocalPrintQueue() {
   if (!Array.isArray(q) || !q.length) return;
   const left = [];
   for (const job of q) {
-    const ok = await window.FireSync.sendPrintJobToCloud(job);
-    if (!ok) left.push(job);
+    let ok = false;
+    try { ok = !!(await window.FireSync.sendPrintJobToCloud(job)); } catch (_) { ok = false; }
+    if (ok) setPrintJobStatus(job.id, 'out', 'sent'); else left.push(job);
   }
   localStorage.setItem(LOCAL_PRINT_QUEUE_KEY, JSON.stringify(left));
 }
+
+/* ---------- سجل طلبات الطباعة + أيقونة الطباعة ---------- */
+const PRINT_LOG_KEY = 'ashour_print_log';
+const PRINT_LOG_MAX = 50;
+const PRINT_STATUS = {
+  queued:   { label: 'بانتظار الاتصال', cls: 'bg-amber-100 text-amber-800' },
+  sent:     { label: 'أُرسلت للابتوب', cls: 'bg-emerald-100 text-emerald-800' },
+  printing: { label: 'قيد الطباعة', cls: 'bg-blue-100 text-blue-800' },
+  printed:  { label: 'تمت الطباعة', cls: 'bg-emerald-100 text-emerald-800' },
+  failed:   { label: 'فشلت', cls: 'bg-rose-100 text-rose-800' }
+};
+function readPrintLog() {
+  try { const a = JSON.parse(localStorage.getItem(PRINT_LOG_KEY) || '[]'); return Array.isArray(a) ? a : []; }
+  catch (_) { return []; }
+}
+function writePrintLog(list) {
+  try { localStorage.setItem(PRINT_LOG_KEY, JSON.stringify(list.slice(0, PRINT_LOG_MAX))); } catch (_) {}
+}
+function logPrintJob(inv, dir, status) {
+  if (!inv || inv.id == null) return;
+  const list = readPrintLog();
+  const key = dir + ':' + inv.id;
+  const idx = list.findIndex(x => x.key === key);
+  if (idx >= 0) list.splice(idx, 1);
+  list.unshift({ key, dir, invId: String(inv.id), clientName: inv.clientName || '', total: toNum(inv.total), ts: Date.now(), status });
+  writePrintLog(list);
+  updatePrintQueueBadge();
+}
+function setPrintJobStatus(invId, dir, status) {
+  const list = readPrintLog();
+  const j = list.find(x => x.key === dir + ':' + invId);
+  if (!j) return;
+  j.status = status;
+  writePrintLog(list);
+  updatePrintQueueBadge();
+}
+async function dispatchPrintJob(inv) {
+  logPrintJob(inv, 'out', 'queued');
+  let ok = false;
+  try {
+    if (navigator.onLine && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
+      ok = !!(await window.FireSync.sendPrintJobToCloud(inv));
+    }
+  } catch (_) { ok = false; }
+  if (ok) setPrintJobStatus(inv.id, 'out', 'sent'); else queueLocalPrintJob(inv);
+  return ok;
+}
+async function resendPrintJob(invId) {
+  const inv = (state.invoices || []).find(i => String(i.id) === String(invId));
+  if (!inv) return warn('غير متاحة', 'لم يتم العثور على الفاتورة', 'error');
+  const ok = await dispatchPrintJob(inv);
+  toast(ok ? 'أُعيد إرسال الفاتورة للطباعة' : 'تعذر الإرسال، ستُرسل عند عودة الاتصال', ok ? 'success' : 'warning');
+}
+function reprintFromPrintLog(invId) {
+  const inv = (state.invoices || []).find(i => String(i.id) === String(invId));
+  if (!inv) return warn('غير متاحة', 'لم يتم العثور على الفاتورة', 'error');
+  if (window._recentlyPrinted) window._recentlyPrinted.delete(String(inv.id));
+  printInvoiceByRemoteJob(inv);
+}
+function clearPrintLog() {
+  try { localStorage.removeItem(PRINT_LOG_KEY); } catch (_) {}
+  updatePrintQueueBadge();
+  toast('تم مسح السجل', 'info');
+}
+function openPrintQueue() {
+  const list = readPrintLog();
+  const pending = list.filter(j => j.status === 'queued' || j.status === 'failed').length;
+  const rows = list.map(j => {
+    const st = PRINT_STATUS[j.status] || PRINT_STATUS.sent;
+    const when = new Date(j.ts).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric' });
+    const dirLabel = j.dir === 'in' ? 'وارد من الهاتف' : 'مُرسل للابتوب';
+    const act = j.dir === 'in'
+      ? `<button type="button" onclick="Swal.close();reprintFromPrintLog('${esc(j.invId)}')" class="bg-slate-100 hover:bg-ashour hover:text-white px-2 py-1 rounded text-[11px] font-bold"><i class="fa-solid fa-print"></i></button>`
+      : `<button type="button" onclick="Swal.close();resendPrintJob('${esc(j.invId)}')" class="bg-slate-100 hover:bg-ashour hover:text-white px-2 py-1 rounded text-[11px] font-bold"><i class="fa-solid fa-paper-plane"></i></button>`;
+    return `<div class="flex items-center justify-between gap-2 border-b border-slate-100 py-2 text-xs">
+      <div class="text-right min-w-0">
+        <div class="font-bold text-slate-800 truncate">فاتورة ${esc(j.invId)} — ${esc(j.clientName || '')}</div>
+        <div class="text-slate-500">${esc(dirLabel)} • ${esc(when)} • ${fmtCur(j.total)}</div>
+      </div>
+      <div class="flex items-center gap-1 flex-shrink-0">
+        <span class="px-2 py-0.5 rounded text-[11px] font-bold ${st.cls}">${st.label}</span>${act}
+      </div>
+    </div>`;
+  }).join('');
+  const flushBtn = pending > 0
+    ? `<button type="button" onclick="Swal.close();flushLocalPrintQueue()" class="w-full mb-2 bg-amber-100 text-amber-800 hover:bg-amber-200 rounded-lg py-1.5 text-xs font-bold">إرسال المعلّق الآن (${pending})</button>`
+    : '';
+  Swal.fire({
+    title: 'طلبات الطباعة',
+    html: `<div style="max-height:55vh;overflow:auto">${flushBtn}${rows || '<div class="text-center py-6 text-slate-400 text-sm font-bold">لا توجد طلبات طباعة</div>'}</div>`,
+    showDenyButton: list.length > 0,
+    denyButtonText: 'مسح السجل',
+    confirmButtonText: 'إغلاق',
+    confirmButtonColor: '#0F5C4E',
+    denyButtonColor: '#64748b'
+  }).then(r => { if (r.isDenied) clearPrintLog(); });
+}
+function updatePrintQueueBadge() {
+  const list = readPrintLog();
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  const today = list.filter(x => x.ts >= d.getTime()).length;
+  const pending = list.filter(x => x.status === 'queued' || x.status === 'failed' || x.status === 'printing').length;
+  const n = pending > 0 ? pending : today;
+  document.querySelectorAll('.pq-badge').forEach(el => {
+    el.textContent = n > 99 ? '99+' : String(n);
+    el.classList.toggle('hidden', n === 0);
+    el.classList.toggle('bg-rose-600', pending > 0);
+    el.classList.toggle('bg-blue-600', pending === 0);
+  });
+}
+function ensurePrintQueueButtons() {
+  if (document.querySelector('.pq-btn')) return;
+  const make = (floating) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.title = 'طلبات الطباعة';
+    b.className = 'pq-btn relative bg-white/20 hover:bg-white/30 text-white rounded-lg px-2.5 py-1.5 text-sm font-bold flex-shrink-0';
+    if (floating) b.style.cssText = 'position:fixed;bottom:80px;left:12px;z-index:40;background:#0F5C4E;border-radius:9999px;width:44px;height:44px;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+    b.innerHTML = '<i class="fa-solid fa-print"></i><span class="pq-badge hidden absolute -top-1.5 -left-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] leading-[18px] text-center font-bold bg-blue-600 text-white"></span>';
+    b.addEventListener('click', openPrintQueue);
+    return b;
+  };
+  const anchors = ['currencyToggleBtn', 'currencyToggleBtnDesktop'].map(id => $(id)).filter(Boolean);
+  if (anchors.length) anchors.forEach(a => a.parentNode.insertBefore(make(false), a));
+  else document.body.appendChild(make(true));
+}
+window.openPrintQueue = openPrintQueue;
+window.resendPrintJob = resendPrintJob;
+window.reprintFromPrintLog = reprintFromPrintLog;
+window.clearPrintLog = clearPrintLog;
 function printThermal(invoiceId) {
   const invoice = (invoiceId && Array.isArray(state.invoices) && state.invoices.find(i => i.id === invoiceId)) || state.currentReceiptInv;
   if (!invoice) return Swal.fire('خطأ', 'لم يتم العثور على الفاتورة', 'error');
 
   const isMobile = window.matchMedia('(max-width: 1024px)').matches;
   if (isMobile) {
-    if (window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
-      window.FireSync.sendPrintJobToCloud(invoice);
-      Swal.fire({ title: 'تم الإرسال', text: 'تم إرسال الفاتورة إلى اللابتوب للطباعة فوراً.', icon: 'success', timer: 2000, showConfirmButton: false });
-      if (typeof closeModal === 'function') closeModal('receiptModal');
-    } else if (typeof queueLocalPrintJob === 'function') {
-      queueLocalPrintJob(invoice);
-      Swal.fire('تنبيه', 'لا يوجد اتصال. حُفظت الفاتورة وستُرسل للابتوب عند عودة الإنترنت.', 'warning');
-    } else {
-      Swal.fire('تنبيه', 'خدمة الطباعة عن بعد غير متوفرة. تأكد من اتصال الإنترنت.', 'warning');
-    }
+    dispatchPrintJob(invoice).then(sent => {
+      if (sent) {
+        Swal.fire({ title: 'تم الإرسال', text: 'تم إرسال الفاتورة إلى اللابتوب للطباعة فوراً.', icon: 'success', timer: 2000, showConfirmButton: false });
+        if (typeof closeModal === 'function') closeModal('receiptModal');
+      } else {
+        Swal.fire('تنبيه', 'تعذر الإرسال الآن. حُفظت الفاتورة وستُرسل للابتوب عند عودة الاتصال.', 'warning');
+      }
+    });
     return;
   }
   // قفل: إذا كانت طباعة جارية الآن، لا تُرسل أمر طباعة ثانٍ
@@ -1168,14 +1290,6 @@ async function checkoutPOS(isFastPrint = false) {
     const info = getCartItemInfo(item);
     if (!info) return warn('منتج محذوف', 'أزل المنتجات المحذوفة', 'error');
     if (!(info.unitPrice > 0)) return warn('سعر غير محدد', info.name, 'error');
-    // تم إيقاف فحص المخزون قبل البيع
-    if (false && !info.isQuickOnly) {
-      const prod = state.products.find(p => p.id === info.productId);
-      if (prod && toNum(prod.stock) < toNum(item.qty)) {
-        const cont = await Swal.fire({ icon: 'warning', title: 'كمية غير كافية', text: `${prod.name}: المتوفر ${fmt(prod.stock)} والمطلوب ${fmt(item.qty)}. البيع بالسالب؟`, showCancelButton: true, confirmButtonColor: '#d97706', cancelButtonColor: '#64748b', confirmButtonText: 'متابعة', cancelButtonText: 'إلغاء' });
-        if (!cont.isConfirmed) return;
-      }
-    }
   }
 
   const paid = parseEnteredSyp($('posPaidAmount').value, total);
@@ -1215,19 +1329,6 @@ async function checkoutPOS(isFastPrint = false) {
     const prevStockMap = new Map(state.products.map(p => [p.id, toNum(p.stock)]));
     const invId = nextInvoiceNumber();
 
-    // تم إيقاف خصم المخزون عند البيع. حقل stock يبقى كما هو.
-    items.forEach(it => {
-      if (!it.isQuickOnly) {
-        const prod = state.products.find(p => p.id === it.productId);
-        if (prod) {
-          // const before = toNum(prod.stock);
-          // const after = roundMoney(before - toNum(it.qty));
-          // prod.stock = after;
-          // logStockMovement(prod.id, 'sale', before, after, invId);
-        }
-      }
-    });
-
     const inv = {
       id: invId, ts: Date.now(), date: nowStr(),
       clientId: client.id, clientName: client.name, priceMode: priceModeLabel, paymentType,
@@ -1248,17 +1349,11 @@ async function checkoutPOS(isFastPrint = false) {
     // الهاتف يرسل فقط. اللابتوب يطبع فوراً (مع --kiosk-printing تصبح الطباعة صامتة).
     const isMobile = window.matchMedia('(max-width: 1024px)').matches;
     if (isMobile) {
-      if (window.FireSync && navigator.onLine && typeof window.FireSync.sendPrintJobToCloud === 'function') {
-        const sent = await window.FireSync.sendPrintJobToCloud(inv);
-        if (sent) {
-          Swal.fire({ title: 'تم الحفظ', text: 'تم إرسال الفاتورة إلى اللابتوب للطباعة', icon: 'success', timer: 2000, showConfirmButton: false });
-        } else {
-          queueLocalPrintJob(inv);
-          Swal.fire({ title: 'تم الحفظ محلياً', text: 'تعذر الإرسال الآن، سيُرسل الطلب عند عودة الاتصال', icon: 'warning' });
-        }
+      const sent = await dispatchPrintJob(inv);
+      if (sent) {
+        Swal.fire({ title: 'تم الحفظ', text: 'تم إرسال الفاتورة إلى اللابتوب للطباعة', icon: 'success', timer: 2000, showConfirmButton: false });
       } else {
-        queueLocalPrintJob(inv);
-        Swal.fire({ title: 'تم الحفظ محلياً', text: 'لا يوجد إنترنت، سيتم إرسال الطلب لاحقاً', icon: 'warning' });
+        Swal.fire({ title: 'تم الحفظ محلياً', text: navigator.onLine ? 'تعذر الإرسال الآن، سيُرسل الطلب عند عودة الاتصال' : 'لا يوجد إنترنت، سيتم إرسال الطلب لاحقاً', icon: 'warning' });
       }
     } else if (typeof printInvoice === 'function') {
       printInvoice(inv);
@@ -1306,21 +1401,6 @@ async function addCartToOrdersAndPrint() {
   const order = { id: 'ORD-' + Date.now().toString().slice(-6), ts: Date.now(), date: nowStr(), clientId: client.id, clientName: client.name, dueDate: formVals.dueDate, dueTime: '', dueTs: new Date(formVals.dueDate + 'T12:00:00').getTime(), items, discount, subtotal, total, notes: formVals.notes || '-', status: 'pending' };
 
   const prevStockMap = new Map(state.products.map(p => [p.id, toNum(p.stock)]));
-  // تم إيقاف خصم المخزون عند تحويل السلة إلى طلب
-  if (false && state.cart && state.cart.length > 0) {
-    state.cart.forEach(cartItem => {
-      if (cartItem.isQuickOnly) return;
-      const p = state.products.find(x => x.id === cartItem.productId);
-      if (p) {
-        const before = toNum(p.stock);
-        const after = roundMoney(before - toNum(cartItem.qty));
-        // p.stock = after;
-        p._localTs = Date.now();
-        logStockMovement(p.id, 'order', before, after, order.id);
-      }
-    });
-  }
-
   state.orders.push(order);
   logAudit('طلب', `طلب ${order.id} للزبون ${client.name} بقيمة ${fmtCur(total)}`);
   const ok = await saveToStorage();
@@ -1550,23 +1630,13 @@ async function saveDirectSale() {
   if (remaining > 0 && (!client || client.id === 'c1')) return warn('اختيار الزبون مطلوب', 'اختر زبوناً للتسجيل الآجل.', 'warning');
 
   const saleId = 'QS-' + Date.now();
-  let prevStock = null;
-  // تم إيقاف خصم المخزون في البيع السريع
-  if (false && matched) {
-    prevStock = toNum(matched.stock);
-    const nextStock = roundMoney(prevStock - qty);
-    // matched.stock = nextStock;
-    matched._localTs = Date.now();
-    logStockMovement(matched.id, 'direct_sale', prevStock, nextStock, saleId);
-  }
-
   const newSale = { id: saleId, ts: Date.now(), date: nowStr(), name, price: itemPrice, qty, total, cost, profit, matchedProductId: matched ? matched.id : null, clientId: client.id, clientName: client.name, paid: paidRecorded, remaining, exchangeRate: getRate() };
   state.directSales.push(newSale);
   logAudit('بيع سريع', matched
     ? `${qty} × ${name} بقيمة ${fmtCur(total)} — ربح ${fmtCur(profit)}`
     : `منتج سريع: ${qty} × ${name} بقيمة ${fmtCur(total)} — التكلفة غير مسجلة`);
   const ok = await saveToStorage();
-  if (!ok) { state.directSales.pop(); if (matched) matched.stock = prevStock; return; }
+  if (!ok) { state.directSales.pop(); return; }
   closeModal('directSaleModal'); playSound('success'); renderAll();
   toast(`تم تسجيل ${qty} × ${name}`);
 }
@@ -1821,7 +1891,7 @@ async function importProductsCSV(ev) {
     let text = e.target.result;
     text = text.replace(/^\uFEFF/, '');
     const sep = text.split(';').length > text.split(',').length ? ';' : ',';
-    const lines = text.split('\n').filter(l => l.trim() !== '');
+    const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
     try {
       if (lines.length < 2) return warn('ملف فارغ', 'لا توجد بيانات', 'error');
       const headers = parseCSVLine(lines[0], sep).map(h => normalizeArabic(String(h || '').trim().toLowerCase()));
@@ -2094,11 +2164,6 @@ async function saveClient() {
     logAudit('إضافة زبون', name);
   }
 
-  // ① حفظ لحظي فوري للزبائن أولاً (لا ينتظر)
-  if (window.AshourDB && typeof AshourDB.saveClientsInstant === 'function') {
-    AshourDB.saveClientsInstant(state.clients);
-  }
-
   // ② حفظ كامل قوي
   const ok = await saveToStorage();
   if (!ok) {
@@ -2214,6 +2279,11 @@ async function recordDebtPayment() {
   }
   const p = { id: 'pay_' + Date.now(), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, notes: amt > curDebt && curDebt > 0 ? 'تسديد + رصيد دائن' : (curDebt <= 0 ? 'دفعة مقدمة' : 'تسديد دفعة من الدين'), exchangeRate: getRate() };
   state.payments.push(p);
+  // إجبار النظام على مزامنة هذا الزبون فوراً
+  if (c) {
+    c._isDirty = true;
+    c._localTs = Date.now();
+  }
   logAudit('تسديد دين', `${c.name} سدد ${fmtCur(amt)}`);
   const ok = await saveToStorage();
   if (!ok) { state.payments.pop(); return; }
@@ -2221,7 +2291,6 @@ async function recordDebtPayment() {
   renderClientLedger(clientId); renderClientsGrid(); populatePosClients(); playSound('success'); toast('تم تسجيل التسديد');
 }
 window.recordDebtPayment = recordDebtPayment;
-
 function deletePayment(payId) {
   Swal.fire({ title: 'حذف الدفعة؟', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' }).then(async r => {
     if (!r.isConfirmed) return;
@@ -2271,13 +2340,6 @@ async function processClientItemReturn(clientId, productId, unitPrice, unitCost,
   const prod = state.products.find(p => p.id === productId);
   const retId = 'ret_' + Date.now();
   const prevStock = prod ? toNum(prod.stock) : null;
-  // تم إيقاف إرجاع الكمية للمخزون عند المرتجع
-  if (false && prod) {
-    const nextStock = roundMoney(prevStock + qty);
-    // prod.stock = nextStock;
-    prod._localTs = Date.now();
-    logStockMovement(prod.id, 'return', prevStock, nextStock, retId);
-  }
   const profit = roundMoney(calcLineTotal(toNum(unitPrice) - toNum(unitCost), qty));
   const retObj = { id: retId, ts: Date.now(), date: nowStr(), clientId, clientName: c.name, productId, productName: prod ? prod.name : 'صنف', qty, unitPrice, unitCost, amount: amt, total: amt, profit, exchangeRate: getRate() };
   state.returns.push(retObj);
@@ -2989,8 +3051,16 @@ function exportReportCSV() {
   const f = $('repFrom')?.value ? new Date($('repFrom').value + 'T00:00:00').getTime() : 0;
   const t = $('repTo')?.value ? new Date($('repTo').value + 'T23:59:59').getTime() : Infinity;
   const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
+  const escapeCSV = (v) => {
+    if (v === null || v === undefined) return '';
+    let s = String(v);
+    if (/[",\r\n;]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  };
   let csv = '\uFEFFid,date,client,total,paid,remaining,profit\n';
-  invs.forEach(i => { csv += `"${i.id}","${i.date}","${i.clientName}",${i.total},${i.paid},${i.remaining},${i.profit}\n`; });
+  invs.forEach(i => {
+    csv += [escapeCSV(i.id), escapeCSV(i.date), escapeCSV(i.clientName), toNum(i.total), toNum(i.paid), toNum(i.remaining), toNum(i.profit)].join(',') + '\n';
+  });
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `sales_report_${dayKey(Date.now())}.csv`; a.click();
 }
@@ -3165,21 +3235,41 @@ function importDataBackup(ev) {
     try {
       const parsed = JSON.parse(e.target.result);
       if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.products)) return warn('ملف غير صالح', 'تأكد من اختيار ملف نسخة احتياطية صحيح', 'error');
-      const r = await Swal.fire({ title: 'استعادة النسخة الاحتياطية؟', text: 'سيتم استبدال البيانات الحالية بمحتوى الملف.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#4f46e5', cancelButtonColor: '#64748b', confirmButtonText: 'نعم، استعادة', cancelButtonText: 'إلغاء' });
+      const r = await Swal.fire({
+        title: 'استعادة نسخة احتياطية',
+        text: 'سيتم استبدال جميع البيانات الحالية (الفواتير، الديون، الزبائن، المشتريات...) بالبيانات الموجودة في الملف. هل أنت متأكد؟',
+        icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#64748b',
+        confirmButtonText: 'نعم، استعادة الكل', cancelButtonText: 'إلغاء'
+      });
       if (!r.isConfirmed) return;
+      Swal.fire({ title: 'جاري الاستعادة...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
       const prevPinHash = state.pinHash, prevPinSalt = state.pinSalt, prevPinLen = state.pinLength, prevPinChanged = state.pinChangedByUser;
       state = deepMerge(defaultState(), parsed);
       if (prevPinHash) {
-        state.pinHash = prevPinHash;
-        state.pinSalt = prevPinSalt;
-        state.pinLength = prevPinLen;
-        state.pinChangedByUser = prevPinChanged;
+        state.pinHash = prevPinHash; state.pinSalt = prevPinSalt;
+        state.pinLength = prevPinLen; state.pinChangedByUser = prevPinChanged;
       }
-      await saveToStorage(); refreshCategoryWidgets(); renderAll(); playSound('success'); toast('تمت الاستعادة بنجاح');
+      ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','stockLog'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
+      if (!state.clients.some(c => String(c.id) === 'c1')) {
+        state.clients.unshift({ id: 'c1', name: 'زبون نقدي مباشر', type: 'retail', phone: '-', address: '-', openingDebt: 0, customPrices: {}, creditLimit: 0 });
+      }
+      // تعليم كل السجلات المستعادة ليتم رفعها للسحابة وتحديث كل الأجهزة
+      const now = Date.now();
+      CLOUD_SYNC_KEYS.forEach(k => (state[k] || []).forEach(it => { if (it && typeof it === 'object') { it._isDirty = true; it._localTs = now; } }));
+      state.lastUpdated = now;
+
+      const ok = await saveToStorage();
+      if (!ok) return;
+      try {
+        if (window.FireSync && window.FireSync.currentUser && typeof window.FireSync.saveToCloud === 'function') await window.FireSync.saveToCloud(state);
+      } catch (_) {}
+      Swal.fire('تم بنجاح!', 'تم استعادة جميع الفواتير والديون والبيانات بالكامل.', 'success').then(() => location.reload());
     } catch (err) { warn('خطأ في القراءة', err.message, 'error'); }
   };
   reader.readAsText(file);
 }
+
 window.exportDataBackup = exportDataBackup;
 window.triggerImportBackup = triggerImportBackup;
 window.importDataBackup = importDataBackup;
@@ -3262,7 +3352,6 @@ function printInvoiceByRemoteJob(invoiceData) {
     console.log('تم تجاهل طلب طباعة مكرر للفاتورة:', invoiceData.id);
     return;
   }
-
   window._recentlyPrinted.add(String(invoiceData.id));
   setTimeout(() => {
     window._recentlyPrinted.delete(String(invoiceData.id));
@@ -3274,6 +3363,9 @@ function printInvoiceByRemoteJob(invoiceData) {
     if (typeof renderInvoicesTable === 'function') renderInvoicesTable();
   }
 
+  // تسجيل الطلب الوارد في أيقونة الطباعة
+  logPrintJob(invoiceData, 'in', 'printing');
+
   // نسخة واحدة فقط. إذا كانت طباعة أخرى جارية ننتظرها ثم نطبع هذه الفاتورة مرة واحدة.
   let tries = 0;
   const runPrint = () => {
@@ -3282,11 +3374,12 @@ function printInvoiceByRemoteJob(invoiceData) {
       setTimeout(runPrint, 200);
       return;
     }
-    if (_isPrinting) return;
+    if (_isPrinting) { setPrintJobStatus(invoiceData.id, 'in', 'failed'); return; }
     _isPrinting = true;
     if (typeof showReceiptModal === 'function') showReceiptModal(invoiceData);
     setTimeout(() => {
-      try { window.print(); } catch (_) {}
+      try { window.print(); setPrintJobStatus(invoiceData.id, 'in', 'printed'); }
+      catch (_) { setPrintJobStatus(invoiceData.id, 'in', 'failed'); }
       _isPrinting = false;
     }, 100);
   };
@@ -3308,5 +3401,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (window.FireSync && typeof window.FireSync.init === 'function') {
     window.FireSync.init();
   }
+  ensurePrintQueueButtons();
+  updatePrintQueueBadge();
   flushLocalPrintQueue();
 });
