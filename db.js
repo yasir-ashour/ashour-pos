@@ -63,96 +63,35 @@
     catch (e) { return JSON.parse(JSON.stringify(obj)); }
   };
 
-  // حفظ لحظي فائق السرعة للزبائن فقط (لا يعتمد على Promise الطويل)
-  function saveClientsInstant(clients) {
-    try {
-      const payload = {
-        ts: Date.now(),
-        clients: Array.isArray(clients) ? clients : []
-      };
-      // 1) localStorage فوري
-      localStorage.setItem(LS_CLIENTS_KEY, JSON.stringify(payload));
-      // 2) IndexedDB في الخلفية بدون انتظار
-      put(STORE_CLIENTS, 'latest', payload).catch(() => {});
-      return true;
-    } catch (e) {
-      console.error('saveClientsInstant failed', e);
-      return false;
-    }
-  }
-
-  function loadClientsInstant() {
-    try {
-      const raw = localStorage.getItem(LS_CLIENTS_KEY);
-      if (raw) {
-        const data = JSON.parse(raw);
-        if (data && Array.isArray(data.clients) && data.clients.length) {
-          return { ok: true, source: 'clients_instant', clients: data.clients, ts: data.ts };
-        }
-      }
-    } catch (_) {}
-    return { ok: false, clients: null };
-  }
-
   const Storage = {
     async save(state) {
       const errors = [];
       let okIDB = false, okLS = false;
-      const clonedState = deepClone(state);
-
-      // ① حفظ الزبائن لحظياً أولاً (الأهم)
-      if (clonedState && Array.isArray(clonedState.clients)) {
-        saveClientsInstant(clonedState.clients);
+      // حماية: إذا فشلت قراءة البيانات عند التشغيل لا نكتب فوقها حالة فارغة
+      if (Storage._readFailed) {
+        return { ok: false, okIndexedDB: false, okLocalStorage: false, errors: ['تعذرت قراءة البيانات عند التشغيل، تم منع الحفظ حمايةً لها. أعد تحميل الصفحة.'] };
       }
-
-      // ② IndexedDB
       try {
-        await put(STORE_MAIN, 'state', clonedState);
+        await put(STORE_MAIN, 'state', deepClone(state));
         okIDB = true;
-      } catch (e) {
-        errors.push('IDB: ' + (e.message || e));
-      }
+      } catch (e) { errors.push('IDB: ' + (e.message || e)); }
 
-      // ③ localStorage (نسخة احتياطية كاملة)
       try {
-        const j = JSON.stringify(clonedState);
-        localStorage.setItem(LS_KEY, j);
-        okLS = true;
-      } catch (e) {
-        errors.push('LS: ' + (e.message || e));
-        // محاولة حفظ نسخة مصغرة إذا فشل الكامل
-        try {
-          const mini = {
-            clients: clonedState.clients || [],
-            products: (clonedState.products || []).slice(0, 50),
-            lastUpdated: clonedState.lastUpdated,
-            invoiceCounter: clonedState.invoiceCounter
-          };
-          localStorage.setItem(LS_KEY + '_mini', JSON.stringify(mini));
-        } catch (_) {}
-      }
-
-      return {
-        ok: okIDB || okLS,
-        okIndexedDB: okIDB,
-        okLocalStorage: okLS,
-        errors
-      };
-    },
-
-    // حفظ فوري مخصص للزبائن فقط (يُستدعى عند إضافة/تعديل زبون)
-    async saveClientsOnly(clients) {
-      saveClientsInstant(clients);
-      // نحدث أيضاً النسخة الرئيسية إن أمكن
-      try {
-        const current = await this.load();
-        if (current.ok && current.state) {
-          current.state.clients = deepClone(clients);
-          current.state.lastUpdated = Date.now();
-          await this.save(current.state);
+        // نحفظ بيانات صغيرة فقط في localStorage لتجنب حد 5 ميجابايت
+        localStorage.setItem(LS_KEY + '_meta', JSON.stringify({
+          lastUpdated: (state && state.lastUpdated) || Date.now(),
+          clientsCount: (state && Array.isArray(state.clients)) ? state.clients.length : 0
+        }));
+        if (okIDB) {
+          // تحرير المساحة: حذف النسخ الكاملة القديمة بعد نجاح الحفظ الرئيسي
+          localStorage.removeItem(LS_KEY);
+          localStorage.removeItem(LS_KEY + '_mini');
+          localStorage.removeItem(LS_CLIENTS_KEY);
         }
-      } catch (_) {}
-      return true;
+        okLS = true;
+      } catch (e) { errors.push('LS: ' + (e.message || e)); }
+
+      return { ok: okIDB, okIndexedDB: okIDB, okLocalStorage: okLS, errors };
     },
 
     async saveBackup(state) {
@@ -190,36 +129,29 @@
     },
 
     async load() {
-      // 1) حاول IndexedDB أولاً
+      Storage._readFailed = false;
+      let idbProblem = false;
       try {
         const d = await get(STORE_MAIN, 'state');
-        if (d) return { ok: true, source: 'indexeddb', state: d };
-      } catch (_) {}
+        if (d && typeof d === 'object' && Array.isArray(d.products)) {
+          return { ok: true, source: 'indexeddb', state: d };
+        }
+        if (d) idbProblem = true; // موجود لكن شكله غير سليم
+      } catch (_) { idbProblem = true; }
 
-      // 2) localStorage الكامل
+      // ترحيل: نسخة localStorage القديمة الكاملة إن وُجدت
       try {
         const raw = localStorage.getItem(LS_KEY);
-        if (raw) return { ok: true, source: 'localstorage', state: JSON.parse(raw) };
-      } catch (_) {}
-
-      // 3) استعادة الزبائن على الأقل من التخزين اللحظي
-      try {
-        const inst = loadClientsInstant();
-        if (inst.ok) {
-          return {
-            ok: true,
-            source: 'clients_instant_fallback',
-            state: {
-              clients: inst.clients,
-              products: [],
-              invoices: [],
-              payments: [],
-              lastUpdated: inst.ts || Date.now()
-            }
-          };
+        if (raw) {
+          const s = JSON.parse(raw);
+          if (s && Array.isArray(s.products)) return { ok: true, source: 'localstorage', state: s };
         }
       } catch (_) {}
 
+      if (idbProblem) {
+        Storage._readFailed = true;
+        return { ok: false, state: null, readFailed: true };
+      }
       return { ok: false, state: null };
     },
 
@@ -278,7 +210,24 @@
     },
 
     async addAudit(entry) {
-      try { await put(STORE_AUDIT, null, entry); } catch (_) {}
+      try {
+        await put(STORE_AUDIT, null, entry);
+        const db = await openDB();
+        await new Promise((resolve) => {
+          const tx = db.transaction(STORE_AUDIT, 'readwrite');
+          const st = tx.objectStore(STORE_AUDIT);
+          const req = st.getAllKeys();
+          req.onsuccess = () => {
+            const keys = req.result || [];
+            if (keys.length > 200) {
+              for (let i = 0; i < keys.length - 100; i++) st.delete(keys[i]);
+            }
+          };
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        });
+      } catch (_) {}
     },
 
     async wipeAll() {
@@ -290,10 +239,6 @@
       localStorage.removeItem(LS_CLIENTS_KEY);
       localStorage.removeItem(LS_KEY + '_mini');
     },
-
-    // واجهة مساعدة
-    saveClientsInstant,
-    loadClientsInstant
   };
 
   global.AshourDB = Storage;
