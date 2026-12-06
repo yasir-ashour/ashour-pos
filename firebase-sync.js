@@ -173,35 +173,31 @@ const FireSync = {
     const db = window.firebaseDB;
 
     const listenToCollection = (colName, stateKey) => {
+      let first = true;
       const unsub = db.collection('users').doc(uid).collection(colName).onSnapshot((snap) => {
-        if (this._isRemoteUpdate || this._isSyncing) return;
-        if (Date.now() < (this._suppressEchoUntil || 0)) return;
+        // تجاهل صدى كتاباتنا نحن فقط، ولا نُسقط تغييرات الأجهزة الأخرى
+        if (snap.metadata && snap.metadata.hasPendingWrites) return;
+        const isFirst = first; first = false;
         let hasChanges = false;
         if (!Array.isArray(state[stateKey])) state[stateKey] = [];
         snap.docChanges().forEach((change) => {
           const data = change.doc.data();
-          if (!Array.isArray(state[stateKey])) state[stateKey] = [];
           if (change.type === 'added' || change.type === 'modified') {
             const arr = state[stateKey];
             const idx = arr.findIndex(x => String(x.id) === String(data.id));
-            if (idx > -1) arr[idx] = this._mergeById([arr[idx]], [data])[0];
-            else arr.push(data);
-            hasChanges = true;
+            if (idx > -1) {
+              const before = JSON.stringify(arr[idx]);
+              arr[idx] = this._mergeById([arr[idx]], [data])[0];
+              if (JSON.stringify(arr[idx]) !== before) hasChanges = true;
+            } else { arr.push(data); hasChanges = true; }
           } else if (change.type === 'removed') {
+            const n = state[stateKey].length;
             state[stateKey] = state[stateKey].filter(x => String(x.id) !== String(data.id));
-            hasChanges = true;
+            if (state[stateKey].length !== n) hasChanges = true;
           }
         });
-        if (hasChanges) {
-          this._isRemoteUpdate = true;
-          if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
-          if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
-          if (typeof safeRenderAll === 'function') safeRenderAll();
-          else if (typeof renderAll === 'function') renderAll();
-          if (typeof toast === 'function') toast('تم تحديث البيانات من جهاز آخر', 'info');
-          setTimeout(() => { this._isRemoteUpdate = false; }, 1500);
-        }
-      });
+        if (hasChanges) this._scheduleRemoteRefresh(!isFirst);
+      }, (err) => console.error('listen ' + colName, err));
       this._unsubscribes.push(unsub);
     };
 
@@ -216,11 +212,26 @@ const FireSync = {
     if (this._unsubscribePrint) { this._unsubscribePrint(); this._unsubscribePrint = null; }
   },
 
+  _scheduleRemoteRefresh(notify) {
+    if (notify) this._notifyPending = true;
+    clearTimeout(this._refreshTimer);
+    this._refreshTimer = setTimeout(() => {
+      this._isRemoteUpdate = true;
+      if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
+      if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
+      if (typeof safeRenderAll === 'function') safeRenderAll();
+      else if (typeof renderAll === 'function') renderAll();
+      if (this._notifyPending && typeof toast === 'function') toast('تم تحديث البيانات من جهاز آخر', 'info');
+      this._notifyPending = false;
+      setTimeout(() => { this._isRemoteUpdate = false; }, 500);
+    }, 250);
+  },
+
   startPrintListener(uid) {
     if (!window.firebaseDB || !uid) return;
     const isLaptop = window.matchMedia('(min-width: 1024px)').matches;
     if (!isLaptop) return;
-    
+
     if (this._unsubscribePrint) {
       this._unsubscribePrint();
       this._unsubscribePrint = null;
@@ -228,13 +239,15 @@ const FireSync = {
 
     const q = window.firebaseDB.collection('users').doc(uid).collection('print_queue').where('status', '==', 'pending');
     this._unsubscribePrint = q.onSnapshot((snap) => {
-      snap.docChanges().forEach((change) => {
+      snap.docChanges().forEach(async (change) => {
         if (change.type !== 'added') return;
         const job = change.doc.data() || {};
-        if (typeof printInvoiceByRemoteJob === 'function') {
-          printInvoiceByRemoteJob(job.invoiceData);
-          change.doc.ref.update({ status: 'printed', printedAt: Date.now() }).catch((err) => console.error('print update', err));
-        }
+        if (typeof printInvoiceByRemoteJob !== 'function' || !job.invoiceData) return;
+        try {
+          // احجز الطلب أولاً حتى لا يُسلَّم مرة ثانية
+          await change.doc.ref.update({ status: 'printed', printedAt: Date.now() });
+        } catch (err) { console.error('print claim', err); return; }
+        printInvoiceByRemoteJob(job.invoiceData);
       });
     }, (err) => console.error('print queue', err));
   },
@@ -243,11 +256,22 @@ const FireSync = {
     if (!this.currentUser || !navigator.onLine || !window.firebaseDB || !invoice) return false;
     try {
       const clean = JSON.parse(JSON.stringify(invoice));
-      await window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').add({
+      const ref = await window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').add({
         status: 'pending',
         invoiceData: clean,
         createdAt: Date.now()
       });
+      try {
+        let unsub = null;
+        unsub = ref.onSnapshot((d) => {
+          const s = d && d.exists ? (d.data() || {}).status : null;
+          if (s === 'printed') {
+            if (typeof setPrintJobStatus === 'function') setPrintJobStatus(invoice.id, 'out', 'printed');
+            if (unsub) unsub();
+          }
+        });
+        setTimeout(() => { try { if (unsub) unsub(); } catch (_) {} }, 10 * 60 * 1000);
+      } catch (_) {}
       return true;
     } catch (e) { console.error('sendPrintJobToCloud', e); return false; }
   },
@@ -304,8 +328,6 @@ const FireSync = {
     if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
     
     if (window.AshourDB && typeof AshourDB.save === 'function' && typeof state !== 'undefined') {
-      // حفظ لحظي للزبائن بعد المزامنة
-      if (AshourDB.saveClientsInstant) AshourDB.saveClientsInstant(state.clients);
       await AshourDB.save(state);
     }
   },
