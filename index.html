@@ -78,23 +78,24 @@ tailwind.config = {
   .tab-btn { transition: background-color 0.2s ease, color 0.2s ease; }
   .tab-btn.active { background-color: rgba(255, 255, 255, 0.22); box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
 
+  /* === تعديلات الطباعة الحرارية === */
   @media print {
     @page {
-      size: 80mm auto;
-      margin: 0;
-    }
-
-    html, body {
-      width: 80mm !important;
-      height: auto !important;
-      min-height: 0 !important;
+      size: 76mm auto !important; /* أقصى عرض آمن لطابعة 80 مم */
       margin: 0 !important;
+    }
+    
+    html, body {
+      width: 76mm !important;
+      margin: 0 auto !important; /* توسيط الفاتورة */
       padding: 0 !important;
       background: #fff !important;
-      overflow: hidden !important;
+      font-size: 13px !important; /* تكبير الخط الأساسي */
+      font-weight: 800 !important; /* تعريض الخط */
+      line-height: 1.3 !important; 
+      font-family: 'Cairo', sans-serif !important;
     }
 
-    /* إخفاء كل الصفحة حتى لا تخرج الطابعة صفحات فاضية إضافية */
     body > * { display: none !important; }
 
     #receiptModal {
@@ -103,7 +104,7 @@ tailwind.config = {
       inset: auto !important;
       left: 0 !important;
       top: 0 !important;
-      width: 80mm !important;
+      width: 76mm !important;
       height: auto !important;
       max-height: none !important;
       margin: 0 !important;
@@ -119,8 +120,8 @@ tailwind.config = {
       border: 0 !important;
       box-shadow: none !important;
       border-radius: 0 !important;
-      max-width: 80mm !important;
-      width: 80mm !important;
+      max-width: 76mm !important;
+      width: 76mm !important;
       background: #fff !important;
     }
 
@@ -130,20 +131,14 @@ tailwind.config = {
     #printableReceipt {
       display: block !important;
       position: static !important;
-      left: auto !important;
-      right: auto !important;
-      top: auto !important;
-      width: 76mm !important;
+      width: 100% !important;
       max-width: 76mm !important;
       margin: 0 auto !important;
-      padding: 1mm !important;
+      padding: 1mm !important; /* هوامش ضيقة جداً لمنع القطع */
       box-sizing: border-box !important;
       box-shadow: none !important;
       border: none !important;
       background: #fff !important;
-      font-size: 9px !important;
-      font-weight: 600 !important;
-      line-height: 1.3 !important;
       page-break-after: avoid !important;
       break-after: avoid !important;
     }
@@ -155,16 +150,23 @@ tailwind.config = {
 
     #printableReceipt img {
       display: block !important;
-      max-width: 42mm !important;
-      max-height: 22mm !important;
+      max-width: 50mm !important; /* تكبير الشعار */
+      max-height: 25mm !important;
       height: auto !important;
-      margin: 0 auto !important;
+      margin: 0 auto 2mm auto !important;
+    }
+
+    #printableReceipt h2 {
+      font-size: 18px !important; /* تكبير اسم المتجر */
+      font-weight: 900 !important;
+      margin-bottom: 3px !important;
     }
 
     #printableReceipt table {
       width: 100% !important;
       table-layout: fixed !important;
       border-collapse: collapse !important;
+      margin: 2px 0 !important;
     }
 
     #printableReceipt td,
@@ -172,13 +174,24 @@ tailwind.config = {
       padding: 2px 0 !important;
       word-wrap: break-word !important;
       text-align: center !important;
+      font-size: 13px !important; /* تكبير الأرقام داخل المربعات */
+      font-weight: 900 !important;
     }
 
     #printableReceipt td.text-right {
       text-align: right !important;
-      padding-right: 1px !important;
+      padding-right: 2px !important;
+    }
+
+    /* تكبير نصوص الفاتورة العلوية والسفلية */
+    #printableReceipt .text-\[11px\],
+    #printableReceipt .text-\[10px\],
+    #printableReceipt .text-xs {
+      font-size: 12px !important;
+      font-weight: 800 !important;
     }
   }
+
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: #e2e8f0; }
   ::-webkit-scrollbar-thumb { background: #0F5C4E; border-radius: 4px; }
@@ -1334,20 +1347,19 @@ tailwind.config = {
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js').then(reg => {
+        // تحديث تلقائي عند وجود نسخة جديدة
+        reg.onupdatefound = () => {
+          const installingWorker = reg.installing;
+          installingWorker.onstatechange = () => {
+            if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              window.location.reload();
+            }
+          };
+        };
+      }).catch(err => console.error('SW registration failed:', err));
     });
   }
-  window.addEventListener('load', () => {
-    const splash = document.getElementById('ashour-intro');
-    if (splash) {
-      setTimeout(() => {
-        splash.style.opacity = '0';
-        splash.style.transform = 'scale(1.04)';
-        setTimeout(() => splash.remove(), 450);
-      }, 1100);
-    }
-  });
 </script>
-
 </body>
 </html>
