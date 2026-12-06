@@ -622,7 +622,7 @@ tailwind.config = {
     </div>
     <div class="bg-white rounded-2xl border shadow-sm overflow-x-auto num-tabular">
       <table class="w-full min-w-[900px] text-right text-sm">
-        <thead class="bg-ashour text-white font-bold"><tr><th class="p-3">الكود / باركود</th><th class="p-3">الاسم</th><th class="p-3">الفئة</th><th class="p-3">حد التنبيه</th><th class="p-3">شراء</th><th class="p-3">تجزئة</th><th class="p-3">جملة</th><th class="p-3 text-center">إجراءات</th></tr></thead>
+        <thead class="bg-ashour text-white font-bold"><tr><th class="p-3">الكود / باركود</th><th class="p-3">الاسم</th><th class="p-3">الفئة</th><th class="p-3">شراء</th><th class="p-3">تجزئة</th><th class="p-3">جملة</th><th class="p-3 text-center">إجراءات</th></tr></thead>
         <tbody id="productsTableBody" class="divide-y divide-slate-100 font-semibold"></tbody>
       </table>
     </div>
@@ -870,26 +870,12 @@ tailwind.config = {
         </div>
       </div>
 
-      <div class="hidden space-y-2 pb-4 border-b border-slate-100">
-        <h3 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-cash-register text-amber-600"></i> إغلاق الصندوق</h3>
-        <div class="flex gap-2">
-          <button onclick="openDailyCloseModal()" class="bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm px-4 py-2 rounded-xl"><i class="fa-solid fa-lock"></i> إغلاق اليوم</button>
-          <button onclick="viewLastDailyClose()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-sm px-4 py-2 rounded-xl">آخر إغلاق</button>
-        </div>
-      </div>
-
       <div class="space-y-2 num-tabular">
         <h3 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-hard-drive text-emerald-600"></i> حالة التخزين</h3>
         <div id="storageStatus" class="text-sm font-bold bg-slate-50 border rounded-xl p-3 space-y-1"><div class="text-slate-500">جارٍ الفحص...</div></div>
         <button onclick="testStorageCapacity()" class="bg-slate-800 hover:bg-slate-900 text-white font-bold text-sm px-4 py-2 rounded-xl mt-2"><i class="fa-solid fa-gauge-high"></i> اختبار الذاكرة</button>
       </div>
 
-      <hr class="border-slate-100 mt-4">
-      <div class="hidden space-y-2 mt-4 bg-rose-50/60 border border-rose-200 rounded-2xl p-3.5">
-        <h3 class="font-bold text-sm text-rose-700"><i class="fa-solid fa-broom"></i> تصفير السجلات</h3>
-        <p class="text-xs text-rose-600 font-semibold">⚠️ يتطلب PIN + نسخة احتياطية تلقائية</p>
-        <button onclick="resetRecordsKeepProducts()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm px-4 py-2 rounded-xl"><i class="fa-solid fa-trash-can"></i> تصفير السجلات (مع الإبقاء على المنتجات)</button>
-      </div>
     </div>
   </div>
 
@@ -1285,6 +1271,7 @@ tailwind.config = {
         <tr><td class="p-2"><span class="kbd-hint">+</span> / <span class="kbd-hint">-</span></td><td class="p-2">زيادة/إنقاص آخر صنف</td></tr>
         <tr><td class="p-2"><span class="kbd-hint">Delete</span></td><td class="p-2">حذف آخر سطر في السلة</td></tr>
         <tr><td class="p-2"><span class="kbd-hint" style="background:#059669;color:#fff;border-color:#059669;">F8</span></td><td class="p-2">نقدي كامل + حفظ + طباعة</td></tr>
+        <tr><td class="p-2"><span class="kbd-hint" style="background:#e11d48;color:#fff;border-color:#e11d48;">F7</span></td><td class="p-2">حفظ آجل (يلزم اختيار زبون)</td></tr>
         <tr><td class="p-2"><span class="kbd-hint">Ctrl+Enter</span></td><td class="p-2">حفظ وطباعة (نفس المدفوع)</td></tr>
         <tr><td class="p-2"><span class="kbd-hint" style="background:#d97706;color:#fff;border-color:#d97706;">F10</span></td><td class="p-2">تعليق الفاتورة الحالية</td></tr>
         <tr><td class="p-2"><span class="kbd-hint" style="background:#4f46e5;color:#fff;border-color:#4f46e5;">F6</span></td><td class="p-2">الفواتير المعلقة</td></tr>
