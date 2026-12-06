@@ -80,6 +80,7 @@ tailwind.config = {
 
   @media print {
     @page { size: 80mm auto; margin: 0; }
+    :root { --rw: 70mm; } /* عرض الطباعة الفعلي: صغّره إن انقصّ الطرف الأيمن، كبّره إن بقي فراغ */
 
     html, body {
       width: 100% !important;
@@ -125,9 +126,9 @@ tailwind.config = {
     #printableReceipt {
       display: block !important;
       position: static !important;
-      width: 100% !important;
-      max-width: 100% !important;
-      margin: 0 auto !important;
+      width: var(--rw) !important;
+      max-width: var(--rw) !important;
+      margin: 0 auto 0 0 !important;
       padding: 0 0.5mm !important;
       box-sizing: border-box !important;
       border: none !important;
@@ -148,9 +149,10 @@ tailwind.config = {
 
     #printableReceipt img {
       display: block !important;
-      max-width: 55mm !important;
-      max-height: 24mm !important;
-      height: auto !important;
+      width: auto !important;
+      height: 38mm !important;
+      max-width: 100% !important;
+      object-fit: contain !important;
       margin: 0 auto !important;
     }
 
@@ -172,10 +174,10 @@ tailwind.config = {
       background: #fff !important;
     }
 
-    #printableReceipt th:nth-child(1) { width: 38% !important; }
+    #printableReceipt th:nth-child(1) { width: 34% !important; }
     #printableReceipt th:nth-child(2) { width: 14% !important; }
-    #printableReceipt th:nth-child(3) { width: 22% !important; }
-    #printableReceipt th:nth-child(4) { width: 26% !important; }
+    #printableReceipt th:nth-child(3) { width: 24% !important; }
+    #printableReceipt th:nth-child(4) { width: 28% !important; }
 
     #printableReceipt td.text-right {
       text-align: right !important;
@@ -1199,7 +1201,7 @@ tailwind.config = {
       <div class="border-b border-black border-dashed my-1"></div>
       
       <table class="w-full border-collapse text-xs text-center mb-2 font-bold" style="border: 1px solid #444;">
-        <thead><tr class="bg-gray-100"><th class="p-1" style="border: 1px solid #444;">الصنف</th><th class="p-1" style="border: 1px solid #444;">الكمية</th><th class="p-1" style="border: 1px solid #444;">السعر</th><th class="p-1" style="border: 1px solid #444;">المجموع</th></tr></thead>
+        <thead><tr class="bg-gray-100"><th class="p-1" style="border: 1px solid #444;">الصنف</th><th class="p-1" style="border: 1px solid #444;">عدد</th><th class="p-1" style="border: 1px solid #444;">السعر</th><th class="p-1" style="border: 1px solid #444;">المجموع</th></tr></thead>
         <tbody id="recItemsBody"></tbody>
       </table>
       
