@@ -79,41 +79,62 @@ tailwind.config = {
   .tab-btn.active { background-color: rgba(255, 255, 255, 0.22); box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
 
   @media print {
-    @page {
-      size: 72mm auto !important;
-      margin: 0 !important;
-    }
-    html, body {
-      width: 72mm !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      background: #fff !important;
-      font-size: 11px !important;
-    }
-    body * { visibility: hidden; }
-    #printableReceipt, #printableReceipt * { visibility: visible; }
-    #printableReceipt {
-      position: absolute;
-      left: 0;
-      top: 0;
-      width: 70mm !important;
-      margin: 0 auto !important;
-      padding: 2mm 3mm 2mm 3mm !important;
-      box-shadow: none !important;
-      border: none !important;
-      box-sizing: border-box !important;
-    }
-    #printableReceipt table {
-      width: 100% !important;
-      table-layout: fixed !important;
-    }
-    #printableReceipt td,
-    #printableReceipt th {
-      padding: 1px 0 !important;
-      word-wrap: break-word !important;
-      text-align: right !important;
-    }
+  @page {
+    size: 76mm auto !important; /* عرض آمن لطابعة 80 مم ليتوسط الورق */
+    margin: 0 !important;
   }
+  
+  html, body {
+    width: 76mm !important;
+    margin: 0 auto !important; /* توسيط الفاتورة في منتصف الورقة */
+    padding: 0 !important;
+    background: #fff !important;
+    font-size: 9px !important; /* 👈 الحجم الذي طلبته (9 بكسل) */
+    font-weight: 600 !important; /* جعله عريضاً قليلاً ليكون واضحاً بحجمه الصغير */
+    line-height: 1.3 !important; /* تقليل المسافات بين السطور */
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  #printableReceipt, #printableReceipt * {
+    visibility: visible;
+  }
+
+  #printableReceipt {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    width: 100% !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important; 
+    padding: 1mm 1mm !important; /* تقليل الهوامش الداخلية */
+    box-sizing: border-box !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  /* إصلاح الجداول */
+  #printableReceipt table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+  }
+
+  #printableReceipt td, 
+  #printableReceipt th {
+    padding: 2px 0 !important; /* مسافات صغيرة بين السطور */
+    word-wrap: break-word !important;
+    text-align: center !important; 
+  }
+
+  #printableReceipt td.text-right {
+    text-align: right !important;
+    padding-right: 1px !important;
+  }
+}
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: #e2e8f0; }
   ::-webkit-scrollbar-thumb { background: #0F5C4E; border-radius: 4px; }
