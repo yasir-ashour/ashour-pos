@@ -1,26 +1,49 @@
-const CACHE_NAME = 'ashour-pos-v39'; // ⚠️ غير الرقم هذا في كل مرة ترفع فيها تحديث
-const ASSETS = ['./', './index.html', './app.js', './db.js', './firebase-sync.js', './updates.js', './manifest.json'];
+const CACHE_NAME = 'ashour-pos-v40'; // غيّر الرقم في كل تحديث
+const ASSETS = [
+  './', './index.html', './app.js', './db.js', './firebase-sync.js', './updates.js', './manifest.json',
+  './tailwind.js', './sweetalert2.js', './fontawesome.css', './logo.png'
+];
+const SKIP_HOSTS = /firestore\.googleapis\.com|identitytoolkit|securetoken\.googleapis|firebaseinstallations/;
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)));
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(cache => Promise.allSettled(ASSETS.map(a => cache.add(a))))
+  );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.map(k => k !== CACHE_NAME ? caches.delete(k) : null))).then(() => self.clients.claim())
+    caches.keys()
+      .then(keys => Promise.all(keys.map(k => (k !== CACHE_NAME ? caches.delete(k) : null))))
+      .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return; // حماية من تخزين طلبات POST
-  event.respondWith(
-    fetch(event.request).then(response => {
-      if (response && response.status === 200) {
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  if (!req.url.startsWith('http') || SKIP_HOSTS.test(req.url)) return; // Firebase يبقى مباشراً
+
+  event.respondWith((async () => {
+    try {
+      const res = await Promise.race([
+        fetch(req),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000))
+      ]);
+      if (res && res.status === 200) {
+        const clone = res.clone();
+        caches.open(CACHE_NAME).then(c => c.put(req, clone)).catch(() => {});
       }
-      return response;
-    }).catch(() => caches.match(event.request)) // يعيد الكاش، وإذا لم يوجد سيعيد undefined بأمان بدون كسر الواجهة
-  );
+      return res;
+    } catch (_) {
+      const cached = await caches.match(req);
+      if (cached) return cached;
+      if (req.mode === 'navigate') {
+        const idx = await caches.match('./index.html');
+        if (idx) return idx;
+      }
+      return new Response('', { status: 504 });
+    }
+  })());
 });
