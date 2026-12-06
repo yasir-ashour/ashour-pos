@@ -4,6 +4,9 @@
 
 const CURRENCY = 'ل.س.ج';
 
+// قفل الطباعة: يمنع إرسال window.print أكثر من مرة في نفس اللحظة
+let _isPrinting = false;
+
 let showAllPosProducts = false;
 function toggleShowAllPosProducts() {
   showAllPosProducts = !showAllPosProducts;
@@ -1100,11 +1103,26 @@ function printThermal(invoiceId) {
     }
     return;
   }
-  window.print();
+  // قفل: إذا كانت طباعة جارية الآن، لا تُرسل أمر طباعة ثانٍ
+  if (_isPrinting) return;
+  _isPrinting = true;
+  setTimeout(() => {
+    try { window.print(); } catch (_) {}
+    _isPrinting = false;
+  }, 100);
 }
 window.printThermal = printThermal;
 
 function printInvoice(inv) {
+  if (inv && inv.id != null) {
+    window._recentlyPrinted = window._recentlyPrinted || new Set();
+    if (window._recentlyPrinted.has(String(inv.id))) {
+      console.log('تم تجاهل طلب طباعة مكرر للفاتورة:', inv.id);
+      return;
+    }
+    window._recentlyPrinted.add(String(inv.id));
+    setTimeout(() => window._recentlyPrinted.delete(String(inv.id)), 15000);
+  }
   if (inv && typeof showReceiptModal === 'function') showReceiptModal(inv);
   setTimeout(() => printThermal(inv && inv.id), 450);
 }
@@ -1244,8 +1262,12 @@ async function checkoutPOS(isFastPrint = false) {
       }
     } else if (typeof printInvoice === 'function') {
       printInvoice(inv);
-    } else {
-      setTimeout(() => { try { window.print(); } catch (_) {} }, 400);
+    } else if (!_isPrinting) {
+      _isPrinting = true;
+      setTimeout(() => {
+        try { window.print(); } catch (_) {}
+        _isPrinting = false;
+      }, 100);
     }
     clearCart();
     renderAll();
@@ -3229,20 +3251,46 @@ function cleanOldDeletedItems() {
 window.cleanOldDeletedItems = cleanOldDeletedItems;
 
 let _recentlyPrinted = new Set();
+window._recentlyPrinted = window._recentlyPrinted || _recentlyPrinted;
 
 function printInvoiceByRemoteJob(invoiceData) {
   if (!invoiceData || !invoiceData.id) return;
-  if (_recentlyPrinted.has(invoiceData.id)) return;
-  _recentlyPrinted.add(invoiceData.id);
-  setTimeout(() => _recentlyPrinted.delete(invoiceData.id), 10000);
 
-  if (!state.invoices.find(i => i.id === invoiceData.id)) {
+  // درع الحماية: إذا طُبعت نفس الفاتورة خلال آخر 15 ثانية، تجاهل الطلب
+  window._recentlyPrinted = window._recentlyPrinted || new Set();
+  if (window._recentlyPrinted.has(String(invoiceData.id))) {
+    console.log('تم تجاهل طلب طباعة مكرر للفاتورة:', invoiceData.id);
+    return;
+  }
+
+  window._recentlyPrinted.add(String(invoiceData.id));
+  setTimeout(() => {
+    window._recentlyPrinted.delete(String(invoiceData.id));
+  }, 15000);
+
+  if (!state.invoices.find(i => String(i.id) === String(invoiceData.id))) {
     state.invoices.push(invoiceData);
     if (window.AshourDB) window.AshourDB.save(state);
     if (typeof renderInvoicesTable === 'function') renderInvoicesTable();
   }
-  if (typeof showReceiptModal === 'function') showReceiptModal(invoiceData);
-  setTimeout(() => { try { window.print(); } catch (_) {} }, 500);
+
+  // نسخة واحدة فقط. إذا كانت طباعة أخرى جارية ننتظرها ثم نطبع هذه الفاتورة مرة واحدة.
+  let tries = 0;
+  const runPrint = () => {
+    if (_isPrinting && tries < 8) {
+      tries += 1;
+      setTimeout(runPrint, 200);
+      return;
+    }
+    if (_isPrinting) return;
+    _isPrinting = true;
+    if (typeof showReceiptModal === 'function') showReceiptModal(invoiceData);
+    setTimeout(() => {
+      try { window.print(); } catch (_) {}
+      _isPrinting = false;
+    }, 100);
+  };
+  runPrint();
 }
 window.printInvoiceByRemoteJob = printInvoiceByRemoteJob;
 
