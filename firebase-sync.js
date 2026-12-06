@@ -11,7 +11,8 @@ const FireSync = {
   _suppressEchoUntil: 0,
   _unsubscribes: [], // لحفظ مستمعي المجموعات
   _syncCollections: [
-    'products', 'clients', 'invoices', 'payments', 'returns',
+    'clients', // 👈 أولوية قصوى للزبائن
+    'products', 'invoices', 'payments', 'returns',
     'purchases', 'companyPayments', 'expenses', 'orders',
     'personDebts', 'companies', 'directSales',
     'noInvoiceItems', 'heldInvoices', 'refunds', 'dailyCloses'
@@ -266,30 +267,45 @@ const FireSync = {
       });
     };
     
-    this._syncCollections.forEach((key) => collect(data[key], key));
+    // أولوية الزبائن: نجمعهم أولاً ونرفعهم في دفعة منفصلة أسرع
+    collect(data.clients, 'clients');
+    const clientsPending = pending.splice(0, pending.length); // خذ كل ما جمعناه للزبائن
     
-    if (!pending.length) return;
+    this._syncCollections.forEach((key) => {
+      if (key === 'clients') return; // تم مسبقاً
+      collect(data[key], key);
+    });
     
-    const CHUNK = 400;
-    for (let i = 0; i < pending.length; i += CHUNK) {
-      const batch = db.batch();
-      pending.slice(i, i + CHUNK).forEach(({ col, item }) => {
-        const clean = JSON.parse(JSON.stringify(item));
-        delete clean._isDirty;
-        const ref = db.collection('users').doc(uid).collection(col).doc(String(item.id));
-        batch.set(ref, clean, { merge: true });
-      });
-      await batch.commit();
-    }
+    const uploadChunk = async (list, chunkSize = 200) => {
+      if (!list.length) return;
+      for (let i = 0; i < list.length; i += chunkSize) {
+        const batch = db.batch();
+        list.slice(i, i + chunkSize).forEach(({ col, item }) => {
+          const clean = JSON.parse(JSON.stringify(item));
+          delete clean._isDirty;
+          const ref = db.collection('users').doc(uid).collection(col).doc(String(item.id));
+          batch.set(ref, clean, { merge: true });
+        });
+        await batch.commit();
+      }
+    };
+
+    // رفع الزبائن أولاً وبسرعة
+    await uploadChunk(clientsPending, 100);
+    
+    // ثم باقي البيانات
+    await uploadChunk(pending, 250);
     
     const now = Date.now();
-    pending.forEach(({ item }) => {
+    [...clientsPending, ...pending].forEach(({ item }) => {
       item._mirroredAt = now;
       delete item._isDirty;
     });
     if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
     
     if (window.AshourDB && typeof AshourDB.save === 'function' && typeof state !== 'undefined') {
+      // حفظ لحظي للزبائن بعد المزامنة
+      if (AshourDB.saveClientsInstant) AshourDB.saveClientsInstant(state.clients);
       await AshourDB.save(state);
     }
   },
@@ -394,7 +410,7 @@ const FireSync = {
       // نحن نعتمد الآن كلياً على _mirrorCollections
       try {
         await this._mirrorCollections(data);
-        this._suppressEchoUntil = Date.now() + 2000;
+        this._suppressEchoUntil = Date.now() + 1200; // تسريع التفاعل
       } catch (mirrorErr) {
         console.error('mirror collections error', mirrorErr);
       }
