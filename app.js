@@ -32,7 +32,7 @@ function autoSaveCart() {
           : '<i class="fa-solid fa-triangle-exclamation text-rose-500"></i> <span>فشل!</span>';
       }
     }
-  }, 800);
+  }, 300); // تسريع الحفظ التلقائي
 }
 window.autoSaveCart = autoSaveCart;
 
@@ -220,6 +220,16 @@ async function loadFromStorage() {
   if (result.ok && result.state) state = deepMerge(defaultState(), result.state);
   else state = defaultState();
   ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','products','clients','purchases','companyPayments','personDebts','orders','dailyCloses','refunds','syncedInvoices','heldInvoices','stockLog'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
+  // استعادة الزبائن من التخزين اللحظي إذا كانت النسخة الرئيسية ناقصة
+  try {
+    if (window.AshourDB && typeof AshourDB.loadClientsInstant === 'function') {
+      const inst = AshourDB.loadClientsInstant();
+      if (inst.ok && Array.isArray(inst.clients) && inst.clients.length > (state.clients || []).length) {
+        console.log('استعادة زبائن من التخزين اللحظي');
+        state.clients = inst.clients;
+      }
+    }
+  } catch(_) {}
   state.clients.forEach(c => { if (!c.customPrices || typeof c.customPrices !== 'object') c.customPrices = {}; if (typeof c.creditLimit === 'undefined') c.creditLimit = 0; });
   state.products.forEach(p => { if (p.stock == null || !Number.isFinite(Number(p.stock))) p.stock = 0; if (p.lowStockThreshold == null) p.lowStockThreshold = 10; });
   if (!state.invoiceCounter) state.invoiceCounter = 1000;
@@ -582,8 +592,13 @@ async function setClientSpecialPrice(clientId, productId, price) {
   if (!c.customPrices || typeof c.customPrices !== 'object') c.customPrices = {};
   const clean = roundMoney(price);
   if (clean > 0) c.customPrices[productId] = clean; else delete c.customPrices[productId];
+  c._localTs = Date.now();
+  c._isDirty = true;
   logAudit('تسعير خاص', `${c.name} — ${p ? p.name : productId}: ${clean > 0 ? fmtCur(clean) : 'إلغاء'}`);
-  return await saveToStorage();
+  if (window.AshourDB && AshourDB.saveClientsInstant) AshourDB.saveClientsInstant(state.clients);
+  const ok = await saveToStorage();
+  if (window.FireSync && FireSync.currentUser) FireSync.saveToCloud(state).catch(() => {});
+  return ok;
 }
 
 function openCustomPricesModal(clientId) {
@@ -2056,7 +2071,33 @@ async function saveClient() {
     state.clients.push({ id: 'c_' + Date.now(), name, type, phone, address, openingDebt, creditLimit, customPrices: {}, _localTs: Date.now(), _isDirty: true });
     logAudit('إضافة زبون', name);
   }
-  await saveToStorage(); closeModal('clientModal'); renderAll(); playSound('success'); toast('تم الحفظ');
+
+  // ① حفظ لحظي فوري للزبائن أولاً (لا ينتظر)
+  if (window.AshourDB && typeof AshourDB.saveClientsInstant === 'function') {
+    AshourDB.saveClientsInstant(state.clients);
+  }
+
+  // ② حفظ كامل قوي
+  const ok = await saveToStorage();
+  if (!ok) {
+    // محاولة إضافية
+    if (window.AshourDB) await AshourDB.save(state);
+  }
+
+  // ③ نسخة احتياطية فورية بعد أي تغيير زبائن
+  if (window.AshourDB && typeof AshourDB.saveBackup === 'function') {
+    AshourDB.saveBackup(state).catch(() => {});
+  }
+
+  // ④ إجبار مزامنة سحابية فورية للزبائن
+  if (window.FireSync && FireSync.currentUser && typeof FireSync.saveToCloud === 'function') {
+    FireSync.saveToCloud(state).catch(() => {});
+  }
+
+  closeModal('clientModal');
+  renderAll();
+  playSound('success');
+  toast('تم الحفظ (لحظي + سحابة)');
 }
 window.saveClient = saveClient;
 
