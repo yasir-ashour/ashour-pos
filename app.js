@@ -824,6 +824,10 @@ function trackQuickEntrySpeed(ev) {
 }
 window.trackQuickEntrySpeed = trackQuickEntrySpeed;
 
+// يدعم عدة باركودات للمنتج الواحد مفصولة بفاصلة (, أو ،) أو مسافة
+function splitBarcodes(v) {
+  return String(v || '').split(/[,،\s]+/).map(s => s.trim()).filter(Boolean);
+}
 async function handleQuickEntry(ev) {
   if (ev.key !== 'Enter') return;
   const input = ev.target; const val = input.value.trim();
@@ -832,7 +836,12 @@ async function handleQuickEntry(ev) {
   if (!val) return;
   let code = val, qty = 1, explicitQty = false;
   if (val.includes('*')) { const p = val.split('*'); code = p[0].trim(); qty = Math.max(1, parseInt(p[1].trim(), 10) || 1); explicitQty = true; }
-  const product = state.products.find(p => !p.isDeleted && (String(p.barcode||'').trim() === code || String(p.sku||'').trim() === code || normalizeArabic(p.name) === normalizeArabic(code)));
+  const product = state.products.find(p => !p.isDeleted && (
+    splitBarcodes(p.barcode).includes(code) ||
+    String(p.sku || '').trim() === code ||
+    String(p.id || '').trim() === code ||
+    normalizeArabic(p.name) === normalizeArabic(code)
+  ));
   if (!product) {
     playSound('error');
     Swal.fire({ icon: 'question', title: 'رمز غير موجود', text: `لم يتم العثور على منتج (${code}). فتح منتج سريع؟`, showCancelButton: true, confirmButtonColor: '#4f46e5', cancelButtonColor: '#64748b', confirmButtonText: 'منتج سريع', cancelButtonText: 'إغلاق' })
@@ -1234,7 +1243,6 @@ function printThermal(invoiceId) {
   }, 100);
 }
 window.printThermal = printThermal;
-
 function printInvoice(inv) {
   if (inv && inv.id != null) {
     window._recentlyPrinted = window._recentlyPrinted || new Set();
@@ -1507,7 +1515,7 @@ async function openBarcodeScanner(targetId = 'quickEntryInput') {
   if ('BarcodeDetector' in window) {
     try {
       const barcodeDetector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'upc_a', 'upc_e', 'qr_code'] });
-      barcodeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      barcodeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
       const video = document.createElement('video');
       video.srcObject = barcodeStream;
       video.setAttribute('playsinline', 'true');
@@ -1522,7 +1530,7 @@ async function openBarcodeScanner(targetId = 'quickEntryInput') {
           const barcodes = await barcodeDetector.detect(video);
           if (barcodes.length > 0) deliverScannedCode(barcodes[0].rawValue);
         } catch (e) { console.error(e); }
-      }, 400);
+      }, 200);
       return;
     } catch (err) {
       console.warn('Google BarcodeDetector failed, falling back to html5-qrcode', err);
@@ -1537,7 +1545,7 @@ async function openBarcodeScanner(targetId = 'quickEntryInput') {
     html5QrCode = new Html5Qrcode('barcode-reader', formatsToSupport.length ? { formatsToSupport } : undefined);
     await html5QrCode.start(
       { facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 280, height: 120 } },
+      { fps: 15, qrbox: { width: 280, height: 150 }, experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
       (decodedText) => { deliverScannedCode(decodedText); },
       () => {}
     );
@@ -1555,9 +1563,14 @@ async function deliverScannedCode(text) {
   try {
     await closeBarcodeScanner();
     playSound('scan');
+    try { if (navigator.vibrate) navigator.vibrate(100); } catch (_) {}
     if (currentScanTarget === 'prodBarcodeInput') {
       const field = $('prodBarcodeInput');
-      if (field) field.value = text;
+      if (field) {
+        const cur = splitBarcodes(field.value);
+        if (!cur.includes(text)) cur.push(text);
+        field.value = cur.join(', ');
+      }
       toast('تم قراءة الباركود');
       return;
     }
@@ -1744,8 +1757,9 @@ async function saveProduct() {
   const dup = state.products.find(p => p.sku === sku && p.id !== editId);
   if (dup) return warn('كود مكرر', `الكود ${sku} مستخدم: ${dup.name}`, 'error');
   if (barcode !== '') {
-    const db = state.products.find(p => p.barcode === barcode && p.id !== editId);
-    if (db) return Swal.fire('خطأ', `الباركود مستخدم مسبقاً للمنتج: ${db.name}`, 'error');
+    const newCodes = splitBarcodes(barcode);
+    const db = state.products.find(p => !p.isDeleted && p.id !== editId && splitBarcodes(p.barcode).some(c => newCodes.includes(c)));
+    if (db) return Swal.fire('خطأ', `أحد الباركودات مستخدم مسبقاً للمنتج: ${db.name}`, 'error');
   }
   let prev = null;
   if (editId) {
@@ -2303,7 +2317,6 @@ function deletePayment(payId) {
   });
 }
 window.deletePayment = deletePayment;
-
 function renderClientReturnsTab(clientId) {
   const listEl = $('clientReturnableItemsList'), histEl = $('clientReturnsHistoryList'); if (!listEl) return;
   const invs = state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active');
