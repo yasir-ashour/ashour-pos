@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ashour-pos-v42'; // غيّر الرقم في كل تحديث
+const CACHE_NAME = 'ashour-pos-v43'; // غيّر الرقم في كل تحديث
 const ASSETS = [
   './', './index.html', './app.js', './db.js', './firebase-sync.js', './updates.js', './manifest.json',
   './tailwind.js', './sweetalert2.js', './fontawesome.css', './logo.png'
