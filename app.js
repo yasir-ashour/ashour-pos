@@ -28,7 +28,11 @@ function autoSaveCart() {
 
   cartSaveTimeout = setTimeout(async () => {
     if (window.AshourDB) {
+      touchSettingsRevisions();
       const res = await window.AshourDB.save(state);
+      if (window.FireSync && window.FireSync.currentUser && typeof window.FireSync.saveToCloud === 'function') {
+        window.FireSync.saveToCloud(state).catch(() => {});
+      }
       if (indicator) {
         indicator.innerHTML = res.ok
           ? '<i class="fa-solid fa-check text-emerald-500"></i> <span>محفوظ</span>'
@@ -52,7 +56,7 @@ window.safeRenderAll = safeRenderAll;
 function logStockMovement(productId, type, qtyBefore, qtyAfter, refId) {
   if (!state.stockLog) state.stockLog = [];
   state.stockLog.push({
-    id: Date.now().toString(), productId, type, qtyBefore, qtyAfter,
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), productId, type, qtyBefore, qtyAfter,
     delta: qtyAfter - qtyBefore, refId, ts: Date.now()
   });
   if (state.stockLog.length > 1000) state.stockLog.shift();
@@ -158,8 +162,67 @@ function defaultState() {
   };
 }
 
-const CLOUD_SYNC_KEYS = ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses'];
+const CLOUD_SYNC_KEYS = ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','stockLog','auditLog'];
 let _cloudFp = new Map();
+let _settingsSnapMem = null;
+
+function settingsParts() {
+  const draft = state.posDraft || {};
+  const discountEl = $('posDiscount');
+  const paidEl = $('posPaidAmount');
+  const clientEl = $('posClientSelect');
+  return {
+    storeInfo: state.storeInfo || {},
+    exchangeRate: Number(state.exchangeRate) || 0,
+    printerWidth: Number(state.printerWidth) || 80,
+    darkMode: !!state.darkMode,
+    displayCurrency: state.displayCurrency === 'USD' ? 'USD' : 'SYP',
+    pin: { h: state.pinHash || '', s: state.pinSalt || '', l: state.pinLength || 4, c: !!state.pinChangedByUser },
+    invoiceCounter: Number(state.invoiceCounter) || 1000,
+    cart: Array.isArray(state.cart) ? state.cart : [],
+    posDraft: {
+      discount: discountEl ? discountEl.value : (draft.discount || ''),
+      paid: paidEl ? paidEl.value : (draft.paid || ''),
+      clientId: clientEl ? clientEl.value : (draft.clientId || ''),
+      posPriceOverride: state.posPriceOverride || null,
+      selectedPosCategory: state.selectedPosCategory || 'الكل',
+      editingInvoiceId: state.editingInvoiceId || null
+    }
+  };
+}
+function refreshSettingsSnap() { _settingsSnapMem = settingsParts(); }
+window.refreshSettingsSnap = refreshSettingsSnap;
+function touchSettingsRevisions() {
+  if (window.FireSync && window.FireSync._applyingRemote) return;
+  if (!state.settingsFieldTs || typeof state.settingsFieldTs !== 'object') state.settingsFieldTs = {};
+  const cur = settingsParts();
+  if (!_settingsSnapMem) { _settingsSnapMem = cur; return; }
+  const now = Date.now();
+  Object.keys(cur).forEach((k) => {
+    if (JSON.stringify(cur[k]) !== JSON.stringify(_settingsSnapMem[k])) state.settingsFieldTs[k] = now;
+  });
+  _settingsSnapMem = cur;
+}
+function syncDeletionTombstones() {
+  if (!state._knownCloudIds || typeof state._knownCloudIds !== 'object') state._knownCloudIds = {};
+  const now = Date.now();
+  CLOUD_SYNC_KEYS.forEach((key) => {
+    if (!Array.isArray(state[key])) state[key] = [];
+    const arr = state[key];
+    const current = new Set(arr.filter((it) => it && it.id != null).map((it) => String(it.id)));
+    if (!Object.prototype.hasOwnProperty.call(state._knownCloudIds, key)) {
+      state._knownCloudIds[key] = Array.from(current);
+      return;
+    }
+    (state._knownCloudIds[key] || []).forEach((id) => {
+      if (!current.has(String(id))) {
+        arr.push({ id: id, isDeleted: true, deletedAt: now, _localTs: now, _isDirty: true });
+        current.add(String(id));
+      }
+    });
+    state._knownCloudIds[key] = Array.from(current);
+  });
+}
 
 function itemCloudFingerprint(item) {
   const copy = { ...item };
@@ -180,12 +243,12 @@ function captureCloudFingerprint() {
 window.captureCloudFingerprint = captureCloudFingerprint;
 
 function markChangedForCloud() {
-  if (!_cloudFp.size) return;
   CLOUD_SYNC_KEYS.forEach((key) => {
     (state[key] || []).forEach((item) => {
       if (!item || item.id == null) return;
       const id = key + ':' + item.id;
-      if (_cloudFp.get(id) !== itemCloudFingerprint(item)) {
+      const fp = itemCloudFingerprint(item);
+      if (!_cloudFp.has(id) || _cloudFp.get(id) !== fp) {
         item._isDirty = true;
         item._localTs = Date.now();
       }
@@ -196,6 +259,8 @@ function markChangedForCloud() {
 /* ---------- حفظ / تحميل ---------- */
 async function saveToStorage(options = { touchTime: true }) {
   if (options && options.touchTime !== false) state.lastUpdated = Date.now();
+  syncDeletionTombstones();
+  touchSettingsRevisions();
   markChangedForCloud();
   const indicator = document.getElementById('saveStatusIndicator');
   if (indicator) indicator.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-blue-500"></i> <span>جارٍ الحفظ...</span>';
@@ -222,7 +287,13 @@ async function loadFromStorage() {
   const result = await AshourDB.load();
   if (result.ok && result.state) state = deepMerge(defaultState(), result.state);
   else state = defaultState();
-  ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','products','clients','purchases','companyPayments','personDebts','orders','dailyCloses','refunds','syncedInvoices','heldInvoices','stockLog'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
+  ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','products','clients','purchases','companyPayments','personDebts','orders','dailyCloses','refunds','syncedInvoices','heldInvoices','stockLog','auditLog'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
+  state.auditLog.forEach((a, i) => { if (a && a.id == null) a.id = 'aud_old_' + (a.ts || i) + '_' + i; });
+  if (!state.settingsFieldTs || typeof state.settingsFieldTs !== 'object') state.settingsFieldTs = {};
+  if (!state._knownCloudIds || typeof state._knownCloudIds !== 'object') {
+    state._knownCloudIds = {};
+    CLOUD_SYNC_KEYS.forEach(k => { state._knownCloudIds[k] = (state[k] || []).filter(it => it && it.id != null).map(it => String(it.id)); });
+  }
   state.clients.forEach(c => { if (!c.customPrices || typeof c.customPrices !== 'object') c.customPrices = {}; if (typeof c.creditLimit === 'undefined') c.creditLimit = 0; });
   state.products.forEach(p => { if (p.stock == null || !Number.isFinite(Number(p.stock))) p.stock = 0; if (p.lowStockThreshold == null) p.lowStockThreshold = 10; });
   if (!state.invoiceCounter) state.invoiceCounter = 1000;
@@ -246,6 +317,7 @@ async function loadFromStorage() {
   applyTheme(state.darkMode);
   applyPrinterWidth(state.printerWidth);
   startAutoBackup();
+  refreshSettingsSnap();
   captureCloudFingerprint();
 }
 
@@ -358,7 +430,7 @@ function resetAutoLock() {
 ['click','mousemove','keydown','touchstart'].forEach(ev => document.addEventListener(ev, resetAutoLock, { passive: true }));
 
 function logAudit(type, details) {
-  const entry = { ts: Date.now(), date: nowStr(), type, details, status: 'PIN ✓' };
+  const entry = { id: 'aud_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), ts: Date.now(), date: nowStr(), type, details, status: 'PIN ✓' };
   state.auditLog.unshift(entry);
   if (state.auditLog.length > 500) state.auditLog.length = 500;
   AshourDB.addAudit(entry);
@@ -556,18 +628,18 @@ function getClientRawBalance(clientId) {
   const c = state.clients.find(x => x.id === clientId); if (!c) return 0;
   return roundMoney(toNum(c.openingDebt) +
     sumList(state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active'), i => i.remaining) +
-    sumList((state.directSales||[]).filter(s => s.clientId === clientId), s => s.remaining) -
+    sumList((state.directSales||[]).filter(s => !s.isDeleted && s.clientId === clientId), s => s.remaining) -
     sumList(state.payments.filter(p => !p.isDeleted && p.clientId === clientId), p => p.amount) -
-    sumList(state.returns.filter(r => r.clientId === clientId), r => r.amount));
+    sumList(state.returns.filter(r => !r.isDeleted && r.clientId === clientId), r => r.amount));
 }
 function getClientDebt(clientId) { return Math.max(0, getClientRawBalance(clientId)); }
 function getBalanceBefore(clientId, ts) {
   const c = state.clients.find(x => x.id === clientId); if (!c) return 0;
   return roundMoney(toNum(c.openingDebt) +
     sumList(state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active' && i.ts < ts), i => i.remaining) +
-    sumList((state.directSales||[]).filter(s => s.clientId === clientId && s.ts < ts), s => s.remaining) -
+    sumList((state.directSales||[]).filter(s => !s.isDeleted && s.clientId === clientId && s.ts < ts), s => s.remaining) -
     sumList(state.payments.filter(p => !p.isDeleted && p.clientId === clientId && p.ts < ts), p => p.amount) -
-    sumList(state.returns.filter(r => r.clientId === clientId && r.ts < ts), r => r.amount));
+    sumList(state.returns.filter(r => !r.isDeleted && r.clientId === clientId && r.ts < ts), r => r.amount));
 }
 function getClientCustomPrice(client, productId) {
   if (!client || !client.customPrices || typeof client.customPrices !== 'object') return 0;
@@ -735,7 +807,7 @@ function updatePosPriceUI() {
 
 function populatePosClients() {
   const filter = ($('posClientSearch')?.value || '').trim();
-  const list = state.clients.filter(c => !filter || normalizeArabic(c.name).includes(normalizeArabic(filter)) || (c.phone||'').includes(filter));
+  const list = state.clients.filter(c => c && !c.isDeleted && (!filter || normalizeArabic(c.name).includes(normalizeArabic(filter)) || (c.phone||'').includes(filter)));
   const dd = $('clientDropdownList'); if (!dd) return;
   dd.innerHTML = list.map(c => {
     const cCount = c.customPrices ? Object.values(c.customPrices).filter(v => toNum(v) > 0).length : 0;
@@ -746,7 +818,7 @@ function populatePosClients() {
   dd.querySelectorAll('.pos-client-opt').forEach(el => el.addEventListener('click', () => selectClientById(el.dataset.cid)));
 }
 function selectClientById(id, silent = false) {
-  const c = state.clients.find(x => x.id === id) || state.clients[0]; if (!c) return;
+  const c = state.clients.find(x => x && !x.isDeleted && x.id === id) || state.clients.find(x => x && !x.isDeleted) || state.clients[0]; if (!c) return;
   $('posClientSelect').value = c.id;
   $('selectedClientText').textContent = c.name;
   $('clientDropdownList').classList.add('hidden');
@@ -1428,7 +1500,7 @@ async function addCartToOrdersAndPrint() {
     const info = getCartItemInfo(item);
     return { productId: info.productId, name: info.name, qty: toNum(item.qty), price: info.unitPrice, cost: info.unitCost, originalPrice: info.originalPrice, total: calcLineTotal(info.unitPrice, item.qty), isQuickOnly: info.isQuickOnly };
   });
-  const order = { id: 'ORD-' + Date.now().toString().slice(-6), ts: Date.now(), date: nowStr(), clientId: client.id, clientName: client.name, dueDate: formVals.dueDate, dueTime: '', dueTs: new Date(formVals.dueDate + 'T12:00:00').getTime(), items, discount, subtotal, total, notes: formVals.notes || '-', status: 'pending' };
+  const order = { id: 'ORD-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), date: nowStr(), clientId: client.id, clientName: client.name, dueDate: formVals.dueDate, dueTime: '', dueTs: new Date(formVals.dueDate + 'T12:00:00').getTime(), items, discount, subtotal, total, notes: formVals.notes || '-', status: 'pending' };
 
   const prevStockMap = new Map(state.products.map(p => [p.id, toNum(p.stock)]));
   state.orders.push(order);
@@ -1810,7 +1882,7 @@ async function saveProduct() {
     Object.assign(p, { sku, barcode, name, category, stock, cost, retailPrice: retail, wholesalePrice: wholesale, lowStockThreshold: th, _localTs: Date.now(), _isDirty: true });
     logAudit('تعديل منتج', name);
   } else {
-    const newId = Date.now().toString();
+    const newId = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     state.products.push({ id: newId, sku, barcode, name, category, stock, cost, retailPrice: retail, wholesalePrice: wholesale, lowStockThreshold: th, _localTs: Date.now(), _isDirty: true });
     if (stock !== 0) logStockMovement(newId, 'create', 0, stock, 'NEW');
     logAudit('إضافة منتج', `${name} (كود: ${sku})`);
@@ -2015,7 +2087,7 @@ window.loadDemoData = loadDemoData;
    ============================================================ */
 function updateHeldInvoicesBadge() {
   const btn = $('heldInvoicesBtn'); if (!btn) return;
-  const count = (state.heldInvoices || []).length;
+  const count = (state.heldInvoices || []).filter(h => h && !h.isDeleted).length;
   if (count > 0) { btn.classList.remove('hidden'); if ($('heldCount')) $('heldCount').textContent = count; }
   else btn.classList.add('hidden');
 }
@@ -2029,48 +2101,49 @@ function holdCurrentInvoice() {
   logAudit('تعليق فاتورة', `${held.cart.length} صنف — ${fmtCur(total)}`);
   saveToStorage().catch(() => {});
   clearCart(); updateHeldInvoicesBadge(); playSound('success');
-  toast(`تم تعليق الفاتورة (${state.heldInvoices.length} معلّقة)`);
+  toast(`تم تعليق الفاتورة (${(state.heldInvoices || []).filter(h => h && !h.isDeleted).length} معلّقة)`);
   setTimeout(() => $('quickEntryInput')?.focus(), 300);
 }
 window.holdCurrentInvoice = holdCurrentInvoice;
 
 function openHeldInvoicesModal() {
-  const list = state.heldInvoices || [];
+  const list = (state.heldInvoices || []).filter(h => h && !h.isDeleted);
   if (!list.length) return warn('لا يوجد', 'لا توجد فواتير معلّقة', 'info');
-  $('heldInvoicesList').innerHTML = list.map((h, idx) => `
+  $('heldInvoicesList').innerHTML = list.map((h) => `
     <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2">
       <div class="flex-1 min-w-0">
         <div class="font-bold text-sm text-amber-900">${esc(h.clientName)} — ${esc(h.date)}</div>
-        <div class="text-xs text-slate-600 font-semibold">${h.cart.length} صنف • الإجمالي: <b class="text-ashour">${fmtCur(h.total)}</b></div>
+        <div class="text-xs text-slate-600 font-semibold">${(h.cart || []).length} صنف • الإجمالي: <b class="text-ashour">${fmtCur(h.total)}</b></div>
       </div>
       <div class="flex gap-1">
-        <button onclick="restoreHeldInvoice(${idx});closeModal('heldInvoicesModal')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-arrow-rotate-left"></i> استرجاع</button>
-        <button onclick="deleteHeldInvoice(${idx})" class="bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white px-2.5 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-trash"></i></button>
+        <button onclick="restoreHeldInvoice('${esc(h.id)}');closeModal('heldInvoicesModal')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-arrow-rotate-left"></i> استرجاع</button>
+        <button onclick="deleteHeldInvoice('${esc(h.id)}')" class="bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white px-2.5 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-trash"></i></button>
       </div>
     </div>`).join('');
   openModal('heldInvoicesModal');
 }
 window.openHeldInvoicesModal = openHeldInvoicesModal;
 
-async function restoreHeldInvoice(idx) {
-  const h = (state.heldInvoices || [])[idx]; if (!h) return;
+async function restoreHeldInvoice(id) {
+  const h = (state.heldInvoices || []).find(x => x && String(x.id) === String(id) && !x.isDeleted); if (!h) return;
   if (state.cart.length > 0) {
     const r = await Swal.fire({ title: 'استبدال السلة الحالية؟', text: 'السلة الحالية غير فارغة.', icon: 'question', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم، استبدل', cancelButtonText: 'إلغاء' });
     if (!r.isConfirmed) return;
   }
-  state.editingInvoiceId = null; state.cart = JSON.parse(JSON.stringify(h.cart));
+  state.editingInvoiceId = null; state.cart = JSON.parse(JSON.stringify(h.cart || []));
   state.posPriceOverride = h.posPriceOverride;
   $('posDiscount').value = h.discount || '';
   $('posPaidAmount').value = h.paid || '';
-  if (h.clientId && state.clients.some(c => c.id === h.clientId)) selectClientById(h.clientId, true);
-  state.heldInvoices.splice(idx, 1);
+  if (h.clientId && state.clients.some(c => c && !c.isDeleted && c.id === h.clientId)) selectClientById(h.clientId, true);
+  h.isDeleted = true; h.deletedAt = Date.now(); h._localTs = Date.now(); h._isDirty = true;
   await saveToStorage(); updatePosPriceUI(); renderCart(); updateHeldInvoicesBadge();
   toast('تم استرجاع الفاتورة');
 }
 window.restoreHeldInvoice = restoreHeldInvoice;
 
-async function deleteHeldInvoice(idx) {
-  (state.heldInvoices || []).splice(idx, 1);
+async function deleteHeldInvoice(id) {
+  const h = (state.heldInvoices || []).find(x => x && String(x.id) === String(id) && !x.isDeleted); if (!h) return;
+  h.isDeleted = true; h.deletedAt = Date.now(); h._localTs = Date.now(); h._isDirty = true;
   await saveToStorage(); updateHeldInvoicesBadge(); openHeldInvoicesModal();
   toast('تم حذف المعلّقة');
 }
@@ -2154,7 +2227,7 @@ document.addEventListener('keydown', (e) => {
 /* ---------- الزبائن ---------- */
 function renderClientsGrid() {
   const q = normalizeArabic(($('clientSearch')?.value || '').trim());
-  const list = state.clients.filter(c => !q || normalizeArabic(c.name).includes(normalizeArabic(q)) || (c.phone||'').includes(q));
+  const list = state.clients.filter(c => c && !c.isDeleted && (!q || normalizeArabic(c.name).includes(normalizeArabic(q)) || (c.phone||'').includes(q)));
   $('clientsGrid').innerHTML = list.map(c => {
     const raw = getClientRawBalance(c.id), debt = Math.max(0, raw), adv = Math.max(0, -raw);
     const cCount = c.customPrices ? Object.values(c.customPrices).filter(v => toNum(v) > 0).length : 0;
@@ -2290,9 +2363,9 @@ window.removeClientSpecialPrice = removeClientSpecialPrice;
 function renderClientLedger(clientId) {
   const c = state.clients.find(x => x.id === clientId); if (!c) return;
   const invs = state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active');
-  const dSales = (state.directSales||[]).filter(s => s.clientId === clientId && toNum(s.remaining) > 0);
+  const dSales = (state.directSales||[]).filter(s => !s.isDeleted && s.clientId === clientId && toNum(s.remaining) > 0);
   const pays = state.payments.filter(p => !p.isDeleted && p.clientId === clientId);
-  const rets = state.returns.filter(r => r.clientId === clientId);
+  const rets = state.returns.filter(r => !r.isDeleted && r.clientId === clientId);
   const salesSum = sumList(invs, i => i.total) + sumList(dSales, s => s.total);
   const paidSum = sumList(invs, i => i.paid) + sumList(dSales, s => s.paid) + sumList(pays, p => p.amount) + sumList(rets, r => r.amount);
   const rawBal = getClientRawBalance(clientId), netDebt = Math.max(0, rawBal), adv = Math.max(0, -rawBal);
@@ -2402,7 +2475,7 @@ function renderClientReturnsTab(clientId) {
     if (!map.has(key)) map.set(key, { productId: it.productId, name: it.name, price: toNum(it.price), cost: toNum(it.cost), soldQty: 0, returnedQty: 0 });
     map.get(key).soldQty = roundMoney(map.get(key).soldQty + toNum(it.qty));
   }));
-  state.returns.filter(r => r.clientId === clientId).forEach(ret => {
+  state.returns.filter(r => !r.isDeleted && r.clientId === clientId).forEach(ret => {
     const key = `${ret.productId}__${ret.unitPrice}`;
     if (!map.has(key)) map.set(key, { productId: ret.productId, name: ret.productName, price: toNum(ret.unitPrice), cost: 0, soldQty: 0, returnedQty: 0 });
     map.get(key).returnedQty = roundMoney(map.get(key).returnedQty + toNum(ret.qty));
@@ -2415,7 +2488,7 @@ function renderClientReturnsTab(clientId) {
       <button onclick="processClientItemReturn('${esc(clientId)}','${esc(r.productId)}',${r.price},${r.cost},${r.availQty},'retQty_${idx}')" class="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-rotate-left"></i> إرجاع</button>
     </div>
   </div>`).join('') : `<div class="text-center py-6 text-slate-400 text-sm font-bold">لا توجد أصناف قابلة للإرجاع</div>`;
-  const clientRets = state.returns.filter(r => r.clientId === clientId);
+  const clientRets = state.returns.filter(r => !r.isDeleted && r.clientId === clientId);
   histEl.innerHTML = clientRets.length ? clientRets.map(r => `<div class="flex justify-between items-center border-b border-slate-200/70 pb-1"><span>${esc(r.date)} — <b>${esc(r.productName)}</b> (${fmt(r.qty)})</span><span class="text-emerald-700 font-bold">-${fmtCur(r.amount)}</span></div>`).join('') : `<div class="text-slate-400 text-xs">لا توجد مرتجعات</div>`;
 }
 
@@ -2450,11 +2523,11 @@ window.shareClientStatementWhatsApp = shareClientStatementWhatsApp;
 /* ---------- الشركات والمشتريات ---------- */
 function getCompanyDebt(compId) {
   const c = state.companies.find(x => x.id === compId); if (!c) return 0;
-  return Math.max(0, roundMoney(toNum(c.openingDebt) + sumList(state.purchases.filter(p => !p.isDeleted && p.companyId === compId), p => p.remaining) - sumList(state.companyPayments.filter(cp => cp.companyId === compId), cp => cp.amount)));
+  return Math.max(0, roundMoney(toNum(c.openingDebt) + sumList(state.purchases.filter(p => !p.isDeleted && p.companyId === compId), p => p.remaining) - sumList(state.companyPayments.filter(cp => !cp.isDeleted && cp.companyId === compId), cp => cp.amount)));
 }
 function renderCompaniesGrid() {
   const q = normalizeArabic(($('companySearch')?.value || '').trim());
-  const list = state.companies.filter(c => !q || normalizeArabic(c.name).includes(normalizeArabic(q)) || normalizeArabic(c.distributorName).includes(normalizeArabic(q)));
+  const list = state.companies.filter(c => c && !c.isDeleted && (!q || normalizeArabic(c.name).includes(normalizeArabic(q)) || normalizeArabic(c.distributorName||'').includes(normalizeArabic(q))));
   $('companiesGrid').innerHTML = list.map(c => {
     const debt = getCompanyDebt(c.id);
     const pCount = (c.products||[]).length;
@@ -3133,7 +3206,7 @@ function renderReports() {
   const t = $('repTo')?.value ? new Date($('repTo').value + 'T23:59:59').getTime() : Infinity;
 
   const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
-  const dSales = (state.directSales||[]).filter(s => (s.ts||0) >= f && (s.ts||0) <= t);
+  const dSales = (state.directSales||[]).filter(s => !s.isDeleted && (s.ts||0) >= f && (s.ts||0) <= t);
   const exps = state.expenses.filter(e => !e.isDeleted && (e.ts||0) >= f && (e.ts||0) <= t);
 
   const periodReturns = (state.returns || []).filter(r => (r.ts || 0) >= f && (r.ts || 0) <= t);
@@ -3197,7 +3270,7 @@ function openDailyCloseModal() {
   const today = dayKey(Date.now());
   $('dailyCloseDate').textContent = `تاريخ اليوم: ${today}`;
   const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && dayKey(i.ts||0) === today);
-  const dSales = (state.directSales||[]).filter(s => dayKey(s.ts||0) === today);
+  const dSales = (state.directSales||[]).filter(s => !s.isDeleted && dayKey(s.ts||0) === today);
   const pays = state.payments.filter(p => !p.isDeleted && dayKey(p.ts||0) === today);
   const exps = state.expenses.filter(e => !e.isDeleted && dayKey(e.ts||0) === today);
 
@@ -3371,24 +3444,38 @@ function importDataBackup(ev) {
       Swal.fire({ title: 'جاري الاستعادة...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
       const prevPinHash = state.pinHash, prevPinSalt = state.pinSalt, prevPinLen = state.pinLength, prevPinChanged = state.pinChangedByUser;
+      const oldKnown = JSON.parse(JSON.stringify(state._knownCloudIds || {}));
       state = deepMerge(defaultState(), parsed);
       if (prevPinHash) {
         state.pinHash = prevPinHash; state.pinSalt = prevPinSalt;
         state.pinLength = prevPinLen; state.pinChangedByUser = prevPinChanged;
       }
-      ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','stockLog'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
-      if (!state.clients.some(c => String(c.id) === 'c1')) {
+      ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','stockLog','auditLog'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
+      if (!state.clients.some(c => String(c.id) === 'c1' && !c.isDeleted)) {
         state.clients.unshift({ id: 'c1', name: 'زبون نقدي مباشر', type: 'retail', phone: '-', address: '-', openingDebt: 0, customPrices: {}, creditLimit: 0 });
       }
-      // تعليم كل السجلات المستعادة ليتم رفعها للسحابة وتحديث كل الأجهزة
       const now = Date.now();
-      CLOUD_SYNC_KEYS.forEach(k => (state[k] || []).forEach(it => { if (it && typeof it === 'object') { it._isDirty = true; it._localTs = now; } }));
+      if (!state._knownCloudIds || typeof state._knownCloudIds !== 'object') state._knownCloudIds = {};
+      CLOUD_SYNC_KEYS.forEach(k => {
+        const ids = new Set((state[k] || []).filter(it => it && it.id != null).map(it => String(it.id)));
+        (oldKnown[k] || []).forEach(id => {
+          if (!ids.has(String(id))) {
+            state[k].push({ id, isDeleted: true, deletedAt: now, _localTs: now, _isDirty: true });
+            ids.add(String(id));
+          }
+        });
+        state._knownCloudIds[k] = Array.from(ids);
+        (state[k] || []).forEach(it => { if (it && typeof it === 'object') { it._isDirty = true; it._localTs = now; } });
+      });
       state.lastUpdated = now;
 
       const ok = await saveToStorage();
       if (!ok) return;
       try {
-        if (window.FireSync && window.FireSync.currentUser && typeof window.FireSync.saveToCloud === 'function') await window.FireSync.saveToCloud(state);
+        if (window.FireSync && window.FireSync.currentUser) {
+          if (typeof window.FireSync.tombstoneCloudExtras === 'function') await window.FireSync.tombstoneCloudExtras(state);
+          if (typeof window.FireSync.saveToCloud === 'function') await window.FireSync.saveToCloud(state);
+        }
       } catch (_) {}
       Swal.fire('تم بنجاح!', 'تم استعادة جميع الفواتير والديون والبيانات بالكامل.', 'success').then(() => location.reload());
     } catch (err) { warn('خطأ في القراءة', err.message, 'error'); }
@@ -3513,6 +3600,97 @@ function printInvoiceByRemoteJob(invoiceData) {
   runPrint();
 }
 window.printInvoiceByRemoteJob = printInvoiceByRemoteJob;
+
+async function wipeEverythingForever() {
+  const signedIn = !!(window.firebaseAuth && window.firebaseAuth.currentUser);
+  const confirm1 = await Swal.fire({
+    title: 'هل أنت متأكد؟',
+    text: signedIn
+      ? 'سيتم حذف كل شيء (فواتير، منتجات، زبائن، إعدادات) نهائياً من هذا الجهاز ومن السحابة وكل الأجهزة المرتبطة!'
+      : 'سيتم حذف كل شيء من هذا الجهاز. السحابة لن تُمسح إلا بعد تسجيل الدخول بنفس الحساب.',
+    icon: 'warning',
+    showCancelButton: true,
+    confirmButtonColor: '#d33',
+    confirmButtonText: 'نعم، متأكد',
+    cancelButtonText: 'إلغاء'
+  });
+  if (!confirm1.isConfirmed) return;
+
+  const confirm2 = await Swal.fire({
+    title: 'تأكيد أخير!',
+    text: 'اكتب كلمة (حذف) للتأكيد النهائي',
+    input: 'text',
+    inputPlaceholder: 'حذف',
+    showCancelButton: true,
+    confirmButtonColor: '#d33',
+    confirmButtonText: 'تأكيد الحذف النهائي',
+    cancelButtonText: 'إلغاء',
+    preConfirm: (value) => {
+      if (value !== 'حذف') {
+        Swal.showValidationMessage('يجب كتابة كلمة (حذف) بالضبط');
+        return false;
+      }
+      return true;
+    }
+  });
+  if (!confirm2.isConfirmed) return;
+
+  Swal.fire({ title: 'جاري حذف كل شيء...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+  try {
+    if (window.FireSync) {
+      FireSync._wiping = true;
+      if (typeof FireSync.stopRealtimeListener === 'function') FireSync.stopRealtimeListener();
+    }
+
+    const user = window.firebaseAuth && window.firebaseAuth.currentUser;
+    if (window.firebaseDB && user) {
+      const uid = user.uid;
+      const db = window.firebaseDB;
+      const collections = (window.FireSync && FireSync._syncCollections ? FireSync._syncCollections.slice() : ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','stockLog','auditLog']);
+      collections.push('print_queue');
+      for (const col of collections) {
+        const ref = db.collection('users').doc(uid).collection(col);
+        while (true) {
+          const snap = await ref.limit(400).get();
+          if (!snap || snap.empty) break;
+          const batch = db.batch();
+          snap.docs.forEach((doc) => batch.delete(doc.ref));
+          await batch.commit();
+          if (snap.size < 400) break;
+        }
+      }
+      await db.collection('users').doc(uid).collection('store').doc('settings').delete().catch(() => {});
+      const wipeAt = Date.now();
+      await db.collection('users').doc(uid).collection('store').doc('control').set({ wipeAt });
+      try { localStorage.setItem('ashour_wipe_seen', String(wipeAt)); } catch (e) {}
+    }
+
+    if (window.AshourDB && window.AshourDB.wipeAll) {
+      await window.AshourDB.wipeAll();
+    } else {
+      localStorage.clear();
+      indexedDB.deleteDatabase('ashour_pos_db');
+    }
+
+    if ('caches' in window) {
+      const cacheNames = await caches.keys();
+      for (const name of cacheNames) await caches.delete(name);
+    }
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      for (const reg of regs) await reg.unregister();
+    }
+
+    Swal.fire('تم الحذف!', 'تم مسح جميع البيانات بنجاح. سيتم إعادة تشغيل الموقع الآن.', 'success')
+      .then(() => { window.location.href = window.location.pathname + '?v=' + Date.now(); });
+  } catch (error) {
+    console.error(error);
+    if (window.FireSync) FireSync._wiping = false;
+    Swal.fire('خطأ', 'حدث خطأ أثناء الحذف: ' + (error && error.message ? error.message : error), 'error');
+  }
+}
+window.wipeEverythingForever = wipeEverythingForever;
 
 document.addEventListener('DOMContentLoaded', async () => {
   if (navigator.storage && navigator.storage.persist) {
