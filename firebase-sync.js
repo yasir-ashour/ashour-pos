@@ -1,4 +1,4 @@
-// firebase-sync.js — مزامنة سحابية كاملة: المجموعات + إعدادات المتجر وسعر الصرف
+// firebase-sync.js — مزامنة سحابية كاملة بين كل الأجهزة
 const FireSync = {
   currentUser: null,
   _isSyncing: false,
@@ -7,18 +7,26 @@ const FireSync = {
   _hasPendingUpload: false,
   _loadedOnce: false,
   _isRemoteUpdate: false,
+  _applyingRemote: false,
+  _wiping: false,
   _unsubscribes: [],
   _unsubscribePrint: null,
   _unsubscribeSettings: null,
-  _settingsFp: null,
+  _unsubscribeControl: null,
+  _settingsAck: {},
+  _cloudFieldTs: {},
+  _cachedWipeAt: 0,
+  _wipeCheckAt: 0,
   _retryTimer: null,
   _retryDelay: 4000,
   _syncCollections: [
     'clients', 'products', 'invoices', 'payments', 'returns',
     'purchases', 'companyPayments', 'expenses', 'orders',
     'personDebts', 'companies', 'directSales',
-    'noInvoiceItems', 'heldInvoices', 'refunds', 'dailyCloses'
+    'noInvoiceItems', 'heldInvoices', 'refunds', 'dailyCloses',
+    'stockLog', 'auditLog'
   ],
+  _settingsKeys: ['storeInfo', 'exchangeRate', 'printerWidth', 'darkMode', 'displayCurrency', 'pin', 'invoiceCounter', 'cart', 'posDraft'],
 
   _normalizeProductPrices(item) {
     if (!item || typeof item !== 'object') return item;
@@ -47,7 +55,6 @@ const FireSync = {
     return JSON.stringify(c);
   },
 
-  // الأحدث يربح. الحقول تُستبدل بقيمة السحابة كاملة (بما فيها الأسعار الخاصة)، والحذف الناعم ثابت.
   _mergeById(localArr = [], remoteArr = []) {
     const map = new Map();
     (Array.isArray(localArr) ? localArr : []).forEach((it) => {
@@ -91,6 +98,38 @@ const FireSync = {
     return Array.from(map.values());
   },
 
+  _controlRef(uid) {
+    return window.firebaseDB.collection('users').doc(uid || this.currentUser.uid).collection('store').doc('control');
+  },
+
+  async _peekWipe(force) {
+    const seen = Number(localStorage.getItem('ashour_wipe_seen') || 0);
+    if (this._cachedWipeAt > seen) return this._cachedWipeAt;
+    if (!this.currentUser || !window.firebaseDB || !navigator.onLine) return 0;
+    const now = Date.now();
+    if (!force && now - (this._wipeCheckAt || 0) < 15000) return 0;
+    this._wipeCheckAt = now;
+    try {
+      const doc = await this._controlRef().get();
+      const wipeAt = doc.exists ? Number((doc.data() || {}).wipeAt) || 0 : 0;
+      this._cachedWipeAt = wipeAt;
+      if (wipeAt > seen) return wipeAt;
+    } catch (e) { console.error('wipe check', e); }
+    return 0;
+  },
+
+  async applyRemoteWipe(wipeAt) {
+    if (!wipeAt) return;
+    this._wiping = true;
+    this.stopRealtimeListener();
+    try { localStorage.setItem('ashour_wipe_seen', String(wipeAt)); } catch (e) {}
+    try {
+      if (window.AshourDB && typeof AshourDB.wipeAll === 'function') await AshourDB.wipeAll();
+    } catch (e) { console.error(e); }
+    try { localStorage.setItem('ashour_wipe_seen', String(wipeAt)); } catch (e) {}
+    window.location.href = window.location.pathname + '?v=' + Date.now();
+  },
+
   init() {
     const auth = window.firebaseAuth;
     if (!auth) { setTimeout(() => this.init(), 500); return; }
@@ -99,14 +138,15 @@ const FireSync = {
 
     window.firebaseOnAuthStateChanged(async (user) => {
       this.currentUser = user;
-      this._settingsFp = null;
+      this._settingsAck = {};
+      this._cloudFieldTs = {};
       this._loadedOnce = false;
       this._updateLoginUI(user);
       if (user) {
         if (navigator.onLine) {
           await this.loadFromCloud(user.uid);
           this.startRealtimeListener(user.uid);
-          if (this._hasPendingUpload && typeof state !== 'undefined') {
+          if (this._hasPendingUpload && typeof state !== 'undefined' && !this._wiping) {
             await this.saveToCloud(state);
           }
         } else {
@@ -120,7 +160,7 @@ const FireSync = {
 
     window.addEventListener('online', async () => {
       this._updateLoginUI(this.currentUser);
-      if (this.currentUser && typeof state !== 'undefined') {
+      if (this.currentUser && typeof state !== 'undefined' && !this._wiping) {
         if (!this._loadedOnce) await this.loadFromCloud(this.currentUser.uid);
         this.startRealtimeListener(this.currentUser.uid);
         const ok = await this.saveToCloud(state);
@@ -134,26 +174,32 @@ const FireSync = {
     });
   },
 
-  // ==== المزامنة اللحظية ====
   startRealtimeListener(uid) {
-    if (!window.firebaseDB) return;
+    if (!window.firebaseDB || this._wiping) return;
     this.stopRealtimeListener();
     const db = window.firebaseDB;
 
     this._syncCollections.forEach((key) => {
       let first = true;
       const unsub = db.collection('users').doc(uid).collection(key).onSnapshot((snap) => {
+        if (this._wiping || typeof state === 'undefined') return;
         const isFirst = first; first = false;
         if (!Array.isArray(state[key])) state[key] = [];
         let changed = false;
         snap.docChanges().forEach((change) => {
-          // نتجاهل صدى كتاباتنا نحن فقط، وكل تغيير قادم من جهاز آخر يُطبَّق
           if (change.doc.metadata.hasPendingWrites) return;
-          const data = change.doc.data();
+          const data = change.doc.data() || {};
+          if (data.id == null) data.id = change.doc.id;
           const arr = state[key];
-          const idx = arr.findIndex((x) => String(x.id) === String(data.id));
+          const idx = arr.findIndex((x) => x && String(x.id) === String(data.id));
           if (change.type === 'removed') {
-            if (idx > -1) { arr.splice(idx, 1); changed = true; }
+            if (idx > -1 && !arr[idx].isDeleted) {
+              arr[idx].isDeleted = true;
+              arr[idx].deletedAt = Date.now();
+              arr[idx]._mirroredAt = Date.now();
+              delete arr[idx]._isDirty;
+              changed = true;
+            }
           } else if (idx > -1) {
             const before = this._fp(arr[idx]);
             arr[idx] = this._mergeById([arr[idx]], [data])[0];
@@ -163,12 +209,17 @@ const FireSync = {
             changed = true;
           }
         });
-        if (changed) this._scheduleRemoteRefresh(!isFirst);
+        if (changed) {
+          if (!state._knownCloudIds) state._knownCloudIds = {};
+          state._knownCloudIds[key] = arr.filter((it) => it && it.id != null).map((it) => String(it.id));
+          this._scheduleRemoteRefresh(!isFirst);
+        }
       }, (err) => console.error('listen ' + key, err));
       this._unsubscribes.push(unsub);
     });
 
     this._startSettingsListener(uid);
+    this._startControlListener(uid);
     this.startPrintListener(uid);
   },
 
@@ -176,14 +227,18 @@ const FireSync = {
     this._unsubscribes.forEach((u) => { try { u(); } catch (e) {} });
     this._unsubscribes = [];
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} this._unsubscribeSettings = null; }
-    if (this._unsubscribePrint) { this._unsubscribePrint(); this._unsubscribePrint = null; }
+    if (this._unsubscribeControl) { try { this._unsubscribeControl(); } catch (e) {} this._unsubscribeControl = null; }
+    if (this._unsubscribePrint) { try { this._unsubscribePrint(); } catch (e) {} this._unsubscribePrint = null; }
   },
 
   _scheduleRemoteRefresh(notify) {
+    if (this._wiping) return;
     if (notify) this._notifyPending = true;
     clearTimeout(this._refreshTimer);
     this._refreshTimer = setTimeout(() => {
+      if (this._wiping) return;
       this._isRemoteUpdate = true;
+      if (typeof refreshSettingsSnap === 'function') refreshSettingsSnap();
       if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
       if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
       if (typeof safeRenderAll === 'function') safeRenderAll();
@@ -192,7 +247,7 @@ const FireSync = {
       this._notifyPending = false;
       setTimeout(() => {
         this._isRemoteUpdate = false;
-        if (this._pendingSave && this.currentUser) {
+        if (this._pendingSave && this.currentUser && !this._wiping) {
           const p = this._pendingSave;
           this._pendingSave = null;
           this.saveToCloud(p);
@@ -201,60 +256,215 @@ const FireSync = {
     }, 250);
   },
 
-  // ==== الإعدادات (بيانات المتجر + سعر الصرف) ====
   _settingsRef(uid) {
     return window.firebaseDB.collection('users').doc(uid).collection('store').doc('settings');
   },
-  _settingsFingerprint() {
-    return JSON.stringify({ s: state.storeInfo || {}, r: Number(state.exchangeRate) || 0 });
+
+  _readSettingsParts() {
+    const draft = (typeof state !== 'undefined' && state.posDraft) || {};
+    const discountEl = document.getElementById('posDiscount');
+    const paidEl = document.getElementById('posPaidAmount');
+    const clientEl = document.getElementById('posClientSelect');
+    return {
+      storeInfo: state.storeInfo || {},
+      exchangeRate: Number(state.exchangeRate) || 0,
+      printerWidth: Number(state.printerWidth) || 80,
+      darkMode: !!state.darkMode,
+      displayCurrency: state.displayCurrency === 'USD' ? 'USD' : 'SYP',
+      pin: {
+        h: state.pinHash || '',
+        s: state.pinSalt || '',
+        l: Number(state.pinLength) || 4,
+        c: !!state.pinChangedByUser
+      },
+      invoiceCounter: Number(state.invoiceCounter) || 1000,
+      cart: Array.isArray(state.cart) ? state.cart : [],
+      posDraft: {
+        discount: discountEl ? discountEl.value : (draft.discount || ''),
+        paid: paidEl ? paidEl.value : (draft.paid || ''),
+        clientId: clientEl ? clientEl.value : (draft.clientId || ''),
+        posPriceOverride: state.posPriceOverride || null,
+        selectedPosCategory: state.selectedPosCategory || 'الكل',
+        editingInvoiceId: state.editingInvoiceId || null
+      }
+    };
   },
+
+  _writeSettingsPart(key, value) {
+    if (key === 'storeInfo' && value && typeof value === 'object') {
+      state.storeInfo = { ...(state.storeInfo || {}), ...value };
+    } else if (key === 'exchangeRate') {
+      if (Number(value) > 0) state.exchangeRate = Number(value);
+    } else if (key === 'printerWidth') {
+      state.printerWidth = Number(value) || 80;
+      if (typeof applyPrinterWidth === 'function') applyPrinterWidth(state.printerWidth);
+    } else if (key === 'darkMode') {
+      state.darkMode = !!value;
+      if (typeof applyTheme === 'function') applyTheme(state.darkMode);
+    } else if (key === 'displayCurrency') {
+      state.displayCurrency = value === 'USD' ? 'USD' : 'SYP';
+    } else if (key === 'pin' && value && typeof value === 'object') {
+      if (value.h) state.pinHash = value.h;
+      if (value.s) state.pinSalt = value.s;
+      if (value.l) state.pinLength = Number(value.l) || 4;
+      state.pinChangedByUser = !!value.c;
+    } else if (key === 'invoiceCounter') {
+      state.invoiceCounter = Math.max(Number(state.invoiceCounter) || 0, Number(value) || 0);
+    } else if (key === 'cart' && Array.isArray(value)) {
+      state.cart = value;
+    } else if (key === 'posDraft' && value && typeof value === 'object') {
+      state.posDraft = value;
+      state.posPriceOverride = value.posPriceOverride || null;
+      state.selectedPosCategory = value.selectedPosCategory || 'الكل';
+      state.editingInvoiceId = value.editingInvoiceId || null;
+      const discountEl = document.getElementById('posDiscount');
+      const paidEl = document.getElementById('posPaidAmount');
+      if (discountEl && document.activeElement !== discountEl) discountEl.value = value.discount || '';
+      if (paidEl && document.activeElement !== paidEl) paidEl.value = value.paid || '';
+      if (value.clientId) {
+      const c = (state.clients || []).find((x) => x && !x.isDeleted && String(x.id) === String(value.clientId));
+      const sel = document.getElementById('posClientSelect');
+      const label = document.getElementById('selectedClientText');
+      if (c && sel && document.activeElement !== sel) sel.value = c.id;
+      if (c && label && document.activeElement !== label) label.textContent = c.name;
+    }
+    }
+  },
+
+  _normalizeRemoteSettings(remote) {
+    const out = {};
+    if (!remote || typeof remote !== 'object') return out;
+    const legacyT = Number(remote.updatedAt) || 0;
+    this._settingsKeys.forEach((key) => {
+      const part = remote[key];
+      if (part && typeof part === 'object' && Object.prototype.hasOwnProperty.call(part, 'v') && Object.prototype.hasOwnProperty.call(part, 't')) {
+        out[key] = { v: part.v, t: Number(part.t) || 0 };
+      }
+    });
+    if (!out.storeInfo && remote.storeInfo && typeof remote.storeInfo === 'object' && !Object.prototype.hasOwnProperty.call(remote.storeInfo, 'v')) {
+      out.storeInfo = { v: remote.storeInfo, t: legacyT };
+    }
+    if (!out.exchangeRate && remote.exchangeRate != null && typeof remote.exchangeRate !== 'object') {
+      out.exchangeRate = { v: Number(remote.exchangeRate) || 0, t: legacyT };
+    }
+    return out;
+  },
+
   _startSettingsListener(uid) {
     if (!window.firebaseDB) return;
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} }
     this._unsubscribeSettings = this._settingsRef(uid).onSnapshot((doc) => {
-      if (doc.metadata.hasPendingWrites || !doc.exists) return;
+      if (this._wiping || doc.metadata.hasPendingWrites || !doc.exists) return;
       this._applyRemoteSettings(doc.data() || {}, false);
     }, (err) => console.error('listen settings', err));
   },
+
+  _startControlListener(uid) {
+    if (!window.firebaseDB) return;
+    if (this._unsubscribeControl) { try { this._unsubscribeControl(); } catch (e) {} }
+    this._unsubscribeControl = this._controlRef(uid).onSnapshot((doc) => {
+      if (!doc.exists || this._wiping) return;
+      const wipeAt = Number((doc.data() || {}).wipeAt) || 0;
+      this._cachedWipeAt = wipeAt;
+      const seen = Number(localStorage.getItem('ashour_wipe_seen') || 0);
+      if (wipeAt > seen) this.applyRemoteWipe(wipeAt);
+    }, (err) => console.error('listen control', err));
+  },
+
   _applyRemoteSettings(remote, fromLoad) {
-    if (typeof state === 'undefined') return false;
-    const remoteTs = Number(remote.updatedAt) || 0;
-    if (remoteTs <= (Number(state.settingsUpdatedAt) || 0)) return false;
-    if (remote.storeInfo && typeof remote.storeInfo === 'object') state.storeInfo = { ...(state.storeInfo || {}), ...remote.storeInfo };
-    if (Number(remote.exchangeRate) > 0) state.exchangeRate = Number(remote.exchangeRate);
-    state.settingsUpdatedAt = remoteTs;
-    this._settingsFp = this._settingsFingerprint();
-    if (!fromLoad) {
-      const a = document.activeElement;
-      if (typeof loadStoreInfoToSettings === 'function' && !(a && a.tagName === 'INPUT')) loadStoreInfoToSettings();
+    if (typeof state === 'undefined' || this._wiping) return false;
+    const parts = this._normalizeRemoteSettings(remote);
+    if (!state.settingsFieldTs || typeof state.settingsFieldTs !== 'object') state.settingsFieldTs = {};
+    const base = Number(state.settingsUpdatedAt) || 0;
+    let changed = false;
+    const active = document.activeElement;
+    const typing = (typeof isUserTyping !== 'undefined' && isUserTyping) || (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT'));
+    this._applyingRemote = true;
+    try {
+      this._settingsKeys.forEach((key) => {
+        const localT = Number(state.settingsFieldTs[key] || base || 0);
+        const remotePart = parts[key];
+        if (!remotePart) return;
+        this._cloudFieldTs[key] = remotePart.t;
+        if (key === 'invoiceCounter') {
+          const localN = Number(state.invoiceCounter) || 0;
+          const remoteN = Number(remotePart.v) || 0;
+          const next = Math.max(localN, remoteN);
+          if (next !== localN) {
+            state.invoiceCounter = next;
+            changed = true;
+          }
+          if (localN > remoteN) state.settingsFieldTs[key] = Date.now();
+          else state.settingsFieldTs[key] = Math.max(localT, remotePart.t);
+          return;
+        }
+        if ((key === 'cart' || key === 'posDraft') && typing && !fromLoad) return;
+        if (remotePart.t > localT) {
+          this._writeSettingsPart(key, remotePart.v);
+          state.settingsFieldTs[key] = remotePart.t;
+          changed = true;
+        } else if (remotePart.t > 0 && remotePart.t === localT) {
+          const localV = this._readSettingsParts()[key];
+          if (JSON.stringify(localV) !== JSON.stringify(remotePart.v)) {
+            state.settingsFieldTs[key] = Date.now();
+            changed = true;
+          }
+        } else if (remotePart.t > 0 && remotePart.t < localT) {
+          changed = true;
+        }
+      });
+      state.settingsUpdatedAt = Math.max(base, ...this._settingsKeys.map((k) => Number(state.settingsFieldTs[k]) || 0));
+    } finally {
+      this._applyingRemote = false;
+      if (typeof refreshSettingsSnap === 'function') refreshSettingsSnap();
+    }
+    if (!fromLoad && changed) {
+      if (typeof loadStoreInfoToSettings === 'function' && !(active && (active.tagName === 'INPUT' || active.tagName === 'SELECT' || active.tagName === 'TEXTAREA'))) {
+        loadStoreInfoToSettings();
+      }
       this._scheduleRemoteRefresh(false);
     }
-    return true;
+    return changed;
   },
+
   async _syncSettings(data) {
-    if (!this.currentUser || !window.firebaseDB || !data || !this._loadedOnce) return;
-    const fp = this._settingsFingerprint();
-    if (fp === this._settingsFp) return;
-    const ts = Date.now();
-    await this._settingsRef(this.currentUser.uid).set({
-      storeInfo: data.storeInfo || {},
-      exchangeRate: Number(data.exchangeRate) || 0,
-      updatedAt: ts
-    }, { merge: true });
-    data.settingsUpdatedAt = ts;
-    this._settingsFp = fp;
+    if (!this.currentUser || !window.firebaseDB || !data || !this._loadedOnce || this._wiping) return;
+    if (!data.settingsFieldTs || typeof data.settingsFieldTs !== 'object') data.settingsFieldTs = {};
+    const parts = this._readSettingsParts();
+    const payload = {};
+    this._settingsKeys.forEach((key) => {
+      let t = Number(data.settingsFieldTs[key]) || 0;
+      const cloudT = Number(this._cloudFieldTs[key]) || 0;
+      const fp = JSON.stringify(parts[key]);
+      if (this._settingsAck[key] && this._settingsAck[key].fp === fp) return;
+      if (cloudT > t) return;
+      if (!t) {
+        t = Date.now();
+        data.settingsFieldTs[key] = t;
+      }
+      let clean = parts[key];
+      try { clean = JSON.parse(JSON.stringify(parts[key])); } catch (e) {}
+      payload[key] = { v: clean, t };
+    });
+    if (!Object.keys(payload).length) return;
+    payload.updatedAt = Date.now();
+    await this._settingsRef(this.currentUser.uid).set(payload, { merge: true });
+    Object.keys(payload).forEach((key) => {
+      if (key === 'updatedAt') return;
+      this._settingsAck[key] = { fp: JSON.stringify(parts[key]), t: payload[key].t };
+      this._cloudFieldTs[key] = payload[key].t;
+    });
+    data.settingsUpdatedAt = payload.updatedAt;
   },
 
   startPrintListener(uid) {
     if (!window.firebaseDB || !uid) return;
     const isLaptop = window.matchMedia('(min-width: 1024px)').matches;
     if (!isLaptop) return;
-
     if (this._unsubscribePrint) {
       this._unsubscribePrint();
       this._unsubscribePrint = null;
     }
-
     const q = window.firebaseDB.collection('users').doc(uid).collection('print_queue').where('status', '==', 'pending');
     this._unsubscribePrint = q.onSnapshot((snap) => {
       snap.docChanges().forEach(async (change) => {
@@ -270,7 +480,7 @@ const FireSync = {
   },
 
   async sendPrintJobToCloud(invoice) {
-    if (!this.currentUser || !navigator.onLine || !window.firebaseDB || !invoice) return false;
+    if (!this.currentUser || !navigator.onLine || !window.firebaseDB || !invoice || this._wiping) return false;
     try {
       const clean = JSON.parse(JSON.stringify(invoice));
       const ref = await window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').add({
@@ -293,9 +503,8 @@ const FireSync = {
     } catch (e) { console.error('sendPrintJobToCloud', e); return false; }
   },
 
-  // ==== رفع التغييرات ====
   async _mirrorCollections(data) {
-    if (!this.currentUser || !window.firebaseDB || !data) return;
+    if (!this.currentUser || !window.firebaseDB || !data || this._wiping) return;
     const uid = this.currentUser.uid;
     const db = window.firebaseDB;
     const clientsPending = [];
@@ -319,13 +528,11 @@ const FireSync = {
           entry.sent = JSON.stringify(this._cleanForCloud(entry.item));
           const clean = JSON.parse(entry.sent);
           const ref = db.collection('users').doc(uid).collection(entry.col).doc(String(entry.item.id));
-          // استبدال كل حقل بالكامل: حذف سعر خاص أو منتج من شركة ينتقل للسحابة ولا يعود
           batch.set(ref, clean, { mergeFields: Object.keys(clean) });
         });
         await batch.commit();
         const now = Date.now();
         part.forEach((entry) => {
-          // إن تغيّر العنصر أثناء الرفع نبقيه معلّماً ليُرفع في الدورة التالية
           if (JSON.stringify(this._cleanForCloud(entry.item)) !== entry.sent) return;
           entry.item._mirroredAt = now;
           delete entry.item._isDirty;
@@ -340,8 +547,32 @@ const FireSync = {
     await uploadChunk(pending, 250);
     await this._syncSettings(data);
 
-    if (window.AshourDB && typeof AshourDB.save === 'function' && typeof state !== 'undefined') {
+    if (window.AshourDB && typeof AshourDB.save === 'function' && typeof state !== 'undefined' && !this._wiping) {
       await AshourDB.save(state);
+    }
+  },
+
+  async tombstoneCloudExtras(data) {
+    if (!this.currentUser || !window.firebaseDB || !data || this._wiping) return;
+    const uid = this.currentUser.uid;
+    const db = window.firebaseDB;
+    const now = Date.now();
+    for (const key of this._syncCollections) {
+      const localIds = new Set((data[key] || []).filter((x) => x && x.id != null).map((x) => String(x.id)));
+      let snap;
+      try { snap = await db.collection('users').doc(uid).collection(key).get(); }
+      catch (e) { console.error('tombstone read', key, e); continue; }
+      const refs = [];
+      snap.docs.forEach((d) => {
+        const body = d.data() || {};
+        const id = body.id != null ? body.id : d.id;
+        if (!localIds.has(String(id)) && !body.isDeleted) refs.push(d.ref);
+      });
+      for (let i = 0; i < refs.length; i += 400) {
+        const batch = db.batch();
+        refs.slice(i, i + 400).forEach((ref) => batch.set(ref, { isDeleted: true, deletedAt: now, _localTs: now }, { merge: true }));
+        await batch.commit();
+      }
     }
   },
 
@@ -350,7 +581,7 @@ const FireSync = {
     const d = this._retryDelay;
     this._retryDelay = Math.min(d * 2, 60000);
     this._retryTimer = setTimeout(() => {
-      if (this.currentUser && typeof state !== 'undefined') this.saveToCloud(state);
+      if (this.currentUser && typeof state !== 'undefined' && !this._wiping) this.saveToCloud(state);
     }, d);
   },
 
@@ -414,7 +645,7 @@ const FireSync = {
       if (typeof Swal === 'undefined') return;
       let msg = 'فشل تسجيل الدخول.';
       if (error.code === 'auth/popup-blocked') msg = 'المتصفح منع النافذة المنبثقة.';
-      else if (error.code === 'auth/unauthorized-domain') msg = `النطاق غير مصرّح به في Firebase.`;
+      else if (error.code === 'auth/unauthorized-domain') msg = 'النطاق غير مصرّح به في Firebase.';
       else if (error.code === 'auth/cancelled-popup-request' || error.code === 'auth/popup-closed-by-user') return;
       Swal.fire('خطأ', msg, 'error');
     }
@@ -435,7 +666,10 @@ const FireSync = {
   },
 
   async saveToCloud(data) {
+    if (this._wiping) return false;
     if (!this.currentUser || !window.firebaseDB) return false;
+    const wipeAt = await this._peekWipe(false);
+    if (wipeAt) { await this.applyRemoteWipe(wipeAt); return false; }
     if (!navigator.onLine) {
       this._hasPendingUpload = true;
       this._pendingSave = data;
@@ -464,7 +698,7 @@ const FireSync = {
     this._isSyncing = false;
     this._updateLoginUI(this.currentUser);
 
-    if (this._pendingSave) {
+    if (this._pendingSave && !this._wiping) {
       const pending = this._pendingSave;
       this._pendingSave = null;
       setTimeout(() => this.saveToCloud(pending), 250);
@@ -473,7 +707,10 @@ const FireSync = {
   },
 
   async loadFromCloud(uid) {
-    if (!navigator.onLine || !window.firebaseDB || typeof state === 'undefined') return;
+    if (!navigator.onLine || !window.firebaseDB || typeof state === 'undefined' || this._wiping) return;
+    const wipeAt = await this._peekWipe(true);
+    if (wipeAt) { await this.applyRemoteWipe(wipeAt); return; }
+
     this._isSyncing = true;
     this._updateLoginUI(this.currentUser);
     let loaded = false;
@@ -489,18 +726,20 @@ const FireSync = {
       this._syncCollections.forEach((key, i) => {
         const snap = snaps[i];
         if (!snap || snap.empty) return;
-        state[key] = this._mergeById(Array.isArray(state[key]) ? state[key] : [], snap.docs.map((d) => d.data()));
+        state[key] = this._mergeById(Array.isArray(state[key]) ? state[key] : [], snap.docs.map((d) => {
+          const body = d.data() || {};
+          if (body.id == null) body.id = d.id;
+          return body;
+        }));
         hasCloudData = true;
+      });
+      if (!state._knownCloudIds) state._knownCloudIds = {};
+      this._syncCollections.forEach((key) => {
+        state._knownCloudIds[key] = (state[key] || []).filter((it) => it && it.id != null).map((it) => String(it.id));
       });
 
       let settingsApplied = false;
-      if (settingsDoc.exists) {
-        const remote = settingsDoc.data() || {};
-        settingsApplied = this._applyRemoteSettings(remote, true);
-        if (!settingsApplied && (Number(remote.updatedAt) || 0) === (Number(state.settingsUpdatedAt) || 0)) {
-          this._settingsFp = this._settingsFingerprint();
-        }
-      }
+      if (settingsDoc.exists) settingsApplied = this._applyRemoteSettings(settingsDoc.data() || {}, true);
       this._loadedOnce = true;
 
       if (hasCloudData || settingsApplied) {
@@ -511,6 +750,8 @@ const FireSync = {
         if (typeof renderAll === 'function') renderAll();
         if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
         if (typeof toast === 'function') toast('تم تحديث البيانات من السحابة', 'info');
+      } else if (typeof captureCloudFingerprint === 'function') {
+        captureCloudFingerprint();
       }
       loaded = true;
     } catch (e) {
@@ -521,8 +762,7 @@ const FireSync = {
       this._updateLoginUI(this.currentUser);
     }
 
-    // ارفع كل ما لم يصل للسحابة بعد (بيانات أُنشئت قبل تسجيل الدخول أو دون اتصال)
-    if (loaded) await this.saveToCloud(state);
+    if (loaded && !this._wiping) await this.saveToCloud(state);
   }
 };
 
