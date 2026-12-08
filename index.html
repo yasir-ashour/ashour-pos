@@ -534,9 +534,10 @@ tailwind.config = {
               <span id="posBalanceValue" class="text-rose-600 font-bold">0 ل.س.ج</span>
             </div>
           </div>
-          <div class="grid grid-cols-2 gap-1.5">
+          <div class="grid grid-cols-3 gap-1.5">
             <button type="button" onclick="addCartToOrdersAndPrint()" class="bg-amber-600 hover:bg-amber-700 text-white font-bold py-2 rounded-lg shadow-sm transition text-[11px]"><i class="fa-solid fa-clipboard-check"></i> طلب + طباعة</button>
-            <button id="checkoutSaveBtn" onclick="checkoutPOS()" class="bg-ashour hover:bg-ashour-dark disabled:opacity-60 text-white font-bold py-2 rounded-lg shadow-md transition text-[11px]"><i class="fa-solid fa-print"></i> حفظ وطباعة</button>
+            <button id="checkoutSaveOnlyBtn" onclick="checkoutPOS(false)" class="bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-bold py-2 rounded-lg shadow-md transition text-[11px]"><i class="fa-solid fa-floppy-disk"></i> حفظ فقط</button>
+            <button id="checkoutSaveBtn" onclick="checkoutPOS(true)" class="bg-ashour hover:bg-ashour-dark disabled:opacity-60 text-white font-bold py-2 rounded-lg shadow-md transition text-[11px]"><i class="fa-solid fa-print"></i> حفظ وطباعة</button>
           </div>
         </div>
       </div>
@@ -1233,6 +1234,7 @@ tailwind.config = {
       <button onclick="shareReceiptWhatsApp()" class="bg-green-600 text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> واتساب</button>
       <button onclick="printA4Invoice()" class="bg-rose-600 text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 col-span-2 sm:col-span-1"><i class="fa-solid fa-file-pdf"></i> A4 / PDF</button>
       <button onclick="printThermal()" class="bg-ashour text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 col-span-2"><i class="fa-solid fa-print"></i> طباعة حرارية</button>
+      <button onclick="returnInvoiceToCart(state.currentReceiptInv && state.currentReceiptInv.id)" class="bg-amber-600 hover:bg-amber-700 text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 col-span-2 sm:col-span-3"><i class="fa-solid fa-pen-to-square"></i> تعديل هذه الفاتورة</button>
     </div>
     <button onclick="closeModal('receiptModal')" class="mt-2 w-full bg-slate-200 text-slate-700 py-2 rounded-xl font-bold text-sm">إغلاق</button>
   </div>
