@@ -791,10 +791,10 @@ tailwind.config = {
     <div class="bg-white p-4 md:p-5 rounded-2xl border shadow-sm space-y-5">
       <h2 class="text-xl font-bold text-ashour border-b pb-2">الإعدادات والأمان</h2>
 
-      <!-- ⚠️ زر التصفير الشامل المؤقت ⚠️ -->
+      <!-- زر التصفير الشامل -->
       <div class="p-4 bg-rose-50 border-2 border-rose-300 rounded-2xl mb-6 text-center shadow-sm">
         <h3 class="text-lg font-bold text-rose-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> تصفير شامل (للمدير فقط)</h3>
-        <p class="text-xs text-rose-600 mb-3 font-bold">سيتم حذف كل شيء (المنتجات، الفواتير، الزبائن، الإعدادات) من الجهاز ومن السحابة نهائياً. لا يمكن التراجع!</p>
+        <p class="text-xs text-rose-600 mb-3 font-bold">سيتم حذف كل شيء (المنتجات، الفواتير، الزبائن، الإعدادات) من الجهاز ومن السحابة وعلى كل الأجهزة المرتبطة نهائياً. لا يمكن التراجع!</p>
         <button onclick="wipeEverythingForever()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 px-6 rounded-xl w-full transition shadow-md">
           <i class="fa-solid fa-trash-can"></i> حذف كل البيانات نهائياً
         </button>
@@ -1347,10 +1347,10 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="firebase-sync.js"></script>
-<script src="db.js"></script>
-<script src="app.js"></script>
-<script src="updates.js"></script>
+<script src="firebase-sync.js?v=44"></script>
+<script src="db.js?v=44"></script>
+<script src="app.js?v=44"></script>
+<script src="updates.js?v=44"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
