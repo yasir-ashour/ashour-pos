@@ -231,14 +231,28 @@
     },
 
     async wipeAll() {
-      await clearStore(STORE_MAIN);
-      await clearStore(STORE_BACKUP);
-      await clearStore(STORE_AUDIT);
+      try { await clearStore(STORE_MAIN); } catch (_) {}
+      try { await clearStore(STORE_BACKUP); } catch (_) {}
+      try { await clearStore(STORE_AUDIT); } catch (_) {}
       try { await clearStore(STORE_CLIENTS); } catch (_) {}
+      try {
+        const keys = [];
+        for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+        keys.forEach((k) => { if (k && k.indexOf('ashour') === 0) localStorage.removeItem(k); });
+      } catch (_) {}
       localStorage.removeItem(LS_KEY);
-      localStorage.removeItem(LS_CLIENTS_KEY);
-      localStorage.removeItem(LS_KEY + '_mini');
       localStorage.removeItem(LS_KEY + '_meta');
+      localStorage.removeItem(LS_KEY + '_mini');
+      localStorage.removeItem(LS_CLIENTS_KEY);
+      try { if (_db) { _db.close(); _db = null; } } catch (_) {}
+      await new Promise((resolve) => {
+        try {
+          const req = indexedDB.deleteDatabase(DB_NAME);
+          req.onsuccess = () => resolve(true);
+          req.onerror = () => resolve(false);
+          req.onblocked = () => resolve(false);
+        } catch (_) { resolve(false); }
+      });
     },
   };
 
