@@ -238,6 +238,7 @@
       localStorage.removeItem(LS_KEY);
       localStorage.removeItem(LS_CLIENTS_KEY);
       localStorage.removeItem(LS_KEY + '_mini');
+      localStorage.removeItem(LS_KEY + '_meta');
     },
   };
 
