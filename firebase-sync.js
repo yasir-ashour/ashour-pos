@@ -49,11 +49,17 @@ const FireSync = {
   _touched(item) {
     return Math.max(Number(item._localTs) || 0, Number(item.deletedAt) || 0, Number(item.ts) || 0);
   },
+  _round(n) {
+    const x = Number(n);
+    if (!Number.isFinite(x)) return 0;
+    return Math.round((x + Number.EPSILON) * 100) / 100;
+  },
   _cleanForCloud(item) {
     const c = JSON.parse(JSON.stringify(item));
     delete c._isDirty;
     delete c._mirroredAt;
     delete c._baseStock;
+    delete c._stockDelta;
     return c;
   },
   _fp(item) {
@@ -110,6 +116,37 @@ const FireSync = {
       }
       const key = String(remote.id);
       const local = map.get(key);
+      if (collectionName === 'products' && local && typeof local === 'object') {
+        const unsent = Number(local._stockDelta) || 0;
+        const localNewer = (Number(local._localTs) || 0) > (Number(remote._localTs) || 0);
+        const merged = localNewer ? { ...remote, ...local } : { ...local, ...remote };
+        if (local.isDeleted || remote.isDeleted) {
+          merged.isDeleted = true;
+          merged.deletedAt = remote.deletedAt || local.deletedAt || Date.now();
+        }
+        const remoteStock = Number(remote.stock);
+        const base = Number.isFinite(remoteStock) ? remoteStock : (Number(local.stock) || 0);
+        if (unsent) {
+          merged.stock = this._round(base + unsent);
+          merged._stockDelta = unsent;
+          merged._isDirty = true;
+          delete merged._mirroredAt;
+        } else {
+          merged.stock = base;
+          delete merged._stockDelta;
+          if (!(local.isDeleted && !remote.isDeleted)) {
+            delete merged._isDirty;
+            merged._mirroredAt = Math.max(Date.now(), this._touched(merged));
+          }
+        }
+        if (local.isDeleted && !remote.isDeleted) {
+          merged._isDirty = true;
+          merged._localTs = Date.now();
+          delete merged._mirroredAt;
+        }
+        map.set(key, this._normalizeProductPrices(merged));
+        return;
+      }
       if (!local || typeof local !== 'object') {
         const fresh = this._normalizeProductPrices({ ...remote });
         delete fresh._isDirty;
@@ -230,6 +267,8 @@ const FireSync = {
     });
 
     this._startSettingsListener(uid);
+    this._listenLooseLog(uid, 'auditLog', 500, true);
+    this._listenLooseLog(uid, 'stockLog', 1000, false);
     this.startPrintListener(uid);
   },
 
@@ -238,6 +277,64 @@ const FireSync = {
     this._unsubscribes = [];
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} this._unsubscribeSettings = null; }
     if (this._unsubscribePrint) { try { this._unsubscribePrint(); } catch (e) {} this._unsubscribePrint = null; }
+  },
+
+  _listenLooseLog(uid, colName, cap, newestFirst) {
+    if (!window.firebaseDB || !uid) return;
+    const db = window.firebaseDB;
+    const unsub = db.collection('users').doc(uid).collection(colName).onSnapshot((snap) => {
+      if (this._wiping || this._isRemoteUpdate || typeof state === 'undefined') return;
+      if (!Array.isArray(state[colName])) state[colName] = [];
+      let changed = false;
+      snap.docChanges().forEach((change) => {
+        if (change.doc.metadata.hasPendingWrites) return;
+        const data = change.doc.data() || {};
+        const id = data.id != null ? String(data.id) : change.doc.id;
+        const arr = state[colName];
+        const idx = arr.findIndex((x) => x && String(x.id) === id);
+        if (change.type === 'removed') {
+          if (idx > -1) { arr.splice(idx, 1); changed = true; }
+          return;
+        }
+        if (idx > -1 && arr[idx] && arr[idx]._isDirty) return;
+        const row = { ...data, id };
+        delete row._isDirty;
+        if (idx > -1) arr[idx] = row;
+        else arr.push(row);
+        changed = true;
+      });
+      if (!changed) return;
+      this._capLog(colName, cap, newestFirst);
+      if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
+    }, (err) => console.error('listen ' + colName, err));
+    this._unsubscribes.push(unsub);
+  },
+
+  _capLog(key, cap, newestFirst) {
+    if (!Array.isArray(state[key])) state[key] = [];
+    state[key].sort((a, b) => (Number(a && a.ts) || 0) - (Number(b && b.ts) || 0));
+    if (state[key].length > cap) state[key].splice(0, state[key].length - cap);
+    if (newestFirst) state[key].reverse();
+  },
+
+  _mergeLogBucket(key, remoteItems, cap, newestFirst) {
+    if (typeof state === 'undefined') return;
+    const map = new Map();
+    (Array.isArray(state[key]) ? state[key] : []).forEach((it) => {
+      if (it && it.id != null) map.set(String(it.id), it);
+    });
+    (Array.isArray(remoteItems) ? remoteItems : []).forEach((remote) => {
+      if (!remote) return;
+      const id = remote.id != null ? String(remote.id) : null;
+      if (!id) return;
+      const local = map.get(id);
+      if (local && local._isDirty) return;
+      const row = { ...remote, id };
+      delete row._isDirty;
+      map.set(id, row);
+    });
+    state[key] = Array.from(map.values());
+    this._capLog(key, cap, newestFirst);
   },
 
   _scheduleRemoteRefresh(notify) {
@@ -282,9 +379,7 @@ const FireSync = {
       pinHash: s.pinHash || '',
       pinSalt: s.pinSalt || '',
       pinLength: Number(s.pinLength) || 4,
-      pinChangedByUser: !!s.pinChangedByUser,
-      auditLog: Array.isArray(s.auditLog) ? s.auditLog.slice(0, 500) : [],
-      stockLog: Array.isArray(s.stockLog) ? s.stockLog.slice(-1000) : []
+      pinChangedByUser: !!s.pinChangedByUser
     };
   },
   _settingsFingerprint() {
@@ -303,9 +398,7 @@ const FireSync = {
       pinHash: r.pinHash || '',
       pinSalt: r.pinSalt || '',
       pinLength: Number(r.pinLength) || 4,
-      pinChangedByUser: !!r.pinChangedByUser,
-      auditLog: Array.isArray(r.auditLog) ? r.auditLog : [],
-      stockLog: Array.isArray(r.stockLog) ? r.stockLog : []
+      pinChangedByUser: !!r.pinChangedByUser
     };
   },
   _mergeAudit(a, b) {
@@ -383,6 +476,7 @@ const FireSync = {
     }
     if (Array.isArray(remote.auditLog)) state.auditLog = this._mergeAudit(state.auditLog, remote.auditLog);
     if (Array.isArray(remote.stockLog)) state.stockLog = this._mergeStock(state.stockLog, remote.stockLog);
+    if (typeof window.ensureLogIds === 'function') window.ensureLogIds();
     state.settingsUpdatedAt = remoteTs || state.settingsUpdatedAt || 0;
     if (typeof applyTheme === 'function') applyTheme(!!state.darkMode);
     if (typeof applyPrinterWidth === 'function') applyPrinterWidth(state.printerWidth);
@@ -532,6 +626,7 @@ const FireSync = {
     };
     await uploadList(clientsPending);
     await uploadList(pending);
+    await this._pushLooseLogs(data);
     await this._syncSettings(data);
 
     if (window.AshourDB && typeof AshourDB.save === 'function' && typeof state !== 'undefined') {
@@ -539,21 +634,91 @@ const FireSync = {
     }
   },
 
+  _productOnCloud(item) {
+    if (!item || item.id == null) return false;
+    if (typeof _cloudFp !== 'undefined' && _cloudFp && _cloudFp.has('products:' + item.id)) return true;
+    return !!item._mirroredAt;
+  },
+
+  _restoreParkedDelta(entry) {
+    if (!entry || !entry._sentDelta || entry._deltaRestored) return;
+    entry._deltaRestored = true;
+    const item = entry.item;
+    if (!item) return;
+    const back = this._round((Number(item._stockDelta) || 0) + entry._sentDelta);
+    if (back) item._stockDelta = back;
+    else delete item._stockDelta;
+    item._isDirty = true;
+  },
+
+  async _pushLooseLogs(data) {
+    if (!data || !this.currentUser || !window.firebaseDB || this._wiping) return;
+    const uid = this.currentUser.uid;
+    const db = window.firebaseDB;
+    const jobs = [];
+    ['auditLog', 'stockLog'].forEach((key) => {
+      (Array.isArray(data[key]) ? data[key] : []).forEach((item) => {
+        if (!item || item.id == null || !item._isDirty) return;
+        jobs.push({ col: key, item });
+      });
+    });
+    for (let i = 0; i < jobs.length; i += 200) {
+      if (this._wiping || this._wipingRemote) return;
+      await this._commitItemBatch(db, uid, jobs.slice(i, i + 200));
+    }
+  },
+
   async _commitItemBatch(db, uid, part) {
     if (!part.length || this._wiping || this._wipingRemote) return;
+    const FieldValue = (window.firebase && window.firebase.firestore && window.firebase.firestore.FieldValue)
+      ? window.firebase.firestore.FieldValue
+      : null;
+
     part.forEach((entry) => {
-      entry.sent = JSON.stringify(this._cleanForCloud(entry.item));
+      if (entry._prepared) return;
+      entry._prepared = true;
+      const clean = this._cleanForCloud(entry.item);
+      entry._sentDelta = 0;
+      entry._useIncrement = false;
+      entry._omitStock = false;
+      if (entry.col === 'products') {
+        const delta = this._round(entry.item._stockDelta);
+        const onCloud = this._productOnCloud(entry.item);
+        if (onCloud) {
+          delete clean.stock;
+          entry._omitStock = true;
+          if (delta && FieldValue) {
+            entry._sentDelta = delta;
+            entry._useIncrement = true;
+            const left = this._round((Number(entry.item._stockDelta) || 0) - delta);
+            if (left) entry.item._stockDelta = left;
+            else delete entry.item._stockDelta;
+          }
+        } else if (delta) {
+          entry._sentDelta = delta;
+          delete entry.item._stockDelta;
+        }
+      }
+      entry._payload = clean;
+      entry.sent = JSON.stringify(clean);
     });
+
     const batch = db.batch();
     part.forEach((entry) => {
-      const clean = JSON.parse(entry.sent);
       const ref = db.collection('users').doc(uid).collection(entry.col).doc(String(entry.item.id));
-      batch.set(ref, clean);
+      if (entry._useIncrement && FieldValue) {
+        batch.set(ref, { ...entry._payload, stock: FieldValue.increment(entry._sentDelta) }, { merge: true });
+      } else if (entry._omitStock) {
+        batch.set(ref, entry._payload, { merge: true });
+      } else {
+        batch.set(ref, entry._payload);
+      }
     });
     try {
       await batch.commit();
     } catch (e) {
       if (part.length === 1) {
+        this._restoreParkedDelta(part[0]);
         console.error('تخطّي وثيقة لم تُرفع', part[0].col, part[0].item && part[0].item.id, e);
         this._lastError = 'تعذر رفع بعض السجلات';
         return;
@@ -565,7 +730,12 @@ const FireSync = {
     }
     const now = Date.now();
     part.forEach((entry) => {
-      if (JSON.stringify(this._cleanForCloud(entry.item)) !== entry.sent) return;
+      const current = this._cleanForCloud(entry.item);
+      if (entry._omitStock || entry._useIncrement) delete current.stock;
+      if (JSON.stringify(current) !== entry.sent) {
+        entry.item._isDirty = true;
+        return;
+      }
       entry.item._mirroredAt = now;
       delete entry.item._isDirty;
       if (typeof _cloudFp !== 'undefined' && typeof itemCloudFingerprint === 'function') {
@@ -584,6 +754,18 @@ const FireSync = {
     }, d);
   },
 
+  _pendingUploadCount() {
+    if (typeof state === 'undefined' || !state) return 0;
+    let n = 0;
+    const bump = (arr) => {
+      (Array.isArray(arr) ? arr : []).forEach((it) => { if (it && it._isDirty) n += 1; });
+    };
+    this._syncCollections.forEach((k) => bump(state[k]));
+    bump(state.auditLog);
+    bump(state.stockLog);
+    return n;
+  },
+
   _updateLoginUI(user) {
     const isOnline = navigator.onLine;
     const btn = document.getElementById('settingsGoogleBtn');
@@ -592,9 +774,10 @@ const FireSync = {
     const emailEl = document.getElementById('settingsSyncEmail');
     const headerStatus = document.getElementById('syncStatus');
     const err = this._lastError ? String(this._lastError).slice(0, 140) : '';
+    const pendingCount = this._pendingUploadCount();
 
     if (!isOnline) {
-      if (headerStatus) headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين (محلي 100%)`;
+      if (headerStatus) headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين (${pendingCount} معلق)`;
     }
 
     if (user) {
@@ -612,13 +795,11 @@ const FireSync = {
       }
       if (emailEl) emailEl.textContent = err ? err : (user.email || '');
       if (headerStatus && isOnline) {
-        headerStatus.innerHTML = this._isSyncing
-          ? `<i class="fa-solid fa-rotate fa-spin text-sky-300"></i> جاري المزامنة...`
-          : (this._hasPendingUpload
-            ? `<i class="fa-solid fa-clock text-amber-300"></i> بانتظار الإرسال`
-            : (err
-              ? `<i class="fa-solid fa-triangle-exclamation text-rose-300"></i> خطأ مزامنة`
-              : `<i class="fa-solid fa-cloud text-emerald-300"></i> متزامن`));
+        headerStatus.innerHTML = (this._isSyncing || pendingCount > 0)
+          ? `<i class="fa-solid fa-cloud-arrow-up text-sky-300"></i> جاري الرفع (${pendingCount})`
+          : (err
+            ? `<i class="fa-solid fa-triangle-exclamation text-rose-300"></i> خطأ مزامنة`
+            : `<i class="fa-solid fa-circle-check text-emerald-300"></i> محفوظ ومتزامن`);
       }
     } else {
       if (text) text.textContent = 'تسجيل الدخول بـ Google';
@@ -756,8 +937,10 @@ const FireSync = {
 
     try {
       const base = window.firebaseDB.collection('users').doc(uid);
-      const [settingsDoc, ...snaps] = await Promise.all([
+      const [settingsDoc, auditSnap, stockSnap, ...snaps] = await Promise.all([
         this._settingsRef(uid).get(),
+        base.collection('auditLog').get(),
+        base.collection('stockLog').get(),
         ...this._syncCollections.map((col) => base.collection(col).get())
       ]);
 
@@ -791,6 +974,9 @@ const FireSync = {
       });
       this._applyTombstones();
       this._ensureCashClient();
+      if (auditSnap && !auditSnap.empty) this._mergeLogBucket('auditLog', auditSnap.docs.map((d) => d.data()), 500, true);
+      if (stockSnap && !stockSnap.empty) this._mergeLogBucket('stockLog', stockSnap.docs.map((d) => d.data()), 1000, false);
+      if (typeof window.ensureLogIds === 'function') window.ensureLogIds();
 
       let settingsApplied = false;
       if (remoteSettings) {
