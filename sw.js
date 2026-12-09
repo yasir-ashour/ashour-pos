@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ashour-pos-v45'; // مزامنة الحذف والإعدادات + زر التصفير الشامل
+const CACHE_NAME = 'ashour-pos-v46'; // درع المخزون + أرشيف محلي + واجهة الزبائن والتقارير
 const ASSETS = [
   './', './index.html', './app.js', './db.js', './firebase-sync.js', './updates.js', './manifest.json',
   './tailwind.js', './sweetalert2.js', './fontawesome.css', './logo.png'
