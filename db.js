@@ -1,7 +1,7 @@
 (function (global) {
   'use strict';
-  const DB_NAME = 'ashour_pos_db', DB_VERSION = 4; // رفعنا الإصدار لـ 4 لتقوية الزبائن
-  const STORE_MAIN = 'main', STORE_BACKUP = 'backup', STORE_AUDIT = 'audit', STORE_CLIENTS = 'clients_snap';
+  const DB_NAME = 'ashour_pos_db', DB_VERSION = 5; // 5: أرشيف محلي للفواتير لا يُمسح مع الحالة اليومية
+  const STORE_MAIN = 'main', STORE_BACKUP = 'backup', STORE_AUDIT = 'audit', STORE_CLIENTS = 'clients_snap', STORE_ARCHIVE = 'archive';
   const LS_KEY = 'ashour_pos_db_v12';
   const LS_CLIENTS_KEY = 'ashour_pos_clients_instant_v1'; // تخزين لحظي مخصص للزبائن
   let _db = null;
@@ -17,6 +17,7 @@
         if (!db.objectStoreNames.contains(STORE_AUDIT)) db.createObjectStore(STORE_AUDIT, { autoIncrement: true });
         // تخزين لحظي مخصص للزبائن داخل IndexedDB
         if (!db.objectStoreNames.contains(STORE_CLIENTS)) db.createObjectStore(STORE_CLIENTS);
+        if (!db.objectStoreNames.contains(STORE_ARCHIVE)) db.createObjectStore(STORE_ARCHIVE, { keyPath: 'id' });
       };
       req.onsuccess = (ev) => { _db = ev.target.result; _db.onclose = () => { _db = null; }; resolve(_db); };
       req.onerror = (ev) => reject(ev.target.error);
@@ -230,11 +231,40 @@
       } catch (_) {}
     },
 
+    async saveToArchive(store, data) {
+      if (!data || data.id == null) return false;
+      try {
+        const db = await openDB();
+        const row = { id: String(store) + ':' + String(data.id), type: store, ts: Date.now(), data: deepClone(data) };
+        await new Promise((res, rej) => {
+          const tx = db.transaction(STORE_ARCHIVE, 'readwrite');
+          tx.objectStore(STORE_ARCHIVE).put(row);
+          tx.oncomplete = () => res(true);
+          tx.onerror = (e) => rej(e.target.error);
+        });
+        return true;
+      } catch (_) { return false; }
+    },
+
+    async loadArchive(type) {
+      try {
+        const db = await openDB();
+        const all = await new Promise((res, rej) => {
+          const tx = db.transaction(STORE_ARCHIVE, 'readonly');
+          const r = tx.objectStore(STORE_ARCHIVE).getAll();
+          r.onsuccess = () => res(r.result || []);
+          r.onerror = (e) => rej(e.target.error);
+        });
+        return (all || []).filter((x) => x && (!type || x.type === type)).map((x) => x.data);
+      } catch (_) { return []; }
+    },
+
     async wipeAll() {
       try { await clearStore(STORE_MAIN); } catch (_) {}
       try { await clearStore(STORE_BACKUP); } catch (_) {}
       try { await clearStore(STORE_AUDIT); } catch (_) {}
       try { await clearStore(STORE_CLIENTS); } catch (_) {}
+      try { await clearStore(STORE_ARCHIVE); } catch (_) {}
       try {
         const keys = [];
         for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
