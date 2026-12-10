@@ -149,7 +149,7 @@ function defaultState() {
     companies: [], purchases: [], companyPayments: [], personDebts: [], orders: [], dailyCloses: [],
     heldInvoices: [], stockLog: [], tombstones: [], cloudEpoch: 0,
     auditLog: [{ ts: Date.now(), date: nowStr(), type: 'النظام', details: 'بدء تشغيل النظام', status: 'مكتمل' }],
-    invoiceCounter: 1000, cart: [],
+    invoiceCounter: 2800, cart: [],
     selectedPosCategory: 'الكل', posPriceOverride: null,
     currentLedgerClientId: null, currentReceiptInv: null, activeCompanyId: null,
     customPricesEditing: null,
@@ -228,7 +228,7 @@ async function loadFromStorage() {
   state.clients.forEach(c => { if (!c.customPrices || typeof c.customPrices !== 'object') c.customPrices = {}; if (typeof c.creditLimit === 'undefined') c.creditLimit = 0; });
   state.products.forEach(p => { if (p.stock == null || !Number.isFinite(Number(p.stock))) p.stock = 0; if (p.lowStockThreshold == null) p.lowStockThreshold = 10; });
   ensureLogIds();
-  if (!state.invoiceCounter) state.invoiceCounter = 1000;
+  if (!Number(state.invoiceCounter) || Number(state.invoiceCounter) < 2800) state.invoiceCounter = 2800;
   if (!Number.isFinite(Number(state.cloudEpoch))) state.cloudEpoch = 0;
   if (!toNum(state.exchangeRate) || toNum(state.exchangeRate) <= 0) state.exchangeRate = 15000;
   if (!state.printerWidth) state.printerWidth = 80;
@@ -426,7 +426,10 @@ window.closeMobileMenu = closeMobileMenu;
 
 function closeAllDropdowns() { document.querySelectorAll('.dropdown-panel').forEach(el => el.classList.add('hidden')); }
 function toggleDropdown(id) { const t = $(id); if (!t) return; const wasHidden = t.classList.contains('hidden'); closeAllDropdowns(); if (wasHidden) t.classList.remove('hidden'); }
-document.addEventListener('click', (e) => { if (!e.target.closest('.relative')) closeAllDropdowns(); });
+document.addEventListener('click', (e) => {
+  if (e.target.closest('.relative') || e.target.closest('#posClientSearch') || e.target.closest('#clientDropdownList')) return;
+  closeAllDropdowns();
+});
 
 function switchTab(tabId) {
   closeAllDropdowns();
@@ -781,22 +784,31 @@ function updatePosPriceUI() {
 }
 
 function populatePosClients() {
-  const filter = ($('posClientSearch')?.value || '').trim();
-  const list = state.clients.filter(c => !filter || normalizeArabic(c.name).includes(normalizeArabic(filter)) || (c.phone||'').includes(filter));
+  const raw = ($('posClientSearch')?.value || '').trim();
+  const filter = normalizeArabic(raw);
   const dd = $('clientDropdownList'); if (!dd) return;
+  let list = (state.clients || []).filter((c) => c && !c.isDeleted);
+  if (filter) {
+    list = list.filter((c) => c.id !== 'c1' && (normalizeArabic(c.name).includes(filter) || String(c.phone || '').includes(raw)));
+  }
   dd.innerHTML = list.map(c => {
     const cCount = c.customPrices ? Object.values(c.customPrices).filter(v => toNum(v) > 0).length : 0;
-    return `<div data-cid="${esc(c.id)}" class="pos-client-opt p-2.5 hover:bg-emerald-50 cursor-pointer text-xs font-bold flex justify-between items-center num-tabular">
+    return `<button type="button" data-cid="${esc(c.id)}" class="pos-client-opt w-full text-right p-2.5 hover:bg-emerald-50 cursor-pointer text-xs font-bold flex justify-between items-center num-tabular border-b border-slate-100 last:border-0">
       <span>${esc(c.name)} ${cCount > 0 ? `<span class="text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded mr-1">${cCount} خاص</span>` : ''}</span>
-      <span class="text-[11px] text-slate-500">دين: ${fmtCur(getClientDebt(c.id))}</span></div>`;
-  }).join('') || `<div class="p-3 text-center text-xs text-slate-400 font-bold">لا يوجد زبائن</div>`;
+      <span class="text-[11px] text-slate-500">${esc(c.phone || '')} · دين ${fmtCur(getClientDebt(c.id))}</span></button>`;
+  }).join('') || `<div class="p-3 text-center text-xs text-slate-400 font-bold">لا يوجد زبون مطابق</div>`;
   dd.querySelectorAll('.pos-client-opt').forEach(el => el.addEventListener('click', () => selectClientById(el.dataset.cid)));
+  const typing = document.activeElement === $('posClientSearch') || !!filter;
+  if (typing) dd.classList.remove('hidden');
 }
+function selectPosClient(id) { selectClientById(id); }
+window.selectPosClient = selectPosClient;
 function selectClientById(id, silent = false) {
   const c = state.clients.find(x => x.id === id) || state.clients[0]; if (!c) return;
   $('posClientSelect').value = c.id;
   $('selectedClientText').textContent = c.name;
   $('clientDropdownList').classList.add('hidden');
+  if ($('posClientSearch')) $('posClientSearch').value = '';
   state.posPriceOverride = null;
   onPosClientChange(silent);
 }
@@ -1138,7 +1150,7 @@ function renderCart(animateLast = false) {
       const info = getCartItemInfo(item); if (!info) return '';
       const isNew = info.key === window.lastEditedItemId || (idx === state.cart.length - 1 && animateLast && !window.lastEditedItemId);
       const priceClass = info.hasCustomEdit ? 'text-purple-700 font-bold' : 'text-slate-500';
-      return `<div class="py-2 flex items-center justify-between gap-2 num-tabular ${isNew ? 'cart-item-new bg-emerald-100' : ''}">
+      return `<div data-cart-key="${esc(info.key)}" class="cart-item-row relative py-2 flex items-center justify-between gap-2 num-tabular rounded-lg ${isNew ? 'cart-item-new bg-emerald-50' : ''}">
         <div class="flex-grow min-w-0">
           <h5 class="font-bold text-sm text-slate-800 truncate">${esc(info.name)} ${info.isCustom ? '<span class="text-[10px] bg-purple-100 text-purple-800 px-1 rounded">خاص</span>' : ''}</h5>
           <div class="flex items-center gap-1">
@@ -1167,7 +1179,29 @@ function renderCart(animateLast = false) {
   if ($('posPaidAmount')) $('posPaidAmount').placeholder = state.displayCurrency === 'USD' ? `الإجمالي: $${sypToUsd(total).toFixed(2)}` : `الإجمالي: ${fmt(total)} ل.س.ج`;
   updatePaymentSummaryPreview();
   updatePosClientDebt();
+  verifyCartItem();
 }
+
+function verifyCartItem() {
+  const query = normalizeArabic(($('cartVerifySearch')?.value || '').trim());
+  document.querySelectorAll('.cart-item-row').forEach((el) => {
+    el.classList.remove('bg-emerald-100', 'border-emerald-500', 'border-2');
+    el.querySelectorAll('.check-mark').forEach((mark) => mark.remove());
+  });
+  if (!query) return;
+  let first = null;
+  state.cart.forEach((item) => {
+    const info = getCartItemInfo(item);
+    if (!info || !normalizeArabic(info.name).includes(query)) return;
+    const el = document.querySelector(`[data-cart-key="${CSS.escape(String(info.key))}"]`);
+    if (!el) return;
+    el.classList.add('bg-emerald-100', 'border-emerald-500', 'border-2');
+    el.insertAdjacentHTML('afterbegin', '<span class="check-mark absolute top-1 left-1 text-emerald-600"><i class="fa-solid fa-circle-check"></i></span>');
+    if (!first) first = el;
+  });
+  if (first && first.scrollIntoView) first.scrollIntoView({ block: 'nearest' });
+}
+window.verifyCartItem = verifyCartItem;
 
 function setPaidExact() { $('posPaidAmount').value = ''; updatePaymentSummaryPreview(); }
 function setCreditMode() { $('posPaidAmount').value = 0; updatePaymentSummaryPreview(); }
@@ -1392,15 +1426,19 @@ function updatePaymentSummaryPreview() {
 window.updatePaymentSummaryPreview = updatePaymentSummaryPreview;
 
 function nextInvoiceNumber() {
-  let deviceId = '';
-  try { deviceId = localStorage.getItem('ashour_device_id') || ''; } catch (_) { deviceId = ''; }
-  if (!/^\d{3}$/.test(deviceId)) {
-    deviceId = Math.floor(Math.random() * 999).toString().padStart(3, '0');
-    try { localStorage.setItem('ashour_device_id', deviceId); } catch (_) {}
-  }
-  const used = new Set((state.invoices || []).map((i) => String(i.id)));
-  let id = `INV-${deviceId}-${Date.now().toString().slice(-6)}`;
-  if (used.has(id)) id += '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
+  let counter = Number(state.invoiceCounter) || 0;
+  (state.invoices || []).forEach((inv) => {
+    const match = String(inv && inv.id || '').match(/^AS-(\d+)$/i);
+    if (match) counter = Math.max(counter, Number(match[1]));
+  });
+  if (counter < 2800) counter = 2800;
+  const used = new Set((state.invoices || []).map((inv) => String(inv.id)));
+  let id = '';
+  do {
+    counter += 1;
+    id = `AS-${String(counter).padStart(4, '0')}`;
+  } while (used.has(id));
+  state.invoiceCounter = counter;
   return id;
 }
 
@@ -2514,7 +2552,7 @@ function renderClientLedger(clientId) {
   }
   const rows = [];
   if (toNum(c.openingDebt) !== 0) { const od = toNum(c.openingDebt); rows.push({ ts: 0, date: 'افتتاحي', details: 'رصيد افتتاحي', debit: od>0?od:0, credit: od<0?-od:0, canDelete: false }); }
-  invs.forEach(i => rows.push({ ts: i.ts, date: i.date, details: `فاتورة ${i.id} (${i.items.length} صنف) — إجمالي ${fmtCur(i.total)}، مدفوع ${fmtCur(i.paid)}`, debit: toNum(i.remaining), credit: 0, canDelete: false }));
+  invs.forEach(i => rows.push({ ts: i.ts, date: i.date, details: `فاتورة ${i.id} (${i.items.length} صنف) — إجمالي ${fmtCur(i.total)}، مدفوع ${fmtCur(i.paid)}`, debit: toNum(i.remaining), credit: 0, canDelete: false, invoiceId: i.id }));
   dSales.forEach(s => rows.push({ ts: s.ts, date: s.date, details: `بيع سريع: ${s.name} (${s.qty}) — إجمالي ${fmtCur(s.total)}، مدفوع ${fmtCur(s.paid)}`, debit: toNum(s.remaining), credit: 0, canDelete: false }));
   pays.forEach(p => rows.push({ ts: p.ts, date: p.date, details: `تسديد: ${p.notes||''}`, debit: 0, credit: toNum(p.amount), canDelete: true, payId: p.id }));
   rets.forEach(r => rows.push({ ts: r.ts, date: r.date, details: `مرتجع: ${r.productName} (${r.qty})`, debit: 0, credit: toNum(r.amount), canDelete: false }));
@@ -2524,7 +2562,7 @@ function renderClientLedger(clientId) {
     <td class="p-3 text-slate-700">${esc(r.details)}</td>
     <td class="p-3 text-rose-600 font-bold">${r.debit>0?fmtCur(r.debit):'-'}</td>
     <td class="p-3 text-emerald-700 font-bold">${r.credit>0?fmtCur(r.credit):'-'}</td>
-    <td class="p-3 text-center">${r.canDelete?`<button onclick="deletePayment('${esc(r.payId)}')" class="text-rose-500 hover:text-rose-700 text-xs font-bold"><i class="fa-solid fa-trash"></i></button>`:'-'}</td>
+    <td class="p-3 text-center whitespace-nowrap">${r.invoiceId ? `<button type="button" onclick="returnInvoiceToCart('${esc(r.invoiceId)}')" class="text-amber-600 hover:text-amber-800 mx-1" title="تعديل الفاتورة"><i class="fa-solid fa-pen-to-square"></i></button>` : ''}${r.canDelete ? `<button type="button" onclick="deletePayment('${esc(r.payId)}')" class="text-rose-500 hover:text-rose-700 text-xs font-bold"><i class="fa-solid fa-trash"></i></button>` : (!r.invoiceId ? '-' : '')}</td>
   </tr>`).join('') || `<tr><td colspan="5" class="p-6 text-center text-slate-400">لا توجد حركات</td></tr>`;
 }
 
