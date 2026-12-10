@@ -490,7 +490,7 @@ tailwind.config = {
               <button type="button" onclick="openCustomPricesModal($('posClientSelect').value || 'c1')" class="text-[10px] bg-purple-600 text-white hover:bg-purple-700 px-2 py-1 rounded-lg font-bold flex items-center gap-1"><i class="fa-solid fa-sliders"></i> أسعار خاصة</button>
             </div>
           </div>
-          <input type="text" id="posClientSearch" oninput="debouncedPopulatePosClients()" placeholder="فلترة..." class="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-xs font-semibold mb-1">
+          <input type="text" id="posClientSearch" oninput="populatePosClients()" onfocus="populatePosClients()" placeholder="ابحث باسم الزبون أو هاتفه..." class="w-full bg-white border border-slate-300 rounded-lg p-1.5 text-xs font-semibold mb-1">
           <div class="relative z-40">
             <button type="button" onclick="toggleClientDropdown()" id="selectedClientBtn" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-bold text-right flex justify-between items-center">
               <span id="selectedClientText">اختر الزبون</span>
@@ -506,6 +506,12 @@ tailwind.config = {
           </div>
         </div>
 
+        <div class="p-2 bg-white border-b border-slate-200">
+          <div class="relative">
+            <input type="text" id="cartVerifySearch" oninput="verifyCartItem()" placeholder="ابحث هنا للتأكد من وجود منتج في السلة..." class="w-full bg-slate-50 border border-slate-300 rounded-lg py-1.5 pr-8 pl-2 text-xs font-bold focus:outline-none focus:border-emerald-500">
+            <i class="fa-solid fa-magnifying-glass absolute right-2.5 top-2 text-slate-400 text-xs"></i>
+          </div>
+        </div>
         <div id="cartItemsList" class="flex-grow overflow-y-auto p-2 divide-y divide-slate-100 min-h-[130px] max-h-[45vh]"></div>
 
         <div class="p-1.5 bg-slate-100 border-t border-slate-200 flex items-center justify-around gap-0.5 text-[11px] font-bold overflow-x-auto num-tabular">
@@ -1363,10 +1369,10 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="firebase-sync.js?v=63"></script>
-<script src="db.js?v=63"></script>
-<script src="app.js?v=63"></script>
-<script src="updates.js?v=63"></script>
+<script src="firebase-sync.js?v=64"></script>
+<script src="db.js?v=64"></script>
+<script src="app.js?v=64"></script>
+<script src="updates.js?v=64"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
