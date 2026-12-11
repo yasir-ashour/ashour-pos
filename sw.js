@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ashour-pos-v47'; // درع المخزون + أرشيف محلي + واجهة الزبائن والتقارير
+const CACHE_NAME = 'ashour-pos-v48'; // درع المخزون + أرشيف محلي + واجهة الزبائن والتقارير
 const ASSETS = [
   './', './index.html', './app.js', './db.js', './firebase-sync.js', './updates.js', './manifest.json',
   './tailwind.js', './sweetalert2.js', './fontawesome.css', './logo.png'
