@@ -230,8 +230,23 @@ tailwind.config = {
   #posProductsGrid > div { min-height: 96px; }
 
   .pos-v2-cart { display: flex; flex-direction: column; background: white; border-radius: 1rem; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+  .qty-btn { display: inline-flex; align-items: center; justify-content: center; }
+  .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
   @media (max-width: 1024px) {
-    .pos-v2-cart { position: sticky; bottom: 0; z-index: 20; box-shadow: 0 -4px 12px rgba(0,0,0,0.12); }
+    body { padding-bottom: 64px; }
+    .qty-btn { min-width: 44px !important; min-height: 44px !important; font-size: 1.2rem; }
+    .pos-v2-cart {
+      position: fixed; left: 0; right: 0; bottom: 60px; z-index: 40; width: 100%;
+      max-height: 78vh; border-radius: 1rem 1rem 0 0;
+      transform: translateY(calc(100% - 48px));
+      transition: transform 0.3s ease;
+      box-shadow: 0 -8px 24px rgba(0,0,0,0.18);
+    }
+    .pos-v2-cart.cart-open { transform: translateY(0); }
+    .pos-cart-footer {
+      position: sticky; bottom: 0; z-index: 5; background: #fff;
+      box-shadow: 0 -4px 6px -1px rgba(0,0,0,0.1);
+    }
   }
   @media (min-width: 1025px) { .pos-v2-cart { max-height: calc(100vh - 105px); } @supports (height: 100dvh) { .pos-v2-cart { max-height: calc(100dvh - 105px); } } }
 
@@ -475,10 +490,11 @@ tailwind.config = {
       <!-- يسار: السلة -->
       <div class="pos-v2-cart">
         <div class="p-2.5 bg-ashour text-white border-b border-ashour-dark flex justify-between items-center rounded-t-2xl">
-          <div class="flex items-center gap-2">
+          <button type="button" onclick="toggleMobileCart()" class="flex items-center gap-2 text-right min-h-0">
             <h3 class="font-bold text-sm flex items-center gap-1.5"><i class="fa-solid fa-cart-shopping text-ashour-gold"></i> الفاتورة</h3>
             <span id="posInvoicePriceBadge" class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/25 text-white border border-white/20">تجزئة</span>
-          </div>
+            <span class="text-[10px] bg-white/15 px-2 py-0.5 rounded-full lg:hidden">عرض السلة</span>
+          </button>
           <button onclick="clearCart()" class="text-xs bg-rose-500/90 hover:bg-rose-600 text-white px-2.5 py-1 rounded-lg font-bold">إلغاء</button>
         </div>
 
@@ -524,7 +540,7 @@ tailwind.config = {
           <button onclick="addQtyToLast(50)" class="bg-white border px-2 py-1 rounded hover:bg-ashour hover:text-white">50</button>
         </div>
 
-        <div class="p-2.5 bg-slate-50 border-t border-slate-200 space-y-1.5 num-tabular rounded-b-2xl">
+        <div class="pos-cart-footer p-2.5 bg-slate-50 border-t border-slate-200 space-y-1.5 num-tabular rounded-b-2xl">
           <div class="flex justify-between items-center text-xs font-bold text-slate-600">
             <span>المجموع:</span><span id="cartSubtotal">0 ل.س.ج</span>
           </div>
@@ -558,6 +574,9 @@ tailwind.config = {
               <button id="checkoutSaveOnlyBtn" type="button" onclick="checkoutPOS(false)" class="bg-slate-700 hover:bg-slate-800 disabled:opacity-60 text-white font-bold py-3 rounded-xl shadow-md transition text-sm"><i class="fa-solid fa-floppy-disk"></i> حفظ فقط</button>
               <button id="checkoutSaveBtn" type="button" onclick="checkoutPOS(true)" class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold py-3 rounded-xl shadow-md transition text-sm"><i class="fa-solid fa-print"></i> حفظ وطباعة</button>
             </div>
+            <button type="button" onclick="holdCurrentInvoice()" class="bg-amber-500 hover:bg-amber-600 text-white font-bold py-3 rounded-xl shadow-md transition text-sm flex items-center justify-center gap-2 w-full">
+              <i class="fa-solid fa-pause-circle"></i> تعليق الفاتورة (F10)
+            </button>
           </div>
         </div>
       </div>
@@ -596,7 +615,7 @@ tailwind.config = {
         <thead class="bg-ashour text-white font-bold"><tr><th class="p-3">الرقم</th><th class="p-3">التاريخ</th><th class="p-3">الزبون</th><th class="p-3">الإجمالي</th><th class="p-3">المدفوع</th><th class="p-3">المتبقي*</th><th class="p-3">الربح</th><th class="p-3">الحالة</th><th class="p-3 text-center">إجراءات</th></tr></thead>
         <tbody id="invoicesTableBody" class="divide-y divide-slate-100 font-semibold"></tbody>
       </table>
-      <p class="text-[10px] text-slate-500 p-2 bg-slate-50 border-t">* المتبقي = لحظة البيع. الدين الحالي في كشف الزبون.</p>
+      <p class="text-[10px] text-slate-500 p-2 bg-slate-50 border-t">* المتبقي = بعد خصم الدفعات المسددة لاحقاً.</p>
     </div>
   </div>
 
@@ -1314,7 +1333,7 @@ tailwind.config = {
       <tbody class="divide-y divide-slate-100 font-bold">
         <tr><td class="p-2"><span class="kbd-hint">F2</span></td><td class="p-2">التركيز على الباركود</td></tr>
         <tr><td class="p-2"><span class="kbd-hint">Enter</span> (داخل الحقل)</td><td class="p-2">إضافة المنتج</td></tr>
-        <tr><td class="p-2"><span class="kbd-hint">12*الكود</span> + Enter</td><td class="p-2">إضافة 12 حبة</td></tr>
+        <tr><td class="p-2"><span class="kbd-hint">الكود*12</span> + Enter</td><td class="p-2">إضافة 12 حبة، مثال 12345*5</td></tr>
         <tr><td class="p-2"><span class="kbd-hint">+</span> / <span class="kbd-hint">-</span></td><td class="p-2">زيادة/إنقاص آخر صنف</td></tr>
         <tr><td class="p-2"><span class="kbd-hint">Delete</span></td><td class="p-2">حذف آخر سطر في السلة</td></tr>
         <tr><td class="p-2"><span class="kbd-hint" style="background:#059669;color:#fff;border-color:#059669;">F8</span></td><td class="p-2">نقدي كامل + حفظ + طباعة</td></tr>
@@ -1369,10 +1388,10 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="firebase-sync.js?v=64"></script>
-<script src="db.js?v=64"></script>
-<script src="app.js?v=64"></script>
-<script src="updates.js?v=64"></script>
+<script src="firebase-sync.js?v=65"></script>
+<script src="db.js?v=65"></script>
+<script src="app.js?v=65"></script>
+<script src="updates.js?v=65"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
@@ -1391,6 +1410,14 @@ tailwind.config = {
     }
   });
 </script>
+
+<nav class="md:hidden fixed bottom-0 left-0 w-full bg-white border-t border-slate-200 flex justify-around items-center z-50 pb-safe">
+  <button type="button" onclick="switchTab('pos')" class="flex flex-col items-center p-2 text-ashour min-h-0"><i class="fa-solid fa-cash-register text-lg"></i><span class="text-[10px] font-bold mt-1">الكاشير</span></button>
+  <button type="button" onclick="switchTab('pos'); toggleMobileCart(true)" class="flex flex-col items-center p-2 text-slate-500 min-h-0"><i class="fa-solid fa-cart-shopping text-lg"></i><span class="text-[10px] font-bold mt-1">السلة</span></button>
+  <button type="button" onclick="switchTab('invoices')" class="flex flex-col items-center p-2 text-slate-500 min-h-0"><i class="fa-solid fa-file-invoice text-lg"></i><span class="text-[10px] font-bold mt-1">المبيعات</span></button>
+  <button type="button" onclick="switchTab('clients')" class="flex flex-col items-center p-2 text-slate-500 min-h-0"><i class="fa-solid fa-users text-lg"></i><span class="text-[10px] font-bold mt-1">الزبائن</span></button>
+  <button type="button" onclick="openMobileMenu()" class="flex flex-col items-center p-2 text-slate-500 min-h-0"><i class="fa-solid fa-bars text-lg"></i><span class="text-[10px] font-bold mt-1">المزيد</span></button>
+</nav>
 
 </body>
 </html>
