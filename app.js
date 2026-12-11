@@ -956,7 +956,7 @@ function splitBarcodes(v) {
 async function handleQuickEntry(ev) {
   if (ev.key !== 'Enter') return;
   const input = ev.target; const val = input.value.trim();
-  const fromScanner = !!(ev && ev.isScanner) || _qeBurst >= 6;
+  const fromScanner = !!(ev && (ev.isScanner || ev.isCamera)) || _qeBurst >= 6;
   _qeBurst = 0;
   if (!val) return;
   let code = val, qty = 1, explicitQty = false;
@@ -1161,9 +1161,9 @@ function renderCart(animateLast = false) {
           </div>
         </div>
         <div class="flex items-center gap-1">
-          <button onclick="updateCartQty('${esc(info.key)}', -1)" class="w-8 h-8 bg-slate-200 hover:bg-rose-500 hover:text-white rounded-lg text-lg leading-none font-bold">−</button>
+          <button onclick="updateCartQty('${esc(info.key)}', -1)" class="qty-btn w-8 h-8 bg-slate-200 hover:bg-rose-500 hover:text-white rounded-lg text-lg leading-none font-bold">−</button>
           <input type="number" min="0" step="any" value="${item.qty}" onchange="setCartItemQtyDirect('${esc(info.key)}', this.value)" class="w-12 text-center bg-slate-50 border border-slate-300 rounded text-sm font-bold py-1">
-          <button onclick="updateCartQty('${esc(info.key)}', 1)" class="w-8 h-8 bg-slate-200 hover:bg-ashour hover:text-white rounded-lg text-lg leading-none font-bold">+</button>
+          <button onclick="updateCartQty('${esc(info.key)}', 1)" class="qty-btn w-8 h-8 bg-slate-200 hover:bg-ashour hover:text-white rounded-lg text-lg leading-none font-bold">+</button>
         </div>
         <div class="text-left font-bold text-xs text-ashour min-w-[80px]">${fmtCur(calcLineTotal(info.unitPrice, item.qty))}</div>
       </div>`;
@@ -1601,6 +1601,7 @@ async function checkoutPOS(shouldPrint = true) {
     }
     clearCart();
     renderAll();
+    setTimeout(() => { const barcodeInput = document.getElementById('quickEntryInput'); if (barcodeInput) barcodeInput.focus(); }, 500);
   } catch (e) {
     console.error('checkout error:', e);
     warn('خطأ', 'حدث خطأ أثناء الحفظ: ' + (e.message || ''), 'error');
@@ -1879,15 +1880,42 @@ async function saveDirectSale() {
   if (remaining > 0 && (!client || client.id === 'c1')) return warn('اختيار الزبون مطلوب', 'اختر زبوناً للتسجيل الآجل.', 'warning');
 
   const saleId = 'QS-' + Date.now();
-  const newSale = { id: saleId, ts: Date.now(), date: nowStr(), name, price: itemPrice, qty, total, cost, profit, matchedProductId: matched ? matched.id : null, clientId: client.id, clientName: client.name, paid: paidRecorded, remaining, exchangeRate: getRate() };
-  state.directSales.push(newSale);
+  const invId = nextInvoiceNumber();
+  const isQuick = !matched;
+  const stockTouches = [];
+  if (matched) {
+    const touch = applyProductStockDelta(matched, -qty, 'sale', invId);
+    if (touch) stockTouches.push(touch);
+  }
+  const invoice = {
+    id: invId,
+    ts: Date.now(),
+    date: nowStr(),
+    clientId: client.id,
+    clientName: client.name,
+    priceMode: client.type === 'wholesale' ? 'جملة' : 'تجزئة',
+    paymentType: remaining > 0 ? (paidRecorded > 0 ? 'partial' : 'debt') : 'cash',
+    items: [{ productId: matched ? matched.id : ('q_' + saleId), name, qty, price: itemPrice, cost, total, isQuickOnly: isQuick }],
+    discount: 0, priceDiscount: 0, manualDiscount: 0,
+    total, paid: paidRecorded, remaining, changeGiven: 0, profit,
+    status: 'active', stockApplied: !!matched, type: 'direct_sale',
+    exchangeRate: getRate(), directSaleId: saleId,
+    _isDirty: true, _localTs: Date.now()
+  };
+  state.invoices.push(invoice);
   logAudit('بيع سريع', matched
-    ? `${qty} × ${name} بقيمة ${fmtCur(total)} — ربح ${fmtCur(profit)}`
-    : `منتج سريع: ${qty} × ${name} بقيمة ${fmtCur(total)} — التكلفة غير مسجلة`);
+    ? `${qty} × ${name} بقيمة ${fmtCur(total)} — فاتورة ${invId}`
+    : `منتج سريع: ${qty} × ${name} بقيمة ${fmtCur(total)} — فاتورة ${invId}`);
   const ok = await saveToStorage();
-  if (!ok) { state.directSales.pop(); return; }
+  if (!ok) {
+    state.invoices.pop();
+    undoProductStockTouches(stockTouches);
+    return;
+  }
+  if (window.AshourDB && typeof AshourDB.saveToArchive === 'function') AshourDB.saveToArchive('invoices', invoice).catch(() => {});
   closeModal('directSaleModal'); playSound('success'); renderAll();
-  toast(`تم تسجيل ${qty} × ${name}`);
+  toast(`تم تسجيل ${qty} × ${name} — ${invId}`);
+  setTimeout(() => { const barcodeInput = document.getElementById('quickEntryInput'); if (barcodeInput) barcodeInput.focus(); }, 400);
 }
 window.saveDirectSale = saveDirectSale;
 
@@ -3748,27 +3776,32 @@ function renderAll() {
 window.renderAll = renderAll;
 
 
+function toggleMobileCart(force) {
+  const cart = document.querySelector('.pos-v2-cart');
+  if (!cart) return;
+  if (force === true) cart.classList.add('cart-open');
+  else if (force === false) cart.classList.remove('cart-open');
+  else cart.classList.toggle('cart-open');
+}
+window.toggleMobileCart = toggleMobileCart;
+
 function cleanOldDeletedItems() {
-  return; // الأرشفة دائمة: لا حذف نهائي لأي سجل
   const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
-  let changed = false;
-  if (Array.isArray(state.products)) {
-    const initialLength = state.products.length;
-    state.products = state.products.filter(p => !(p.isDeleted && p.deletedAt && p.deletedAt < thirtyDaysAgo));
-    if (state.products.length !== initialLength) changed = true;
-  }
-  if (Array.isArray(state.invoices)) {
-    const initialLength = state.invoices.length;
-    state.invoices = state.invoices.filter(i => !(i.isDeleted && i.deletedAt && i.deletedAt < thirtyDaysAgo));
-    if (state.invoices.length !== initialLength) changed = true;
-  }
-  if (changed) {
-    console.log('تم حذف العناصر التي مر عليها أكثر من 30 يوماً');
-    if (window.AshourDB) window.AshourDB.save(state);
-    if (window.FireSync && window.FireSync.currentUser && typeof window.FireSync.saveToCloud === 'function') {
-      window.FireSync.saveToCloud(state).catch(() => {});
+  if (!Array.isArray(state.invoices)) return;
+  const removed = state.invoices.filter((inv) => inv && inv.isDeleted && inv.deletedAt && inv.deletedAt < thirtyDaysAgo);
+  if (!removed.length) return;
+  const drop = new Set(removed.map((inv) => String(inv.id)));
+  state.invoices = state.invoices.filter((inv) => !drop.has(String(inv && inv.id)));
+  if (!Array.isArray(state.tombstones)) state.tombstones = [];
+  const now = Date.now();
+  removed.forEach((inv) => {
+    const tid = 'invoices__' + String(inv.id).replace(/\//g, '_');
+    if (!state.tombstones.some((t) => t && String(t.id) === tid)) {
+      state.tombstones.push({ id: tid, col: 'invoices', itemId: String(inv.id), ts: now, _isDirty: true, _localTs: now });
     }
-  }
+  });
+  console.log('تم تنظيف الفواتير المؤرشفة الأقدم من 30 يوماً');
+  saveToStorage({ touchTime: false }).catch(() => {});
 }
 window.cleanOldDeletedItems = cleanOldDeletedItems;
 
