@@ -715,10 +715,15 @@ const FireSync = {
       }
     });
     try {
-      await batch.commit();
+      await Promise.race([
+        batch.commit(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة رفع الدفعة')), 45000))
+      ]);
     } catch (e) {
       if (part.length === 1) {
         this._restoreParkedDelta(part[0]);
+        part[0].item._cloudFail = (Number(part[0].item._cloudFail) || 0) + 1;
+        if (part[0].item._cloudFail >= 3) delete part[0].item._isDirty;
         console.error('تخطّي وثيقة لم تُرفع', part[0].col, part[0].item && part[0].item.id, e);
         this._lastError = 'تعذر رفع بعض السجلات';
         return;
@@ -730,18 +735,19 @@ const FireSync = {
     }
     const now = Date.now();
     part.forEach((entry) => {
-      const current = this._cleanForCloud(entry.item);
-      if (entry._omitStock || entry._useIncrement) delete current.stock;
-      if (JSON.stringify(current) !== entry.sent) {
+      if (entry.item && entry.item._stockDelta) {
         entry.item._isDirty = true;
-        return;
+      } else if (entry.item) {
+        entry.item._mirroredAt = now;
+        delete entry.item._isDirty;
+        delete entry.item._cloudFail;
       }
-      entry.item._mirroredAt = now;
-      delete entry.item._isDirty;
-      if (typeof _cloudFp !== 'undefined' && typeof itemCloudFingerprint === 'function') {
+      if (typeof _cloudFp !== 'undefined' && typeof itemCloudFingerprint === 'function' && entry.item && entry.item.id != null) {
         _cloudFp.set(entry.col + ':' + entry.item.id, itemCloudFingerprint(entry.item));
       }
     });
+    this._uploadDone = (this._uploadDone || 0) + part.length;
+    this._updateLoginUI(this.currentUser);
   },
 
   _scheduleRetry() {
@@ -761,8 +767,6 @@ const FireSync = {
       (Array.isArray(arr) ? arr : []).forEach((it) => { if (it && it._isDirty) n += 1; });
     };
     this._syncCollections.forEach((k) => bump(state[k]));
-    bump(state.auditLog);
-    bump(state.stockLog);
     return n;
   },
 
@@ -775,9 +779,11 @@ const FireSync = {
     const headerStatus = document.getElementById('syncStatus');
     const err = this._lastError ? String(this._lastError).slice(0, 140) : '';
     const pendingCount = this._pendingUploadCount();
+    const syncAge = this._syncStartedAt ? Date.now() - this._syncStartedAt : 0;
+    const spinning = this._isSyncing && syncAge < 20000;
 
     if (!isOnline) {
-      if (headerStatus) headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين (${pendingCount} معلق)`;
+      if (headerStatus) headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين${pendingCount ? ` (${pendingCount} معلق)` : ''}`;
     }
 
     if (user) {
@@ -788,18 +794,18 @@ const FireSync = {
       }
       if (statusEl) {
         if (!isOnline) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-cloud-slash"></i> غير متصل</span>`;
-        else if (this._isSyncing) statusEl.innerHTML = `<span class="text-blue-600 font-bold"><i class="fa-solid fa-rotate fa-spin"></i> جاري المزامنة...</span>`;
-        else if (this._hasPendingUpload) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-clock"></i> بانتظار الإرسال</span>`;
-        else if (err) statusEl.innerHTML = `<span class="text-rose-600 font-bold"><i class="fa-solid fa-triangle-exclamation"></i> تعذرت المزامنة</span>`;
+        else if (spinning) statusEl.innerHTML = `<span class="text-blue-600 font-bold"><i class="fa-solid fa-rotate fa-spin"></i> جاري المزامنة...</span>`;
+        else if (this._isSyncing) statusEl.innerHTML = `<span class="text-sky-700 font-bold"><i class="fa-solid fa-cloud-arrow-up"></i> محفوظ، والرفع يكمل بالخلفية</span>`;
+        else if (pendingCount > 0) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-clock"></i> محفوظ محلياً · ${pendingCount} بانتظار السحابة</span>`;
+        else if (err) statusEl.innerHTML = `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-cloud"></i> محفوظ على الجهاز</span>`;
         else statusEl.innerHTML = `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-cloud"></i> متزامن</span>`;
       }
-      if (emailEl) emailEl.textContent = err ? err : (user.email || '');
+      if (emailEl) emailEl.textContent = user.email || '';
       if (headerStatus && isOnline) {
-        headerStatus.innerHTML = (this._isSyncing || pendingCount > 0)
-          ? `<i class="fa-solid fa-cloud-arrow-up text-sky-300"></i> جاري الرفع (${pendingCount})`
-          : (err
-            ? `<i class="fa-solid fa-triangle-exclamation text-rose-300"></i> خطأ مزامنة`
-            : `<i class="fa-solid fa-circle-check text-emerald-300"></i> محفوظ ومتزامن`);
+        if (spinning) headerStatus.innerHTML = `<i class="fa-solid fa-cloud-arrow-up text-sky-300"></i> جاري الرفع${pendingCount ? ` (${pendingCount})` : ''}`;
+        else if (this._isSyncing) headerStatus.innerHTML = `<i class="fa-solid fa-cloud text-sky-300"></i> محفوظ · الرفع بالخلفية`;
+        else if (pendingCount > 0) headerStatus.innerHTML = `<i class="fa-solid fa-hard-drive text-emerald-300"></i> محفوظ محلياً`;
+        else headerStatus.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-300"></i> محفوظ ومتزامن`;
       }
     } else {
       if (text) text.textContent = 'تسجيل الدخول بـ Google';
@@ -891,6 +897,10 @@ const FireSync = {
 
   async _runSave(data) {
     this._isSyncing = true;
+    this._syncStartedAt = Date.now();
+    this._uploadDone = 0;
+    if (this._syncWatch) clearTimeout(this._syncWatch);
+    this._syncWatch = setTimeout(() => { if (this._isSyncing) this._updateLoginUI(this.currentUser); }, 20000);
     this._updateLoginUI(this.currentUser);
     let ok = true;
     try {
@@ -900,8 +910,9 @@ const FireSync = {
         await this._deleteRemoved(data);
         if (!(this._wiping || this._wipingRemote)) {
           await this._mirrorCollections(data);
-          this._hasPendingUpload = false;
+          this._hasPendingUpload = this._pendingUploadCount() > 0;
           this._retryDelay = 4000;
+          if (!this._hasPendingUpload) this._lastError = '';
         } else ok = false;
       }
     } catch (e) {
@@ -912,6 +923,8 @@ const FireSync = {
       this._scheduleRetry();
     }
     this._isSyncing = false;
+    this._syncStartedAt = 0;
+    if (this._syncWatch) clearTimeout(this._syncWatch);
     this._updateLoginUI(this.currentUser);
     return ok;
   },
@@ -932,6 +945,9 @@ const FireSync = {
     if (!navigator.onLine || !window.firebaseDB || typeof state === 'undefined' || this._wiping) return false;
     this._loadingCloud = true;
     this._isSyncing = true;
+    this._syncStartedAt = Date.now();
+    if (this._syncWatch) clearTimeout(this._syncWatch);
+    this._syncWatch = setTimeout(() => { if (this._isSyncing) this._updateLoginUI(this.currentUser); }, 20000);
     this._updateLoginUI(this.currentUser);
     let loaded = false;
 
@@ -1007,6 +1023,8 @@ const FireSync = {
       this._hasPendingUpload = true;
     } finally {
       this._isSyncing = false;
+      this._syncStartedAt = 0;
+      if (this._syncWatch) clearTimeout(this._syncWatch);
       this._loadingCloud = false;
       this._updateLoginUI(this.currentUser);
     }
