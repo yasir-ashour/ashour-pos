@@ -954,52 +954,67 @@ function splitBarcodes(v) {
   return String(v || '').split(/[,،\s]+/).map(s => s.trim()).filter(Boolean);
 }
 async function handleQuickEntry(ev) {
-  if (ev.key !== 'Enter') return;
-  const input = ev.target; const val = input.value.trim();
-  const fromScanner = !!(ev && (ev.isScanner || ev.isCamera)) || _qeBurst >= 6;
+  if (!ev || ev.key !== 'Enter') return;
+  const input = ev.target;
+  const rawCode = input && input.value != null ? String(input.value) : '';
+  if (!rawCode.trim()) return;
+  const cleanCode = rawCode.replace(/[\r\n\t\s]+/g, '').trim();
+  let code = cleanCode;
+  let qty = 1;
+  if (cleanCode.includes('*')) {
+    const parts = cleanCode.split('*');
+    code = parts[0].trim();
+    qty = Math.max(0.01, Number(parts[1]) || 1);
+  }
+  const fromScanner = !!(ev.isScanner || ev.isCamera) || (window._qeBurst >= 6) || (_qeBurst >= 6);
   _qeBurst = 0;
-  if (!val) return;
-  let code = val, qty = 1, explicitQty = false;
-  if (val.includes('*')) { const p = val.split('*'); code = p[0].trim(); qty = Math.max(1, parseInt(p[1].trim(), 10) || 1); explicitQty = true; }
-  const product = state.products.find(p => !p.isDeleted && (
-    splitBarcodes(p.barcode).includes(code) ||
-    String(p.sku || '').trim() === code ||
-    String(p.id || '').trim() === code ||
-    normalizeArabic(p.name) === normalizeArabic(code)
-  ));
+  window._qeBurst = 0;
+  const product = state.products.find((p) => {
+    if (!p || p.isDeleted) return false;
+    const stored = splitBarcodes(p.barcode);
+    const sku = String(p.sku || '').trim();
+    const id = String(p.id || '').trim();
+    return stored.includes(code) || sku === code || id === code;
+  });
   if (!product) {
     playSound('error');
-    Swal.fire({ icon: 'question', title: 'رمز غير موجود', text: `لم يتم العثور على منتج (${code}). فتح منتج سريع؟`, showCancelButton: true, confirmButtonColor: '#4f46e5', cancelButtonColor: '#64748b', confirmButtonText: 'منتج سريع', cancelButtonText: 'إغلاق' })
-      .then(r => { if (r.isConfirmed) openQuickProductModal(code); });
-    input.value = ''; input.focus(); return;
+    Swal.fire('غير موجود', 'هذا الباركود غير مسجل أو غير مطابق', 'warning');
+    input.value = '';
+    input.focus();
+    return;
   }
   const client = getSelectedPosClient();
   const res = resolveProductPricing(product, client, state.posPriceOverride);
   if (!(res.price > 0)) {
     playSound('error');
     Swal.fire({ icon: 'info', title: 'السعر غير محدد', text: `حدّد سعر ${product.name} أولاً.`, confirmButtonColor: '#0F5C4E' }).then(() => openProductModal(product.id));
+    input.value = '';
     return;
   }
-  // قارئ USB أو الكاميرا: لا تسأل عن الكمية. الكمية اليدوية تبقى عبر الكود*الكمية
-  if (qty === 1 && !String(val).includes('*') && !fromScanner) {
+  if (!cleanCode.includes('*') && !fromScanner) {
     const ask = await Swal.fire({
       title: product.name,
-      text: `السعر: ${fmtCur(res.price)} — أدخل الكمية (أو اكتب الكود*الكمية مثل 123*5 لتجاوز النافذة)`,
+      text: `السعر: ${fmtCur(res.price)} — أدخل الكمية (أو اكتب الكود*الكمية مثل 12345*5)`,
       input: 'number',
       inputValue: 1,
-      inputAttributes: { min: 1, step: 'any' }, didOpen: () => { const i = Swal.getInput(); if (i) { i.focus(); i.select(); } },
+      inputAttributes: { min: 0.01, step: 'any' },
+      didOpen: () => { const i = Swal.getInput(); if (i) { i.focus(); i.select(); } },
       showCancelButton: true,
-      confirmButtonText: 'إضافة للسلة',
+      confirmButtonText: 'إضافة',
       cancelButtonText: 'إلغاء',
       confirmButtonColor: '#0F5C4E'
     });
     if (!ask.isConfirmed) { input.value = ''; input.focus(); return; }
     qty = Math.max(0.01, roundMoney(ask.value) || 1);
   }
-  const existing = state.cart.find(i => i.productId === product.id && !i.isQuickOnly);
+  const existing = state.cart.find((i) => i.productId === product.id && !i.isQuickOnly);
   if (existing) existing.qty = roundMoney(toNum(existing.qty) + qty);
   else state.cart.push({ productId: product.id, qty });
-  renderCart(); autoSaveCart(); playSound('scan'); input.value = ''; input.focus();
+  renderCart();
+  autoSaveCart();
+  playSound('scan');
+  input.value = '';
+  input.focus();
   toast(`تمت إضافة ${qty} × ${product.name}`);
 }
 window.handleQuickEntry = handleQuickEntry;
@@ -1150,9 +1165,14 @@ function renderCart(animateLast = false) {
       const info = getCartItemInfo(item); if (!info) return '';
       const isNew = info.key === window.lastEditedItemId || (idx === state.cart.length - 1 && animateLast && !window.lastEditedItemId);
       const priceClass = info.hasCustomEdit ? 'text-purple-700 font-bold' : 'text-slate-500';
-      return `<div data-cart-key="${esc(info.key)}" class="cart-item-row relative py-2 flex items-center justify-between gap-2 num-tabular rounded-lg ${isNew ? 'cart-item-new bg-emerald-50' : ''}">
+      const checked = !!item.isChecked;
+      const checkIcon = checked
+        ? '<i class="fa-solid fa-circle-check text-emerald-600 text-lg"></i>'
+        : '<i class="fa-regular fa-circle text-slate-300 text-lg"></i>';
+      return `<div data-cart-key="${esc(info.key)}" class="cart-item-row relative py-2 flex items-center justify-between gap-2 num-tabular rounded-lg ${checked ? 'bg-emerald-50 border border-emerald-300' : ''} ${isNew ? 'cart-item-new' : ''}">
+        <button type="button" onclick="toggleCartItemCheck('${esc(info.key)}')" class="shrink-0 min-h-0 px-0.5" title="تعليم الصنف">${checkIcon}</button>
         <div class="flex-grow min-w-0">
-          <h5 class="font-bold text-sm text-slate-800 truncate">${esc(info.name)} ${info.isCustom ? '<span class="text-[10px] bg-purple-100 text-purple-800 px-1 rounded">خاص</span>' : ''}</h5>
+          <h5 class="font-bold text-sm truncate ${checked ? 'text-slate-500 line-through' : 'text-slate-800'}">${esc(info.name)} ${info.isCustom ? '<span class="text-[10px] bg-purple-100 text-purple-800 px-1 rounded">خاص</span>' : ''}</h5>
           <div class="flex items-center gap-1">
             <button onclick="editCartItemPrice('${esc(info.key)}')" class="text-[11px] ${priceClass} font-semibold hover:underline cursor-pointer" title="تعديل السعر لهذه الفاتورة فقط">${fmtCur(info.unitPrice)}</button>
             <button onclick="editCartItemPrice('${esc(info.key)}')" class="text-blue-500 hover:text-blue-700 mx-1" title="تعديل السعر لهذه الفاتورة فقط"><i class="fa-solid fa-pen text-xs"></i></button>
@@ -1179,27 +1199,40 @@ function renderCart(animateLast = false) {
   if ($('posPaidAmount')) $('posPaidAmount').placeholder = state.displayCurrency === 'USD' ? `الإجمالي: $${sypToUsd(total).toFixed(2)}` : `الإجمالي: ${fmt(total)} ل.س.ج`;
   updatePaymentSummaryPreview();
   updatePosClientDebt();
+  const mobileCount = $('mobileCartCount');
+  const mobileTotal = $('mobileCartTotal');
+  if (mobileCount) mobileCount.textContent = fmt(state.cart.reduce((sum, item) => sum + toNum(item.qty), 0));
+  if (mobileTotal) mobileTotal.textContent = fmtCur(total);
   verifyCartItem();
 }
+
+function toggleCartItemCheck(key) {
+  const item = state.cart.find((i) => String(i.quickId || i.productId) === String(key));
+  if (!item) return;
+  item.isChecked = !item.isChecked;
+  renderCart();
+  autoSaveCart();
+}
+window.toggleCartItemCheck = toggleCartItemCheck;
 
 function verifyCartItem() {
   const query = normalizeArabic(($('cartVerifySearch')?.value || '').trim());
   document.querySelectorAll('.cart-item-row').forEach((el) => {
-    el.classList.remove('bg-emerald-100', 'border-emerald-500', 'border-2');
-    el.querySelectorAll('.check-mark').forEach((mark) => mark.remove());
+    el.classList.remove('ring-2', 'ring-emerald-500', 'shadow-lg');
   });
   if (!query) return;
-  let first = null;
-  state.cart.forEach((item) => {
+  const found = state.cart.find((item) => {
     const info = getCartItemInfo(item);
-    if (!info || !normalizeArabic(info.name).includes(query)) return;
-    const el = document.querySelector(`[data-cart-key="${CSS.escape(String(info.key))}"]`);
-    if (!el) return;
-    el.classList.add('bg-emerald-100', 'border-emerald-500', 'border-2');
-    el.insertAdjacentHTML('afterbegin', '<span class="check-mark absolute top-1 left-1 text-emerald-600"><i class="fa-solid fa-circle-check"></i></span>');
-    if (!first) first = el;
+    return info && normalizeArabic(info.name).includes(query);
   });
-  if (first && first.scrollIntoView) first.scrollIntoView({ block: 'nearest' });
+  if (!found) return;
+  const info = getCartItemInfo(found);
+  const el = document.querySelector(`[data-cart-key="${CSS.escape(String(info.key))}"]`);
+  if (!el) return;
+  el.classList.add('ring-2', 'ring-emerald-500', 'shadow-lg');
+  if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  clearTimeout(window._cartVerifyTimer);
+  window._cartVerifyTimer = setTimeout(() => el.classList.remove('ring-2', 'ring-emerald-500', 'shadow-lg'), 1500);
 }
 window.verifyCartItem = verifyCartItem;
 
@@ -1426,9 +1459,17 @@ function updatePaymentSummaryPreview() {
 window.updatePaymentSummaryPreview = updatePaymentSummaryPreview;
 
 function nextInvoiceNumber() {
+  let deviceId = '';
+  try { deviceId = localStorage.getItem('ashour_device_id') || ''; } catch (_) { deviceId = ''; }
+  if (!/^[A-Z]\d{1,2}$/.test(deviceId)) {
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    deviceId = letters[Math.floor(Math.random() * letters.length)] + String(Math.floor(Math.random() * 99) + 1);
+    try { localStorage.setItem('ashour_device_id', deviceId); } catch (_) {}
+  }
   let counter = Number(state.invoiceCounter) || 0;
   (state.invoices || []).forEach((inv) => {
-    const match = String(inv && inv.id || '').match(/^AS-(\d+)$/i);
+    const id = String(inv && inv.id || '');
+    const match = id.match(/^AS-[A-Z]\d{1,2}-(\d+)$/i) || id.match(/^AS-(\d+)$/i);
     if (match) counter = Math.max(counter, Number(match[1]));
   });
   if (counter < 2800) counter = 2800;
@@ -1436,7 +1477,7 @@ function nextInvoiceNumber() {
   let id = '';
   do {
     counter += 1;
-    id = `AS-${String(counter).padStart(4, '0')}`;
+    id = `AS-${deviceId}-${String(counter).padStart(4, '0')}`;
   } while (used.has(id));
   state.invoiceCounter = counter;
   return id;
@@ -1482,6 +1523,20 @@ function restoreInvoiceStock(inv) {
 async function checkoutPOS(shouldPrint = true) {
   if (isCheckoutSubmitting) return;
   if (!state.cart.length) return warn('السلة فارغة', 'أضف منتجات أولاً');
+  const priceModeBadge = document.getElementById('posPriceTypeBadge');
+  const currentPriceMode = priceModeBadge ? priceModeBadge.textContent.trim() : 'تجزئة';
+  const confirmMode = await Swal.fire({
+    title: 'تأكيد نوع التسعيرة',
+    html: `أنت تقوم بحفظ الفاتورة بناءً على تسعيرة: <br><b class="text-2xl text-indigo-600 mt-2 block">${esc(currentPriceMode)}</b><br><span class="text-xs text-slate-500">إذا كانت التسعيرة خاطئة، اضغط إلغاء وبدّل التسعيرة أولاً.</span>`,
+    icon: 'question',
+    showCancelButton: true,
+    confirmButtonText: 'نعم، التسعيرة صحيحة (متابعة)',
+    cancelButtonText: 'إلغاء (تعديل التسعيرة)',
+    confirmButtonColor: '#0F5C4E',
+    cancelButtonColor: '#d33',
+    reverseButtons: true
+  });
+  if (!confirmMode.isConfirmed) return;
   const client = getSelectedPosClient();
   const { subtotal, total, discount, cost, priceDiscount, manualDiscount } = cartTotals();
 
@@ -1952,20 +2007,26 @@ function renderProductsTable() {
   const activeProducts = state.products.filter(p => !p.isDeleted);
   const list = activeProducts.filter(p => (!cat || p.category === cat) && (!search || normalizeArabic(p.name).includes(search) || normalizeArabic(p.sku).includes(search) || normalizeArabic(p.barcode).includes(search)));
   if ($('prodCountBadge')) $('prodCountBadge').textContent = fmt(list.length);
-  $('productsTableBody').innerHTML = list.map(p => {
+  const body = $('productsTableBody');
+  if (!body) return;
+  if (!list.length) {
+    body.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-slate-500 font-bold"><i class="fa-solid fa-box-open text-3xl mb-2 block opacity-50"></i>لا توجد منتجات مطابقة للبحث</td></tr>`;
+    return;
+  }
+  body.innerHTML = list.map(p => {
     return `<tr class="hover:bg-slate-50 border-b border-slate-100">
-      <td class="p-3 text-ashour font-bold">${esc(p.sku||'-')}<br><span class="text-[11px] text-slate-500 font-normal">${esc(p.barcode||'')}</span></td>
-      <td class="p-3 font-bold text-indigo-700">${esc(p.name)}</td>
-      <td class="p-3"><span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[11px]">${esc(p.category||'-')}</span></td>
-      <td class="p-3 text-slate-600">${fmtCur(p.cost)}</td>
-      <td class="p-3 text-emerald-800">${fmtCur(p.retailPrice)}</td>
-      <td class="p-3 text-amber-800">${fmtCur(p.wholesalePrice)}</td>
-      <td class="p-3 text-center"><div class="flex justify-center gap-1">
-        <button onclick="openProductModal('${esc(p.id)}')" class="bg-indigo-100 text-indigo-700 hover:bg-indigo-600 hover:text-white px-2.5 py-1 rounded transition text-xs font-bold"><i class="fa-solid fa-pen"></i></button>
-        <button onclick="deleteProduct('${esc(p.id)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-600 hover:text-white px-2.5 py-1 rounded transition text-xs font-bold"><i class="fa-solid fa-trash"></i></button>
+      <td class="p-2 md:p-3 hidden md:table-cell text-ashour font-bold">${esc(p.sku||'-')}<br><span class="text-[11px] text-slate-500 font-normal">${esc(p.barcode||'')}</span></td>
+      <td class="p-2 md:p-3 font-bold text-slate-800 text-sm">${esc(p.name)}</td>
+      <td class="p-2 md:p-3 hidden md:table-cell"><span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[11px]">${esc(p.category||'-')}</span></td>
+      <td class="p-2 md:p-3 hidden md:table-cell text-amber-700">${fmtCur(p.cost)}</td>
+      <td class="p-2 md:p-3 font-bold text-emerald-700 text-sm">${fmtCur(p.retailPrice)}</td>
+      <td class="p-2 md:p-3 hidden sm:table-cell text-slate-600">${fmtCur(p.wholesalePrice)}</td>
+      <td class="p-2 md:p-3 text-center"><div class="flex justify-center gap-1">
+        <button onclick="openProductModal('${esc(p.id)}')" class="bg-indigo-50 text-indigo-600 hover:bg-indigo-100 p-2 rounded-lg" title="تعديل"><i class="fa-solid fa-pen text-xs"></i></button>
+        <button onclick="deleteProduct('${esc(p.id)}')" class="bg-rose-50 text-rose-600 hover:bg-rose-100 p-2 rounded-lg" title="حذف"><i class="fa-solid fa-trash text-xs"></i></button>
       </div></td>
     </tr>`;
-  }).join('') || `<tr><td colspan="7" class="p-6 text-center text-slate-400 text-sm">لا توجد منتجات</td></tr>`;
+  }).join('');
 }
 
 function openProductModal(prodId = null) {
@@ -2584,14 +2645,52 @@ function renderClientLedger(clientId) {
   dSales.forEach(s => rows.push({ ts: s.ts, date: s.date, details: `بيع سريع: ${s.name} (${s.qty}) — إجمالي ${fmtCur(s.total)}، مدفوع ${fmtCur(s.paid)}`, debit: toNum(s.remaining), credit: 0, canDelete: false }));
   pays.forEach(p => rows.push({ ts: p.ts, date: p.date, details: `تسديد: ${p.notes||''}`, debit: 0, credit: toNum(p.amount), canDelete: true, payId: p.id }));
   rets.forEach(r => rows.push({ ts: r.ts, date: r.date, details: `مرتجع: ${r.productName} (${r.qty})`, debit: 0, credit: toNum(r.amount), canDelete: false }));
-  rows.sort((a, b) => a.ts - b.ts);
-  $('ledgerTableBody').innerHTML = rows.map(r => `<tr class="hover:bg-slate-50 border-b border-slate-100">
-    <td class="p-3 text-xs text-slate-500">${esc(r.date)}</td>
-    <td class="p-3 text-slate-700">${esc(r.details)}</td>
-    <td class="p-3 text-rose-600 font-bold">${r.debit>0?fmtCur(r.debit):'-'}</td>
-    <td class="p-3 text-emerald-700 font-bold">${r.credit>0?fmtCur(r.credit):'-'}</td>
-    <td class="p-3 text-center whitespace-nowrap">${r.invoiceId ? `<button type="button" onclick="returnInvoiceToCart('${esc(r.invoiceId)}')" class="text-amber-600 hover:text-amber-800 mx-1" title="تعديل الفاتورة"><i class="fa-solid fa-pen-to-square"></i></button>` : ''}${r.canDelete ? `<button type="button" onclick="deletePayment('${esc(r.payId)}')" class="text-rose-500 hover:text-rose-700 text-xs font-bold"><i class="fa-solid fa-trash"></i></button>` : (!r.invoiceId ? '-' : '')}</td>
-  </tr>`).join('') || `<tr><td colspan="5" class="p-6 text-center text-slate-400">لا توجد حركات</td></tr>`;
+  rows.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  $('ledgerTableBody').innerHTML = rows.map(r => {
+    const isInvoice = !!r.invoiceId;
+    const isDebt = toNum(r.debit) > 0;
+    const amountClass = isDebt ? 'text-rose-600' : 'text-emerald-600';
+    const amountText = isDebt ? `+ ${fmtCur(r.debit)}` : (toNum(r.credit) > 0 ? `− ${fmtCur(r.credit)}` : (isInvoice ? 'مسددة' : fmtCur(0)));
+    const kindLabel = isDebt ? 'مدين (فاتورة)' : (isInvoice ? 'فاتورة مسددة' : 'دائن (دفعة)');
+    let dateStr = r.date || '';
+    let timeStr = '';
+    if (r.ts) {
+      const dateObj = new Date(r.ts);
+      if (!Number.isNaN(dateObj.getTime())) {
+        dateStr = dateObj.toLocaleDateString('ar-EG', { month: 'short', day: 'numeric' });
+        timeStr = dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+      }
+    }
+    const title = isInvoice ? r.invoiceId : (r.canDelete ? 'تسديد' : (String(r.date) === 'افتتاحي' ? 'رصيد افتتاحي' : 'حركة'));
+    const icon = isInvoice
+      ? '<i class="fa-solid fa-file-invoice text-slate-400"></i>'
+      : '<i class="fa-solid fa-money-bill-transfer text-emerald-500"></i>';
+    const action = isInvoice
+      ? `<button type="button" onclick="returnInvoiceToCart('${esc(r.invoiceId)}')" class="bg-amber-100 text-amber-700 hover:bg-amber-200 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="تعديل هذه الفاتورة"><i class="fa-solid fa-pen-to-square"></i></button>`
+      : (r.canDelete
+        ? `<button type="button" onclick="deletePayment('${esc(r.payId)}')" class="bg-rose-50 text-rose-600 hover:bg-rose-100 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="أرشفة الدفعة"><i class="fa-solid fa-trash"></i></button>`
+        : '<span class="w-10"></span>');
+    return `<tr class="border-b border-slate-100 hover:bg-slate-50">
+      <td colspan="5" class="p-0">
+        <div class="flex flex-col md:flex-row md:items-center justify-between p-3 gap-2">
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 mb-1 flex-wrap">
+              <span class="text-xs font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">${esc(dateStr)}${timeStr ? ' - ' + esc(timeStr) : ''}</span>
+              <span class="text-sm font-bold ${isDebt ? 'text-slate-800' : 'text-emerald-700'}">${esc(title)}</span>
+            </div>
+            <div class="text-xs text-slate-600 font-semibold flex items-center gap-1">${icon}<span>${esc(r.details)}</span></div>
+          </div>
+          <div class="flex items-center justify-between md:justify-end gap-4 border-t md:border-t-0 pt-2 md:pt-0">
+            <div class="text-left">
+              <span class="block text-[10px] text-slate-400 font-bold">${kindLabel}</span>
+              <span class="font-bold text-base ${amountClass} num-tabular">${amountText}</span>
+            </div>
+            ${action}
+          </div>
+        </div>
+      </td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="5" class="p-6 text-center text-slate-400">لا توجد حركات</td></tr>`;
 }
 
 function invOutstanding(inv) {
@@ -3779,9 +3878,9 @@ window.renderAll = renderAll;
 function toggleMobileCart(force) {
   const cart = document.querySelector('.pos-v2-cart');
   if (!cart) return;
-  if (force === true) cart.classList.add('cart-open');
-  else if (force === false) cart.classList.remove('cart-open');
-  else cart.classList.toggle('cart-open');
+  if (force === true) cart.classList.add('mobile-cart-open');
+  else if (force === false) cart.classList.remove('mobile-cart-open');
+  else cart.classList.toggle('mobile-cart-open');
 }
 window.toggleMobileCart = toggleMobileCart;
 
