@@ -377,16 +377,24 @@ function stableLogId(prefix, item, i) {
   return prefix + '_' + (item.ts || 0) + '_' + (h >>> 0).toString(36);
 }
 function ensureLogIds() {
-  (state.auditLog || []).forEach((a, i) => {
-    if (!a || typeof a !== 'object') return;
-    if (!a.id) a.id = stableLogId('aud', a, i);
-    if (!a._mirroredAt && !a._isDirty) a._isDirty = true;
-  });
-  (state.stockLog || []).forEach((a, i) => {
-    if (!a || typeof a !== 'object') return;
-    if (!a.id) a.id = stableLogId('stk', a, i);
-    if (!a._mirroredAt && !a._isDirty) a._isDirty = true;
-  });
+  const calm = (key, keep) => {
+    const arr = Array.isArray(state[key]) ? state[key] : [];
+    arr.forEach((a, i) => {
+      if (!a || typeof a !== 'object') return;
+      if (!a.id) {
+        a.id = stableLogId(key === 'stockLog' ? 'stk' : 'aud', a, i);
+        a._isDirty = true;
+      }
+    });
+    const newest = arr.slice().sort((a, b) => (Number(b && b.ts) || 0) - (Number(a && a.ts) || 0));
+    const keepIds = new Set(newest.slice(0, keep).map((a) => a && a.id));
+    arr.forEach((a) => {
+      if (!a || !a._isDirty) return;
+      if (!keepIds.has(a.id)) delete a._isDirty;
+    });
+  };
+  calm('auditLog', 40);
+  calm('stockLog', 40);
 }
 window.ensureLogIds = ensureLogIds;
 
