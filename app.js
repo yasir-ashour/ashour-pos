@@ -966,9 +966,6 @@ async function handleQuickEntry(ev) {
     code = parts[0].trim();
     qty = Math.max(0.01, Number(parts[1]) || 1);
   }
-  const fromScanner = !!(ev.isScanner || ev.isCamera) || (window._qeBurst >= 6) || (_qeBurst >= 6);
-  _qeBurst = 0;
-  window._qeBurst = 0;
   const product = state.products.find((p) => {
     if (!p || p.isDeleted) return false;
     const stored = splitBarcodes(p.barcode);
@@ -991,16 +988,16 @@ async function handleQuickEntry(ev) {
     input.value = '';
     return;
   }
-  if (!cleanCode.includes('*') && !fromScanner) {
+  if (!cleanCode.includes('*')) {
     const ask = await Swal.fire({
-      title: product.name,
-      text: `السعر: ${fmtCur(res.price)} — أدخل الكمية (أو اكتب الكود*الكمية مثل 12345*5)`,
+      title: 'اختر العدد لهذا المنتج',
+      html: `<b>${esc(product.name)}</b><br><span class="text-sm text-slate-500">السعر: ${fmtCur(res.price)}</span>`,
       input: 'number',
       inputValue: 1,
       inputAttributes: { min: 0.01, step: 'any' },
       didOpen: () => { const i = Swal.getInput(); if (i) { i.focus(); i.select(); } },
       showCancelButton: true,
-      confirmButtonText: 'إضافة',
+      confirmButtonText: 'إضافة للسلة',
       cancelButtonText: 'إلغاء',
       confirmButtonColor: '#0F5C4E'
     });
@@ -1159,7 +1156,11 @@ function renderCart(animateLast = false) {
   const container = $('cartItemsList'); if (!container) return;
   const { subtotal, total, discount, discountPct } = cartTotals();
   if (!state.cart.length) {
-    container.innerHTML = `<div class="text-center py-10 text-slate-400"><i class="fa-solid fa-basket-shopping text-3xl mb-2 opacity-40"></i><p class="text-xs font-bold">السلة فارغة.</p></div>`;
+    container.innerHTML = `<div class="flex flex-col items-center justify-center h-full text-slate-400 py-10">
+      <i class="fa-solid fa-basket-shopping text-5xl mb-3 opacity-30"></i>
+      <p class="font-bold text-sm">السلة فارغة</p>
+      <p class="text-xs mt-1">أضف منتجات من القائمة</p>
+    </div>`;
   } else {
     container.innerHTML = state.cart.map((item, idx) => {
       const info = getCartItemInfo(item); if (!info) return '';
@@ -3878,9 +3879,20 @@ window.renderAll = renderAll;
 function toggleMobileCart(force) {
   const cart = document.querySelector('.pos-v2-cart');
   if (!cart) return;
-  if (force === true) cart.classList.add('mobile-cart-open');
-  else if (force === false) cart.classList.remove('mobile-cart-open');
-  else cart.classList.toggle('mobile-cart-open');
+  if (!window.matchMedia('(max-width: 1024px)').matches) return;
+  const open = force === true ? true : force === false ? false : !cart.classList.contains('mobile-cart-open');
+  cart.classList.toggle('mobile-cart-open', open);
+  let backdrop = document.getElementById('mobileCartBackdrop');
+  if (open) {
+    if (!backdrop) {
+      backdrop = document.createElement('div');
+      backdrop.id = 'mobileCartBackdrop';
+      backdrop.onclick = () => toggleMobileCart(false);
+      document.body.appendChild(backdrop);
+    }
+  } else if (backdrop) {
+    backdrop.remove();
+  }
 }
 window.toggleMobileCart = toggleMobileCart;
 
