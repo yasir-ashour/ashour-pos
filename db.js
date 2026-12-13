@@ -31,6 +31,7 @@
       else tx.objectStore(s).put(v, k);
       tx.oncomplete = () => res(true);
       tx.onerror = e => rej(e.target.error);
+      tx.onabort = () => rej(tx.error || new Error('أُلغي الحفظ'));
     }));
   }
 
@@ -96,6 +97,7 @@
     },
 
     async saveBackup(state) {
+      if (Storage._readFailed) return false; // لا نحفظ نسخة من حالة فارغة إذا فشلت القراءة
       try {
         const now = Date.now();
         await put(STORE_BACKUP, 'backup_' + now, {
