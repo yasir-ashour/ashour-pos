@@ -49,16 +49,8 @@ function safeRenderAll() {
 }
 window.safeRenderAll = safeRenderAll;
 
-function logStockMovement(productId, type, qtyBefore, qtyAfter, refId) {
-  if (!state.stockLog) state.stockLog = [];
-  state.stockLog.push({
-    id: 'stk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-    productId, type, qtyBefore, qtyAfter,
-    delta: qtyAfter - qtyBefore, refId, ts: Date.now(),
-    _isDirty: true, _localTs: Date.now()
-  });
-  if (state.stockLog.length > 1000) state.stockLog.shift();
-}
+// تتبّع المخزون معطّل حسب الطلب
+function logStockMovement() {}
 window.logStockMovement = logStockMovement;
 // =======================================================
 
@@ -468,7 +460,7 @@ function switchTab(tabId) {
 }
 window.switchTab = switchTab;
 
-const MODAL_IDS = ['barcodeScannerModal','quickProductModal','directSaleModal','productModal','companyModal','companyProductModal','purchaseModal','personDebtModal','companyPaymentModal','receiptModal','clientModal','customPricesModal','expenseModal','dailyCloseModal','heldInvoicesModal','shortcutsHelpModal'];
+const MODAL_IDS = ['barcodeScannerModal','quickProductModal','directSaleModal','productModal','companyModal','companyProductModal','purchaseModal','personDebtModal','companyPaymentModal','receiptModal','clientModal','customPricesModal','expenseModal','dailyCloseModal','heldInvoicesModal','shortcutsHelpModal','printQueueModal'];
 
 window.addEventListener('popstate', () => {
   if ($('barcodeScannerModal') && !$('barcodeScannerModal').classList.contains('hidden')) { closeBarcodeScanner(); history.pushState(null, null, location.href); return; }
@@ -783,7 +775,7 @@ function updatePosPriceUI() {
   const baseLabel = isW ? 'جملة' : 'تجزئة';
   if ($('posPriceTypeBadge')) {
     $('posPriceTypeBadge').textContent = !state.posPriceOverride && cCount > 0 ? `${baseLabel} + خاص (${cCount})` : baseLabel;
-    $('posPriceTypeBadge').className = isW ? 'inline-block bg-amber-100 text-amber-800 text-[10px] px-2 py-0.5 rounded font-bold' : 'inline-block bg-emerald-100 text-emerald-800 text-[10px] px-2 py-0.5 rounded font-bold';
+    $('posPriceTypeBadge').className = isW ? 'inline-block bg-amber-100 text-amber-800 text-xs px-2.5 py-1 rounded-lg font-bold border border-amber-200' : 'inline-block bg-emerald-100 text-emerald-800 text-xs px-2.5 py-1 rounded-lg font-bold border border-emerald-200';
   }
   if ($('posInvoicePriceBadge')) {
     $('posInvoicePriceBadge').textContent = `تسعيرة: ${isW ? 'جملة' : 'تجزئة'}${!state.posPriceOverride && cCount > 0 ? ' (خاص)' : ''}`;
@@ -966,6 +958,8 @@ async function handleQuickEntry(ev) {
   const input = ev.target;
   const rawCode = input && input.value != null ? String(input.value) : '';
   if (!rawCode.trim()) return;
+  const isScannerInput = !!(ev.isCamera || ev.isScanner || _qeBurst >= 6);
+  _qeBurst = 0;
   const cleanCode = rawCode.replace(/[\r\n\t\s]+/g, '').trim();
   let code = cleanCode;
   let qty = 1;
@@ -996,7 +990,7 @@ async function handleQuickEntry(ev) {
     input.value = '';
     return;
   }
-  if (!cleanCode.includes('*')) {
+  if (!cleanCode.includes('*') && !isScannerInput) {
     const ask = await Swal.fire({
       title: 'اختر العدد لهذا المنتج',
       html: `<b>${esc(product.name)}</b><br><span class="text-sm text-slate-500">السعر: ${fmtCur(res.price)}</span>`,
@@ -1015,7 +1009,7 @@ async function handleQuickEntry(ev) {
   const existing = state.cart.find((i) => i.productId === product.id && !i.isQuickOnly);
   if (existing) existing.qty = roundMoney(toNum(existing.qty) + qty);
   else state.cart.push({ productId: product.id, qty });
-  renderCart();
+  markCartEdited(product.id, true);
   autoSaveCart();
   playSound('scan');
   input.value = '';
@@ -1492,21 +1486,8 @@ function nextInvoiceNumber() {
   return id;
 }
 
-function applyProductStockDelta(p, delta, type, refId) {
-  if (!p) return null;
-  const d = roundMoney(delta);
-  if (!d) return null;
-  const prevStock = toNum(p.stock);
-  const prevDelta = toNum(p._stockDelta);
-  const next = roundMoney(prevStock + d);
-  p.stock = next;
-  const nd = roundMoney(prevDelta + d);
-  if (nd) p._stockDelta = nd; else delete p._stockDelta;
-  p._localTs = Date.now();
-  p._isDirty = true;
-  logStockMovement(p.id, type, prevStock, next, refId);
-  return { p, prevStock, prevDelta };
-}
+// تتبّع المخزون معطّل حسب الطلب: لا تغيير على الكميات
+function applyProductStockDelta() { return null; }
 
 function undoProductStockTouches(touches) {
   (touches || []).forEach((t) => {
@@ -1529,7 +1510,7 @@ function restoreInvoiceStock(inv) {
   return touches;
 }
 
-async function checkoutPOS(shouldPrint = true) {
+async function _checkoutPOSInner(shouldPrint = true) {
   if (isCheckoutSubmitting) return;
   if (!state.cart.length) return warn('السلة فارغة', 'أضف منتجات أولاً');
   const priceModeBadge = document.getElementById('posPriceTypeBadge');
@@ -1551,6 +1532,14 @@ async function checkoutPOS(shouldPrint = true) {
 
   if (manualDiscount > subtotal) {
     return Swal.fire('خطأ', 'الخصم لا يمكن أن يكون أكبر من إجمالي الفاتورة!', 'error');
+  }
+  if (discount > 0 && subtotal > 0 && discount / subtotal > 0.2) {
+    const confirmDiscount = await Swal.fire({
+      icon: 'warning', title: 'خصم مرتفع جداً!',
+      text: `الخصم ${fmtCur(discount)} (${roundMoney((discount / subtotal) * 100)}% من الفاتورة). هل أنت متأكد؟`,
+      showCancelButton: true, confirmButtonText: 'نعم، متأكد', cancelButtonText: 'إلغاء', confirmButtonColor: '#d33'
+    });
+    if (!confirmDiscount.isConfirmed) return;
   }
   for (const item of state.cart) {
     const info = getCartItemInfo(item);
@@ -1672,6 +1661,13 @@ async function checkoutPOS(shouldPrint = true) {
   } finally {
     setTimeout(() => { isCheckoutSubmitting = false; saveBtns.forEach(b => { b.disabled = false; }); }, 350);
   }
+}
+let _checkoutBusy = false;
+async function checkoutPOS(shouldPrint = true) {
+  if (_checkoutBusy) return; // منع الضغط المزدوج أثناء نوافذ التأكيد
+  _checkoutBusy = true;
+  try { return await _checkoutPOSInner(shouldPrint); }
+  finally { _checkoutBusy = false; }
 }
 window.checkoutPOS = checkoutPOS;
 
@@ -2810,16 +2806,7 @@ async function processClientItemReturn(clientId, productId, unitPrice, unitCost,
   const amt = calcLineTotal(unitPrice, qty);
   const prod = state.products.find(p => p.id === productId);
   const retId = 'ret_' + Date.now();
-  const prevStock = prod ? toNum(prod.stock) : null;
-  const prevDelta = prod ? toNum(prod._stockDelta) : 0;
-  if (prod && qty > 0) {
-    prod.stock = roundMoney(prevStock + qty);
-    const nd = roundMoney(prevDelta + qty);
-    if (nd) prod._stockDelta = nd; else delete prod._stockDelta;
-    prod._localTs = Date.now();
-    prod._isDirty = true;
-    logStockMovement(prod.id, 'return', prevStock, prod.stock, retId);
-  }
+  
   const profit = roundMoney(calcLineTotal(toNum(unitPrice) - toNum(unitCost), qty));
   const retObj = { id: retId, ts: Date.now(), date: nowStr(), clientId, clientName: c.name, productId, productName: prod ? prod.name : 'صنف', qty, unitPrice, unitCost, amount: amt, total: amt, profit, exchangeRate: getRate() };
   state.returns.push(retObj);
@@ -2827,10 +2814,7 @@ async function processClientItemReturn(clientId, productId, unitPrice, unitCost,
   const ok = await saveToStorage();
   if (!ok) {
     state.returns.pop();
-    if (prod && prevStock !== null) {
-      prod.stock = prevStock;
-      if (prevDelta) prod._stockDelta = prevDelta; else delete prod._stockDelta;
-    }
+    
     return;
   }
   renderClientReturnsTab(clientId); renderClientLedger(clientId); renderClientsGrid(); renderAll(); playSound('success');
@@ -3063,24 +3047,10 @@ async function savePurchase() {
   const prevCostMap = new Map(state.products.map(p => [p.id, toNum(p.cost)]));
   itemsCopy.forEach(it => {
     const prod = state.products.find(p => p.id === it.productId);
-    if (prod) {
-      const oldStock = toNum(prod.stock);
-      const oldCost = toNum(prod.cost);
-      const addedStock = toNum(it.qty);
-      const addedCost = toNum(it.costPrice);
-      const totalStock = roundMoney(oldStock + addedStock);
-      prod.stock = totalStock;
-      const nd = roundMoney(toNum(prod._stockDelta) + addedStock);
-      if (nd) prod._stockDelta = nd; else delete prod._stockDelta;
-      if (typeof logStockMovement === 'function') logStockMovement(prod.id, 'purchase', oldStock, totalStock, purId);
-      if (addedCost > 0) {
-        prod.cost = totalStock > 0
-          ? roundMoney(((oldStock * oldCost) + (addedStock * addedCost)) / totalStock)
-          : roundMoney(addedCost);
-      }
-      prod._localTs = Date.now();
-      prod._isDirty = true;
-    }
+    if (!prod) return;
+    if (toNum(it.costPrice) > 0) prod.cost = roundMoney(it.costPrice);
+    prod._localTs = Date.now();
+    prod._isDirty = true;
   });
   const pur = { id: purId, code, ts: Date.now(), date: nowStr(), companyId: cid, companyName: comp ? comp.name : '', items: itemsCopy, total, paid, remaining: rem, exchangeRate: getRate() };
   state.purchases.push(pur);
@@ -3989,3 +3959,114 @@ document.addEventListener('DOMContentLoaded', async () => {
   updatePrintQueueBadge();
   flushLocalPrintQueue();
 });
+/* ================= أدوات الصيانة والتنظيف ================= */
+const DEDUPE_KEYS = ['invoices', 'payments', 'returns', 'purchases', 'expenses', 'orders', 'personDebts', 'companyPayments', 'clients', 'products', 'companies'];
+function _dedupeById(arr) {
+  const out = [], pos = new Map(), dirty = new Set();
+  const ts = (x) => Math.max(Number(x._localTs) || 0, Number(x.deletedAt) || 0, Number(x.ts) || 0);
+  (arr || []).forEach((it) => {
+    if (!it || it.id == null) { out.push(it); return; }
+    const k = String(it.id);
+    if (pos.has(k)) { const i = pos.get(k); if (ts(it) > ts(out[i])) out[i] = it; dirty.add(k); }
+    else { pos.set(k, out.length); out.push(it); }
+  });
+  return { out, removed: (arr || []).length - out.length, dirty };
+}
+async function cleanDuplicateInvoicesUI() {
+  const total = DEDUPE_KEYS.reduce((n, k) => n + _dedupeById(state[k]).removed, 0);
+  if (!total) return Swal.fire('لا يوجد مكرر', 'لم يُعثر على سجلات مكررة بنفس الرقم.', 'success');
+  const c = await Swal.fire({ icon: 'warning', title: 'حذف المكرر', html: `وُجد <b>${total}</b> سجل مكرر بنفس الرقم.<br><small>تُبقى النسخة الأحدث من كل سجل.</small>`, showCancelButton: true, confirmButtonText: 'نعم، احذف', cancelButtonText: 'إلغاء', confirmButtonColor: '#d97706' });
+  if (!c.isConfirmed) return;
+  DEDUPE_KEYS.forEach((k) => {
+    const r = _dedupeById(state[k]);
+    if (!r.removed) return;
+    r.out.forEach((it) => { if (it && it.id != null && r.dirty.has(String(it.id))) { it._isDirty = true; it._localTs = Date.now(); } });
+    state[k] = r.out;
+  });
+  logAudit('حذف المكرر', `${total} سجل`);
+  if (await saveToStorage()) { renderAll(); playSound('success'); toast(`تم حذف ${total} سجل مكرر`); }
+}
+function _pendingUploads() {
+  if (window.FireSync && typeof FireSync._pendingUploadCount === 'function') return FireSync._pendingUploadCount();
+  return CLOUD_SYNC_KEYS.reduce((n, k) => n + (state[k] || []).filter((it) => it && it._isDirty).length, 0);
+}
+async function cancelUploadQueueUI() {
+  const n = _pendingUploads();
+  if (!n) return Swal.fire('لا يوجد طابور', 'لا توجد تغييرات معلّقة للرفع.', 'info');
+  const r = await Swal.fire({
+    icon: 'warning', title: 'طابور الرفع المعلّق',
+    html: `يوجد <b>${n}</b> سجل لم يُرفع للسحابة.<br><small style="color:#e11d48;font-weight:700">الإلغاء يُبقي هذه التغييرات على هذا الجهاز فقط ولن تصل للأجهزة الأخرى.</small>`,
+    showCancelButton: true, showDenyButton: true,
+    confirmButtonText: 'إلغاء الطابور', denyButtonText: 'أعد المحاولة الآن', cancelButtonText: 'رجوع',
+    confirmButtonColor: '#d33', denyButtonColor: '#0F5C4E'
+  });
+  if (r.isDenied) {
+    if (window.FireSync && FireSync.currentUser) { await FireSync.saveToCloud(state); toast('تمت محاولة الرفع', 'info'); }
+    else warn('غير مسجّل', 'سجّل الدخول من الإعدادات لرفع البيانات.', 'info');
+    return;
+  }
+  if (!r.isConfirmed) return;
+  const now = Date.now();
+  CLOUD_SYNC_KEYS.forEach((k) => (state[k] || []).forEach((it) => {
+    if (!it || !it._isDirty) return;
+    delete it._isDirty; delete it._cloudFail; delete it._stockDelta;
+    it._mirroredAt = Math.max(now, Number(it._localTs) || 0, Number(it.ts) || 0, Number(it.deletedAt) || 0);
+  }));
+  captureCloudFingerprint();
+  if (window.FireSync) {
+    FireSync._pendingSave = null; FireSync._hasPendingUpload = false;
+    clearTimeout(FireSync._retryTimer); FireSync._retryDelay = 4000; FireSync._lastError = '';
+    FireSync._updateLoginUI(FireSync.currentUser);
+  }
+  logAudit('إلغاء طابور الرفع', `${n} سجل`);
+  await AshourDB.save(state);
+  toast('تم إلغاء طابور الرفع', 'info');
+}
+async function cleanAuditLogUI() {
+  const signed = !!(window.FireSync && FireSync.currentUser);
+  if (signed && !navigator.onLine) return warn('لا يوجد اتصال', 'مسح السجل من السحابة يحتاج إنترنت، وإلا سيعود السجل عند المزامنة.', 'info');
+  const c = await Swal.fire({ icon: 'warning', title: 'مسح سجل التدقيق', text: signed ? 'سيُمسح السجل من هذا الجهاز ومن السحابة.' : 'سيُمسح السجل من هذا الجهاز.', showCancelButton: true, confirmButtonText: 'نعم، امسح', cancelButtonText: 'إلغاء', confirmButtonColor: '#d33' });
+  if (!c.isConfirmed) return;
+  Swal.fire({ title: 'جاري المسح...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+  try {
+    if (signed) await FireSync._deleteCollection(FireSync.currentUser.uid, 'auditLog');
+    state.auditLog = [];
+    logAudit('مسح سجل التدقيق', 'تم مسح السجل السابق');
+    await saveToStorage({ touchTime: false });
+    renderReports();
+    Swal.fire('تم', 'تم مسح سجل التدقيق.', 'success');
+  } catch (e) { warn('خطأ', 'تعذّر المسح: ' + ((e && e.message) || e), 'error'); }
+}
+async function openPrintQueueModal() {
+  const list = $('printQueueList'); if (!list) return;
+  openModal('printQueueModal');
+  const user = window.FireSync && FireSync.currentUser;
+  if (!user || !window.firebaseDB) { list.innerHTML = '<div class="text-center text-rose-500 font-bold p-4">سجّل الدخول بحساب Google من الإعدادات أولاً.</div>'; return; }
+  if (!navigator.onLine) { list.innerHTML = '<div class="text-center text-amber-600 font-bold p-4">لا يوجد اتصال بالإنترنت.</div>'; return; }
+  list.innerHTML = '<div class="text-center text-slate-500 py-4"><i class="fa-solid fa-spinner fa-spin text-2xl"></i></div>';
+  try {
+    const snap = await window.firebaseDB.collection('users').doc(user.uid).collection('print_queue').orderBy('createdAt', 'desc').limit(50).get();
+    if (snap.empty) { list.innerHTML = '<div class="text-center text-slate-500 p-4">لا يوجد سجل طباعة.</div>'; return; }
+    list.innerHTML = snap.docs.map((d) => {
+      const x = d.data() || {}, pending = x.status === 'pending';
+      const when = x.createdAt ? new Date(x.createdAt).toLocaleString('ar-EG') : '';
+      return `<div class="flex items-center justify-between gap-2 p-3 rounded-xl border ${pending ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}">
+        <div class="min-w-0">
+          <div class="font-bold text-sm ${pending ? 'text-amber-800' : 'text-emerald-800'}"><i class="fa-solid ${pending ? 'fa-clock' : 'fa-circle-check'}"></i> ${pending ? 'معلّقة' : 'تمت الطباعة'}</div>
+          <div class="text-xs text-slate-500 mt-1">فاتورة: <b>${esc((x.invoiceData && x.invoiceData.id) || d.id)}</b></div>
+          <div class="text-[10px] text-slate-400">${esc(when)}</div>
+        </div>
+        ${pending ? `<button type="button" onclick="deletePrintJob('${esc(d.id)}')" class="bg-rose-100 text-rose-600 px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-trash"></i> إلغاء</button>` : ''}
+      </div>`;
+    }).join('');
+  } catch (e) { list.innerHTML = `<div class="text-center text-rose-500 p-4">خطأ: ${esc((e && e.message) || e)}</div>`; }
+}
+async function deletePrintJob(docId) {
+  const r = await Swal.fire({ icon: 'question', title: 'إلغاء أمر الطباعة؟', showCancelButton: true, confirmButtonText: 'نعم', cancelButtonText: 'رجوع', confirmButtonColor: '#d33' });
+  if (!r.isConfirmed) return;
+  try {
+    await window.firebaseDB.collection('users').doc(FireSync.currentUser.uid).collection('print_queue').doc(docId).delete();
+    toast('تم إلغاء الأمر');
+    openPrintQueueModal();
+  } catch (e) { warn('خطأ', (e && e.message) || String(e), 'error'); }
+}
