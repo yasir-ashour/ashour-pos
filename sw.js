@@ -1,14 +1,14 @@
 /* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة */
-const CACHE_NAME = 'ashour-pos-v53'; // 👈 غيّر هذا الرقم في كل تحديث
-const V = '?v=75'; // يجب أن يطابق ?v= في index.html
+const CACHE_NAME = 'ashour-pos-v94'; // 👈 غيّر هذا الرقم في كل تحديث
+const V = '?v=76'; // يجب أن يطابق ?v= في index.html
 const FB = 'https://www.gstatic.com/firebasejs/8.10.1/firebase-';
 
 const ASSETS = [
   './index.html', './manifest.json', './logo.png', './icon-192.png',
   './tailwind.js', './sweetalert2.js', './fontawesome.css',
-  './firebase-sync.js' + V, './db.js' + V, './app.js' + V, './updates.js' + V,
+  './firebase-sync.js' + V, './db.js' + V, './app.js' + V, './updates.js' + V, './upgrade.js' + V,
   FB + 'app.js', FB + 'auth.js', FB + 'firestore.js',
-  'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js',
+  'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js',
   'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
   'https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js',
   'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'
