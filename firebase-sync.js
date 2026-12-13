@@ -528,11 +528,14 @@ const FireSync = {
     if (!this.currentUser || !navigator.onLine || !window.firebaseDB || !invoice || this._wiping) return false;
     try {
       const clean = JSON.parse(JSON.stringify(invoice));
-      const ref = await window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').add({
-        status: 'pending',
-        invoiceData: clean,
-        createdAt: Date.now()
-      });
+      delete clean._isDirty;
+      delete clean._mirroredAt;
+      // رقم الوثيقة = رقم الفاتورة حتى لا يتكرر أمر الطباعة لنفس الفاتورة
+      const ref = window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').doc(String(invoice.id).replace(/\//g, '_'));
+      await Promise.race([
+        ref.set({ status: 'pending', invoiceData: clean, createdAt: Date.now() }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة إرسال الطباعة')), 10000))
+      ]);
       try {
         let unsub = null;
         unsub = ref.onSnapshot((d) => {
