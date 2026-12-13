@@ -1,9 +1,9 @@
-/* upgrade.js — ترقية واجهة مركز عاشور (v76)
+/* upgrade.js — ترقية واجهة مركز عاشور (v77)
    ملف مستقل يُحمَّل بعد app.js مباشرة. لا يغيّر منطق الحفظ والمزامنة الموجود،
    ويستبدل فقط الواجهات والدوال المذكورة أدناه. */
 (function () {
   'use strict';
-  const g = window, BUILD = 'v76';
+  const g = window, BUILD = 'v77';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -25,6 +25,12 @@ html.dark #abNav{background:#1e293b;border-color:#334155}
 html.dark #abNav button.on{color:#34d399;background:rgba(16,185,129,.16)}
 @media (max-width:1279px){#abNav{display:flex}body{padding-bottom:calc(70px + env(safe-area-inset-bottom,0px))!important}.mobile-cart-bar{bottom:calc(66px + env(safe-area-inset-bottom,0px))!important}}
 @media (min-width:1025px) and (max-width:1279px){.pos-v2-products,.pos-v2-cart{max-height:calc(100dvh - 180px)!important}}
+/* إصلاح قصّ الجانب الأيسر: شريط الاختصارات والفئات كانا يوسّعان عمود الكاشير فوق عرض الشاشة */
+.pos-v2-layout{grid-template-columns:minmax(0,1fr)!important}
+@media (min-width:1025px){.pos-v2-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important}}
+main,.tab-view,.pos-v2-layout>*,.pos-v2-products,.pos-v2-products>*{min-width:0!important}
+.pos-v2-products>*{max-width:100%}
+#posCategoryFilter,.pos-v2-products .overflow-x-auto{max-width:100%}
 
 @media (max-width:1279px){
 .pos-v2-cart #cartItemsList .cart-item-row{flex-wrap:wrap;row-gap:8px;padding:12px 8px!important}
