@@ -593,9 +593,9 @@ tailwind.config = {
           <div class="bg-white border rounded-lg p-1.5 space-y-1">
             <div class="flex justify-between items-center">
               <label class="text-[11px] font-bold text-slate-600">المدفوع:</label>
-              <div class="flex gap-1">
-                <button type="button" onclick="setPaidExact()" class="bg-emerald-100 text-emerald-800 hover:bg-emerald-200 text-[10px] px-1.5 py-0.5 rounded font-bold">نقد كامل</button>
-                <button type="button" onclick="setCreditMode()" class="bg-rose-100 text-rose-800 hover:bg-rose-200 text-[10px] px-1.5 py-0.5 rounded font-bold">آجل</button>
+              <div class="flex gap-2 w-full">
+                <button type="button" onclick="setPaidExact()" class="flex-1 bg-emerald-600 text-white hover:bg-emerald-700 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1"><i class="fa-solid fa-money-bill-wave"></i> مدفوع كامل</button>
+                <button type="button" onclick="setCreditMode()" class="flex-1 bg-rose-600 text-white hover:bg-rose-700 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1"><i class="fa-solid fa-clock"></i> آجل (دين)</button>
               </div>
             </div>
             <input type="number" step="any" min="0" id="posPaidAmount" oninput="updatePaymentSummaryPreview()" onkeydown="if(event.key==='Enter')checkoutPOS()" placeholder="المبلغ المدفوع" class="w-full bg-slate-50 border rounded-lg p-2 text-xs font-bold">
@@ -971,6 +971,15 @@ tailwind.config = {
         </div>
       </div>
 
+      <div class="space-y-3 p-4 bg-amber-50 border border-amber-200 rounded-2xl">
+        <h3 class="font-bold text-sm text-amber-800"><i class="fa-solid fa-broom"></i> أدوات الصيانة والتنظيف</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button type="button" onclick="cleanDuplicateInvoicesUI()" class="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-2"><i class="fa-solid fa-clone"></i> حذف السجلات المكررة</button>
+          <button type="button" onclick="cancelUploadQueueUI()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-2"><i class="fa-solid fa-cloud-arrow-up"></i> طابور الرفع المعلّق</button>
+          <button type="button" onclick="cleanAuditLogUI()" class="bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-2"><i class="fa-solid fa-eraser"></i> مسح سجل التدقيق</button>
+          <button type="button" onclick="openPrintQueueModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs py-2.5 px-3 rounded-xl shadow-sm flex items-center justify-center gap-2"><i class="fa-solid fa-print"></i> سجل الطباعة السحابي</button>
+        </div>
+      </div>
       <div class="space-y-2 num-tabular">
         <h3 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-hard-drive text-emerald-600"></i> حالة التخزين</h3>
         <div id="storageStatus" class="text-sm font-bold bg-slate-50 border rounded-xl p-3 space-y-1"><div class="text-slate-500">جارٍ الفحص...</div></div>
@@ -1426,6 +1435,7 @@ tailwind.config = {
   // ربط المتغيرات ليتعرف عليها الكود الخاص بك
   window.firebaseAuth = firebase.auth();
   window.firebaseDB = firebase.firestore();
+  window.firebaseDB.enablePersistence({ synchronizeTabs: true }).catch(e => console.warn('persistence', e.code));
   window.googleProvider = new firebase.auth.GoogleAuthProvider();
   window.firebaseSignIn = (provider) => firebase.auth().signInWithPopup(provider || window.googleProvider);
   window.firebaseSignOut = () => firebase.auth().signOut();
@@ -1438,10 +1448,10 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="firebase-sync.js?v=69"></script>
-<script src="db.js?v=69"></script>
-<script src="app.js?v=69"></script>
-<script src="updates.js?v=69"></script>
+<script src="firebase-sync.js?v=75"></script>
+<script src="db.js?v=75"></script>
+<script src="app.js?v=75"></script>
+<script src="updates.js?v=75"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
@@ -1469,5 +1479,15 @@ tailwind.config = {
   <button type="button" onclick="openMobileMenu()" class="flex flex-col items-center p-2 text-slate-500 min-h-0"><i class="fa-solid fa-bars text-lg"></i><span class="text-[10px] font-bold mt-1">المزيد</span></button>
 </nav>
 
+<div id="printQueueModal" onclick="if(event.target===this)closeModal('printQueueModal')" class="fixed inset-0 bg-black/60 z-[95] hidden items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-2xl w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto modal-anim">
+    <div class="flex justify-between items-center pb-2 border-b">
+      <h3 class="text-lg font-bold text-ashour"><i class="fa-solid fa-cloud-arrow-up"></i> سجل الطباعة السحابي</h3>
+      <button type="button" onclick="closeModal('printQueueModal')" class="text-slate-400 hover:text-rose-500 text-2xl font-bold">&times;</button>
+    </div>
+    <div id="printQueueList" class="space-y-2"></div>
+    <button type="button" onclick="closeModal('printQueueModal')" class="w-full bg-slate-200 text-slate-700 py-2 rounded-xl font-bold text-sm">إغلاق</button>
+  </div>
+</div>
 </body>
 </html>
