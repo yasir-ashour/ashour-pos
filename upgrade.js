@@ -1,9 +1,9 @@
-/* upgrade.js — ترقية واجهة مركز عاشور (v77)
+/* upgrade.js — ترقية واجهة مركز عاشور (v78)
    ملف مستقل يُحمَّل بعد app.js مباشرة. لا يغيّر منطق الحفظ والمزامنة الموجود،
    ويستبدل فقط الواجهات والدوال المذكورة أدناه. */
 (function () {
   'use strict';
-  const g = window, BUILD = 'v77';
+  const g = window, BUILD = 'v78';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -175,6 +175,56 @@ html.dark .inv-b button{background:#334155;color:#e2e8f0}
 .pn-k{position:relative;width:var(--k);height:var(--k);border-radius:50%;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.12);color:#fff;font-size:calc(var(--k) * .4);font-weight:700;font-family:'Inter','IBM Plex Sans Arabic',sans-serif;backdrop-filter:blur(8px);overflow:hidden;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .12s,background .2s;padding:0;min-height:0}
 .pn-k.fn{font-size:calc(var(--k) * .28);background:rgba(255,255,255,.06)}
 .pn-k:active,.pn-k.down{transform:scale(.88);background:rgba(255,255,255,.34)}
+.rt-search{display:flex;align-items:center;gap:8px;background:#fff;border:2px solid #cbd5e1;border-radius:16px;padding:0 10px;margin-bottom:6px}
+.rt-search:focus-within{border-color:#0F5C4E;box-shadow:0 0 0 4px rgba(15,92,78,.12)}
+.rt-search i{color:#64748b;font-size:18px}
+.rt-search input{flex:1;min-width:0;height:54px;border:0!important;outline:0;background:transparent!important;font-size:17px!important;font-weight:700;color:#0f172a}
+.rt-search button{width:44px;height:44px;border:0;border-radius:12px;background:#e2e8f0;font-size:24px;line-height:1;color:#475569}
+.rt-count{font-size:13px;font-weight:800;color:#64748b;margin:0 4px 8px}
+.rt-card .m2{color:#334155;font-weight:700;font-size:14px;margin-top:4px;line-height:1.5}
+html.dark .rt-search{background:#0f172a;border-color:#334155}html.dark .rt-search input{color:#e2e8f0}html.dark .rt-card .m2{color:#cbd5e1}
+
+/* ===== تكبير ووضوح للجوال (حتى 1023 بكسل) ===== */
+@media (max-width:1023px){
+html:not(.dark) .text-slate-400{color:#64748b!important}
+html:not(.dark) .text-slate-500{color:#475569!important}
+button,select{touch-action:manipulation}
+input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea{font-size:16px!important}
+input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select{min-height:46px}
+button{min-height:44px}
+[class*="text-[9px]"]{font-size:12px!important}
+[class*="text-[10px]"]{font-size:12.5px!important}
+[class*="text-[11px]"]{font-size:13.5px!important}
+.text-xs{font-size:14px!important}
+.text-sm{font-size:15.5px!important}
+.ab-kbbar{display:none!important}
+header #headerStoreName{font-size:18px!important}
+header button,header .theme-toggle{min-width:46px;min-height:46px}
+header .theme-toggle{width:46px;height:46px}
+#syncStatus,#saveStatusIndicator{font-size:12.5px!important}
+.pos-v2-products button{min-height:48px}
+#quickEntryInput,#posSearch{min-height:52px!important}
+.pos-v2-products .flex-wrap>button{font-size:15px!important;padding:0 16px!important}
+#posCategoryFilter{min-height:70px;padding:10px!important}
+.pos-cat-btn{font-size:15px!important;padding:0 18px!important;min-height:48px!important;border-radius:14px!important}
+#posProductsGrid{gap:10px!important}
+#posProductsGrid>div{min-height:128px!important;padding:12px!important;border-radius:16px!important}
+#posProductsGrid h4{font-size:17.5px!important;line-height:1.35!important}
+#posProductsGrid .border-t{padding-top:8px!important}
+#posProductsGrid .border-t span{font-size:16.5px!important;font-weight:900!important}
+#posProductsGrid .border-t>div{width:40px!important;height:40px!important;border-radius:12px!important}
+#posProductsGrid .border-t>div i{font-size:16px!important}
+.mobile-cart-bar button{min-height:62px!important;font-size:18px!important;border-radius:18px!important}
+#abNav button{font-size:12.5px}#abNav button i{font-size:23px}
+#productsTableBody td,#personDebtsTableBody td,#expensesTableBody td,#purchasesTableBody td{padding-top:13px!important;padding-bottom:13px!important;font-size:15.5px!important}
+#productsTableBody button{min-width:48px;min-height:48px}
+#clientsGrid button,#companiesGrid button,#ordersGrid button{min-height:48px;font-size:14.5px!important}
+.rt-card .t{font-size:17px}.rt-card .m{font-size:15px}.rt-card .b{font-size:15px}
+.swal2-popup{font-size:1.05rem!important;width:min(94vw,32em)!important}
+.swal2-styled{min-height:50px;font-size:16.5px!important}
+.swal2-input,.swal2-select,.swal2-textarea{font-size:17px!important;min-height:3em}
+}
+
 .pn-k::after{content:'';position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.6) 0,transparent 62%);opacity:0}
 .pn-k.down::after{animation:pnRip .5s ease-out}
 @keyframes pnRip{0%{opacity:.9;transform:scale(.3)}100%{opacity:0;transform:scale(1.4)}}
@@ -570,13 +620,36 @@ html.dark .inv-b button{background:#334155;color:#e2e8f0}
       return Object.assign(l, { returned: here, avail: Math.max(0, Math.min(roundMoney(l.sold - here), roundMoney(soldAll - retAll))), take: 0 });
     });
   }
+  let rtQ = '', rtCid = null, rtTimer = 0;
+  const digits = (x) => String(x == null ? '' : x).replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  function ensureRtSearch() {
+    const list = $id('clientReturnableItemsList'); if (!list || $id('rtSearchBox')) return;
+    const box = mk('<div id="rtSearchBox"><div class="rt-search"><i class="fa-solid fa-magnifying-glass"></i><input id="rtSearch" type="search" placeholder="ابحث برقم الفاتورة أو الصنف أو التاريخ أو المبلغ" autocomplete="off" enterkeyhint="search"><button type="button" id="rtClear" aria-label="مسح البحث">&times;</button></div><div class="rt-count" id="rtCount"></div></div>');
+    list.parentNode.insertBefore(box, list);
+    const inp = $id('rtSearch'), clr = $id('rtClear');
+    const go = () => { rtQ = inp.value; clr.style.display = rtQ ? '' : 'none'; if (state.currentLedgerClientId) g.renderClientReturnsTab(state.currentLedgerClientId); };
+    inp.addEventListener('input', () => { clearTimeout(rtTimer); rtTimer = setTimeout(go, 120); });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(rtTimer); go(); inp.blur(); } });
+    clr.addEventListener('click', () => { inp.value = ''; go(); inp.focus(); });
+    clr.style.display = 'none';
+  }
+  function invHay(inv) {
+    let d = ''; try { const dt = new Date(inv.ts); d = dt.toLocaleDateString('en-GB') + ' ' + dt.toISOString().slice(0, 10); } catch (_) {}
+    return normalizeArabic(digits([inv.id, inv.date, d, inv.total, inv.paid, (inv.items || []).map((x) => x.name).join(' ')].join(' ')));
+  }
   g.renderClientReturnsTab = function (clientId) {
     const list = $id('clientReturnableItemsList'), hist = $id('clientReturnsHistoryList'); if (!list) return;
-    const invs = state.invoices.filter((i) => !i.isDeleted && i.clientId === clientId && i.status === 'active').sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    list.innerHTML = invs.map((inv) => {
-      const n = returnable(inv).filter((l) => l.avail > 0).length;
-      return '<button type="button" class="rt-card' + (n ? '' : ' dis') + '" ' + (n ? 'onclick="openReturnCart(\'' + esc(clientId) + '\',\'' + esc(inv.id) + '\')"' : 'disabled') + '><div class="t"><span>' + esc(inv.id) + '</span><span>' + fmtCur(inv.total) + '</span></div><div class="m">' + esc(inv.date || '') + ' • ' + (inv.items || []).length + ' صنف</div><div class="b">' + (n ? 'قابل للإرجاع: ' + n + ' صنف ‹' : 'لا يوجد ما يُرجَع') + '</div></button>';
-    }).join('') || '<div class="text-center py-6 text-slate-400 text-sm font-bold">لا توجد فواتير لهذا الزبون</div>';
+    ensureRtSearch();
+    if (clientId !== rtCid) { rtCid = clientId; rtQ = ''; const i = $id('rtSearch'); if (i) i.value = ''; const c = $id('rtClear'); if (c) c.style.display = 'none'; }
+    const q = normalizeArabic(digits(rtQ.trim()));
+    const all = state.invoices.filter((i) => !i.isDeleted && i.clientId === clientId && i.status === 'active').sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const shown = q ? all.filter((inv) => invHay(inv).includes(q)) : all;
+    const cnt = $id('rtCount'); if (cnt) cnt.textContent = q ? 'نتائج البحث: ' + shown.length + ' من ' + all.length + ' فاتورة' : all.length + ' فاتورة';
+    list.innerHTML = shown.map((inv) => {
+      const n = returnable(inv).filter((l) => l.avail > 0).length, its = inv.items || [];
+      const names = its.slice(0, 4).map((x) => esc(x.name)).join('، ') + (its.length > 4 ? '…' : '');
+      return '<button type="button" class="rt-card' + (n ? '' : ' dis') + '" ' + (n ? 'onclick="openReturnCart(\'' + esc(clientId) + '\',\'' + esc(inv.id) + '\')"' : 'disabled') + '><div class="t"><span>' + esc(inv.id) + '</span><span>' + fmtCur(inv.total) + '</span></div><div class="m">' + esc(inv.date || '') + ' • ' + its.length + ' صنف</div><div class="m2">' + names + '</div><div class="b">' + (n ? 'قابل للإرجاع: ' + n + ' صنف ‹' : 'لا يوجد ما يُرجَع') + '</div></button>';
+    }).join('') || '<div class="text-center py-6 text-slate-400 text-sm font-bold">' + (q ? 'لا توجد فاتورة مطابقة للبحث' : 'لا توجد فواتير لهذا الزبون') + '</div>';
     if (hist) {
       const rs = state.returns.filter((r) => r.clientId === clientId).sort((a, b) => (b.ts || 0) - (a.ts || 0));
       hist.innerHTML = rs.length ? rs.map((r) => '<div class="flex justify-between items-center border-b border-slate-200/70 pb-1"><span>' + esc(r.date) + ' — <b>' + esc(r.productName) + '</b> (' + fmt(r.qty) + ')' + (r.invoiceId ? ' • ' + esc(r.invoiceId) : '') + '</span><span class="text-emerald-700 font-bold">-' + fmtCur(r.amount) + '</span></div>').join('') : '<div class="text-slate-400 text-xs">لا توجد مرتجعات</div>';
@@ -778,6 +851,7 @@ html.dark .inv-b button{background:#334155;color:#e2e8f0}
   buildPin();
   function init() {
     try { const sp = JSON.parse(sessionStorage.getItem('ab_pinned') || '[]'); if (Array.isArray(sp)) sp.forEach((x) => pinned.push(String(x))); } catch (_) {}
+    $$('.kbd-hint').forEach((k) => { const bar = k.closest('.overflow-x-auto'); if (bar && bar.closest('.pos-v2-products')) bar.classList.add('ab-kbbar'); });
     buildNav(); updateExtras(); cartExtras(); buildPad(); buildConfirm(); buildRet(); ensureInvBox(); clientDetailExtras(); swWatch(); brand();
     setTimeout(brand, 1500);
   }
