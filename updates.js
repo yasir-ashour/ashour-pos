@@ -45,6 +45,7 @@
     if (typeof AshourDB !== 'undefined' && AshourDB.saveBackup) AshourDB.saveBackup(state).catch(() => {});
 
     setTimeout(() => {
+      if ((typeof Swal !== 'undefined' && Swal.isVisible()) || (state.cart && state.cart.length > 0)) return;
       Swal.fire({
         icon: 'info', title: '💾 نسخة احتياطية خارجية',
         html: `بياناتك محفوظة داخل المتصفح فقط.<br>لحماية من مسح البيانات أو تعطّل الجهاز:<br><b>نزّل نسخة الآن</b> (يُنصح بحفظها على Drive أو USB).<br><small class="text-slate-500">سنُذكّرك يومياً.</small>`,
