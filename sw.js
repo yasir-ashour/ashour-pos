@@ -1,49 +1,63 @@
-const CACHE_NAME = 'ashour-pos-v52'; // درع المخزون + أرشيف محلي + واجهة الزبائن والتقارير
+/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة */
+const CACHE_NAME = 'ashour-pos-v53'; // 👈 غيّر هذا الرقم في كل تحديث
+const V = '?v=75'; // يجب أن يطابق ?v= في index.html
+const FB = 'https://www.gstatic.com/firebasejs/8.10.1/firebase-';
+
 const ASSETS = [
-  './', './index.html', './app.js', './db.js', './firebase-sync.js', './updates.js', './manifest.json',
-  './tailwind.js', './sweetalert2.js', './fontawesome.css', './logo.png'
+  './index.html', './manifest.json', './logo.png', './icon-192.png',
+  './tailwind.js', './sweetalert2.js', './fontawesome.css',
+  './firebase-sync.js' + V, './db.js' + V, './app.js' + V, './updates.js' + V,
+  FB + 'app.js', FB + 'auth.js', FB + 'firestore.js',
+  'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js',
+  'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
+  'https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js',
+  'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'
 ];
-const SKIP_HOSTS = /firestore\.googleapis\.com|identitytoolkit|securetoken\.googleapis|firebaseinstallations/;
 
-self.addEventListener('install', (event) => {
-  self.skipWaiting();
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => Promise.allSettled(ASSETS.map(a => cache.add(a))))
+const SKIP = /firestore\.googleapis|identitytoolkit|securetoken|firebaseinstallations|\/__\/auth/;
+
+self.addEventListener('install', e => {
+  e.waitUntil(
+    caches.open(CACHE_NAME).then(cache => {
+      return Promise.all(
+        ASSETS.map(url => {
+          return cache.add(new Request(url, { cache: 'reload' })).catch(err => {
+            console.warn('فشل تحميل ملف في الكاش:', url);
+          });
+        })
+      );
+    }).then(() => self.skipWaiting())
   );
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then(keys => Promise.all(keys.map(k => (k !== CACHE_NAME ? caches.delete(k) : null))))
-      .then(() => self.clients.claim())
+self.addEventListener('activate', e => {
+  e.waitUntil(
+    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+    .then(() => self.clients.claim())
   );
 });
 
-self.addEventListener('fetch', (event) => {
-  const req = event.request;
-  if (req.method !== 'GET') return;
-  if (!req.url.startsWith('http') || SKIP_HOSTS.test(req.url)) return; // Firebase يبقى مباشراً
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET' || !req.url.startsWith('http') || SKIP.test(req.url)) return;
 
-  event.respondWith((async () => {
+  e.respondWith((async () => {
+    const page = req.mode === 'navigate';
+    const hit = await caches.match(req, { ignoreVary: true });
+    if (hit && !page) return hit;
+
     try {
-      const res = await Promise.race([
-        fetch(req),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000))
-      ]);
-      if (res && res.status === 200) {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then(c => c.put(req, clone)).catch(() => {});
+      const fetchPromise = fetch(req);
+      const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000));
+      const res = await (page ? Promise.race([fetchPromise, timeoutPromise]) : fetchPromise);
+
+      if (res.status === 200) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
       }
       return res;
-    } catch (_) {
-      const cached = await caches.match(req);
-      if (cached) return cached;
-      if (req.mode === 'navigate') {
-        const idx = await caches.match('./index.html');
-        if (idx) return idx;
-      }
-      return new Response('', { status: 504 });
+    } catch (err) {
+      return hit || (page && await caches.match('./index.html')) || new Response('انقطع الاتصال', { status: 504 });
     }
   })());
 });
