@@ -603,12 +603,13 @@ function renderInventory() {
 
 /* ---------- أرصدة الزبائن ---------- */
 function getClientRawBalance(clientId) {
-  const c = state.clients.find(x => x.id === clientId); if (!c) return 0;
+  const c = state.clients.find(x => String(x.id) === String(clientId)); if (!c) return 0;
+  const same = (id) => String(id) === String(clientId);
   return roundMoney(toNum(c.openingDebt) +
-    sumList(state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active'), i => i.remaining) +
-    sumList((state.directSales||[]).filter(s => s.clientId === clientId), s => s.remaining) -
-    sumList(state.payments.filter(p => !p.isDeleted && p.clientId === clientId), p => p.amount) -
-    sumList(state.returns.filter(r => r.clientId === clientId), r => r.amount));
+    sumList(state.invoices.filter(i => !i.isDeleted && same(i.clientId) && i.status === 'active'), i => i.remaining) +
+    sumList((state.directSales||[]).filter(s => same(s.clientId)), s => s.remaining) -
+    sumList(state.payments.filter(p => !p.isDeleted && same(p.clientId)), p => p.amount) -
+    sumList(state.returns.filter(r => same(r.clientId)), r => r.amount));
 }
 function getClientDebt(clientId) { return Math.max(0, getClientRawBalance(clientId)); }
 function getBalanceBefore(clientId, ts) {
@@ -804,7 +805,7 @@ function populatePosClients() {
 function selectPosClient(id) { selectClientById(id); }
 window.selectPosClient = selectPosClient;
 function selectClientById(id, silent = false) {
-  const c = state.clients.find(x => x.id === id) || state.clients[0]; if (!c) return;
+  const c = state.clients.find(x => String(x.id) === String(id)) || state.clients[0]; if (!c) return;
   $('posClientSelect').value = c.id;
   $('selectedClientText').textContent = c.name;
   $('clientDropdownList').classList.add('hidden');
@@ -953,6 +954,48 @@ window.trackQuickEntrySpeed = trackQuickEntrySpeed;
 function splitBarcodes(v) {
   return String(v || '').split(/[,،\s]+/).map(s => s.trim()).filter(Boolean);
 }
+function normScanCode(raw) {
+  return String(raw || '')
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\r\n\t\s]+/g, '')
+    .trim();
+}
+function findProductByCode(raw) {
+  const code = normScanCode(raw);
+  if (!code) return null;
+  const fold = (s) => {
+    const n = normScanCode(s);
+    return n.replace(/^0+/, '') || '0';
+  };
+  const want = fold(code);
+  return (state.products || []).find((p) => {
+    if (!p || p.isDeleted) return false;
+    const codes = splitBarcodes(p.barcode).concat([p.sku, p.id]);
+    return codes.some((c) => {
+      const n = normScanCode(c);
+      return n === code || fold(n) === want;
+    });
+  }) || null;
+}
+function commitCartQty(product, qty) {
+  if (!product) return 0;
+  const q = Math.max(0.01, roundMoney(toNum(qty) || 1));
+  const ex = state.cart.find((i) => String(i.productId) === String(product.id) && !i.isQuickOnly);
+  if (ex) ex.qty = roundMoney(toNum(ex.qty) + q);
+  else state.cart.push({ productId: product.id, qty: q });
+  playSound('add');
+  markCartEdited(product.id, true);
+  autoSaveCart();
+  if (window.__reopenCart && typeof toggleMobileCart === 'function') {
+    window.__reopenCart = false;
+    try { toggleMobileCart(true); } catch (_) {}
+  }
+  return q;
+}
+window.normScanCode = normScanCode;
+window.findProductByCode = findProductByCode;
+window.commitCartQty = commitCartQty;
 async function handleQuickEntry(ev) {
   if (!ev || ev.key !== 'Enter') return;
   const input = ev.target;
@@ -960,7 +1003,7 @@ async function handleQuickEntry(ev) {
   if (!rawCode.trim()) return;
   const isScannerInput = !!(ev.isCamera || ev.isScanner || _qeBurst >= 6);
   _qeBurst = 0;
-  const cleanCode = rawCode.replace(/[\r\n\t\s]+/g, '').trim();
+  const cleanCode = normScanCode(rawCode);
   let code = cleanCode;
   let qty = 1;
   if (cleanCode.includes('*')) {
@@ -968,13 +1011,7 @@ async function handleQuickEntry(ev) {
     code = parts[0].trim();
     qty = Math.max(0.01, Number(parts[1]) || 1);
   }
-  const product = state.products.find((p) => {
-    if (!p || p.isDeleted) return false;
-    const stored = splitBarcodes(p.barcode);
-    const sku = String(p.sku || '').trim();
-    const id = String(p.id || '').trim();
-    return stored.includes(code) || sku === code || id === code;
-  });
+  const product = findProductByCode(code);
   if (!product) {
     playSound('error');
     Swal.fire('غير موجود', 'هذا الباركود غير مسجل أو غير مطابق', 'warning');
@@ -1006,7 +1043,7 @@ async function handleQuickEntry(ev) {
     if (!ask.isConfirmed) { input.value = ''; input.focus(); return; }
     qty = Math.max(0.01, roundMoney(ask.value) || 1);
   }
-  const existing = state.cart.find((i) => i.productId === product.id && !i.isQuickOnly);
+  const existing = state.cart.find((i) => String(i.productId) === String(product.id) && !i.isQuickOnly);
   if (existing) existing.qty = roundMoney(toNum(existing.qty) + qty);
   else state.cart.push({ productId: product.id, qty });
   markCartEdited(product.id, true);
@@ -1409,11 +1446,11 @@ function printThermal(invoiceId) {
   const isMobile = window.matchMedia('(max-width: 1024px)').matches;
   if (isMobile) {
     dispatchPrintJob(invoice).then(sent => {
+      setTimeout(() => { try { window.print(); } catch (_) {} }, 200);
       if (sent) {
-        Swal.fire({ title: 'تم الإرسال', text: 'تم إرسال الفاتورة إلى اللابتوب للطباعة فوراً.', icon: 'success', timer: 2000, showConfirmButton: false });
-        if (typeof closeModal === 'function') closeModal('receiptModal');
+        Swal.fire({ title: 'تم الإرسال', text: 'أُرسلت للابتوب، وفتحت نافذة الطباعة على هذا الجهاز أيضاً.', icon: 'success', timer: 2000, showConfirmButton: false });
       } else {
-        Swal.fire('تنبيه', 'تعذر الإرسال الآن. حُفظت الفاتورة وستُرسل للابتوب عند عودة الاتصال.', 'warning');
+        Swal.fire('تنبيه', 'تعذر الإرسال للابتوب. استخدم نافذة الطباعة على هذا الجهاز.', 'warning');
       }
     });
     return;
@@ -1609,12 +1646,14 @@ async function _checkoutPOSInner(shouldPrint = true) {
 
     const inv = {
       id: invId, ts: Date.now(), date: nowStr(),
-      clientId: client.id, clientName: client.name, priceMode: priceModeLabel, paymentType,
+      clientId: String(client.id), clientName: client.name, priceMode: priceModeLabel, paymentType,
       items, discount, priceDiscount, manualDiscount, total,
       paid: paidRecorded, remaining, changeGiven,
       profit: roundMoney(total - cost), status: 'active', stockApplied: true,
       exchangeRate: getRate(), exchangeRateUsd: sypToUsd(total),
       clientBalanceSnapshot: getClientRawBalance(client.id || 'c1'),
+      _isDirty: true,
+      _localTs: Date.now(),
       ...(oldInv ? { editedFrom: oldInv.id } : {})
     };
     state.invoices.push(inv);
@@ -1643,10 +1682,11 @@ async function _checkoutPOSInner(shouldPrint = true) {
       const isMobile = window.matchMedia('(max-width: 1024px)').matches;
       if (isMobile) {
         const sent = await dispatchPrintJob(inv);
+        setTimeout(() => { try { window.print(); } catch (_) {} }, 350);
         if (sent) {
-          Swal.fire({ title: 'تم الحفظ', text: 'تم إرسال الفاتورة إلى اللابتوب للطباعة', icon: 'success', timer: 2000, showConfirmButton: false });
+          Swal.fire({ title: 'تم الحفظ', text: 'حُفظت الفاتورة في حساب الزبون وأُرسلت للابتوب. إذا لم تُطبع هناك، استخدم نافذة الطباعة على هذا الجهاز.', icon: 'success', timer: 2600, showConfirmButton: false });
         } else {
-          Swal.fire({ title: 'تم الحفظ محلياً', text: navigator.onLine ? 'تعذر الإرسال الآن، سيُرسل الطلب عند عودة الاتصال' : 'لا يوجد إنترنت، سيتم إرسال الطلب لاحقاً', icon: 'warning' });
+          Swal.fire({ title: 'تم الحفظ', text: 'حُفظت الفاتورة في حساب الزبون. تعذر إرسالها للابتوب، استخدم نافذة الطباعة على هذا الجهاز.', icon: 'warning' });
         }
       } else {
         printInvoice(inv);
@@ -1654,6 +1694,9 @@ async function _checkoutPOSInner(shouldPrint = true) {
     }
     clearCart();
     renderAll();
+    if (typeof renderClientLedger === 'function') {
+      try { renderClientLedger(client.id); } catch (_) {}
+    }
     setTimeout(() => { const barcodeInput = document.getElementById('quickEntryInput'); if (barcodeInput) barcodeInput.focus(); }, 500);
   } catch (e) {
     console.error('checkout error:', e);
@@ -1855,28 +1898,68 @@ async function openBarcodeScanner(targetId = 'quickEntryInput') {
 window.openBarcodeScanner = openBarcodeScanner;
 
 async function deliverScannedCode(text) {
-  if (scanBusy || !text) return;
+  if (!text) return;
+  const code = normScanCode(text);
+  if (!code) return;
+  if (currentScanTarget === 'prodBarcodeInput') {
+    if (scanBusy) return;
+    scanBusy = true;
+    try {
+      await closeBarcodeScanner();
+      playSound('scan');
+      const field = $('prodBarcodeInput');
+      if (field) {
+        const cur = splitBarcodes(field.value);
+        if (!cur.includes(code)) cur.push(code);
+        field.value = cur.join(', ');
+      }
+      toast('تم قراءة الباركود');
+    } finally {
+      setTimeout(() => { scanBusy = false; }, 700);
+    }
+    return;
+  }
+  const product = findProductByCode(code);
+  if (!product) {
+    if (!deliverScannedCode._unknownAt) deliverScannedCode._unknownAt = Date.now();
+    if (Date.now() - deliverScannedCode._unknownAt < 1200) return;
+    deliverScannedCode._unknownAt = 0;
+    if (scanBusy) return;
+    scanBusy = true;
+    try {
+      await closeBarcodeScanner();
+      playSound('error');
+      Swal.fire('غير موجود', 'هذا الباركود غير مسجل أو غير مطابق', 'warning');
+    } finally {
+      setTimeout(() => { scanBusy = false; }, 700);
+    }
+    return;
+  }
+  deliverScannedCode._unknownAt = 0;
+  if (scanBusy) return;
   scanBusy = true;
   try {
     await closeBarcodeScanner();
     playSound('scan');
-    try { if (navigator.vibrate) navigator.vibrate(100); } catch (_) {}
-    if (currentScanTarget === 'prodBarcodeInput') {
-      const field = $('prodBarcodeInput');
-      if (field) {
-        const cur = splitBarcodes(field.value);
-        if (!cur.includes(text)) cur.push(text);
-        field.value = cur.join(', ');
-      }
-      toast('تم قراءة الباركود');
+    try { if (navigator.vibrate) navigator.vibrate(80); } catch (_) {}
+    const res = resolveProductPricing(product, getSelectedPosClient(), state.posPriceOverride);
+    if (!(res.price > 0)) {
+      playSound('error');
+      Swal.fire({ icon: 'info', title: 'السعر غير محدد', text: 'حدّد سعر ' + product.name + ' أولاً.', confirmButtonColor: '#0F5C4E' }).then(() => openProductModal(product.id));
       return;
     }
-    const input = $(currentScanTarget) || $('quickEntryInput');
-    if (!input) return;
-    input.value = text;
-    handleQuickEntry({ key: 'Enter', target: input, isCamera: true });
+    if (typeof window.openQtyPad === 'function') window.openQtyPad(product);
+    else {
+      const ask = await Swal.fire({
+        title: 'اختر العدد',
+        html: '<b>' + esc(product.name) + '</b><br><span class="text-sm text-slate-500">السعر: ' + fmtCur(res.price) + '</span>',
+        input: 'number', inputValue: 1, inputAttributes: { min: 0.01, step: 'any' },
+        showCancelButton: true, confirmButtonText: 'أضف للسلة', cancelButtonText: 'إلغاء', confirmButtonColor: '#0F5C4E'
+      });
+      if (ask.isConfirmed) commitCartQty(product, ask.value);
+    }
   } finally {
-    setTimeout(() => { scanBusy = false; }, 700);
+    setTimeout(() => { scanBusy = false; }, 400);
   }
 }
 window.deliverScannedCode = deliverScannedCode;
@@ -2630,10 +2713,10 @@ window.removeClientSpecialPrice = removeClientSpecialPrice;
 
 function renderClientLedger(clientId) {
   const c = state.clients.find(x => x.id === clientId); if (!c) return;
-  const invs = state.invoices.filter(i => !i.isDeleted && i.clientId === clientId && i.status === 'active');
-  const dSales = (state.directSales||[]).filter(s => s.clientId === clientId && toNum(s.remaining) > 0);
-  const pays = state.payments.filter(p => !p.isDeleted && p.clientId === clientId);
-  const rets = state.returns.filter(r => r.clientId === clientId);
+  const invs = state.invoices.filter(i => !i.isDeleted && String(i.clientId) === String(clientId) && i.status === 'active');
+  const dSales = (state.directSales||[]).filter(s => String(s.clientId) === String(clientId) && toNum(s.remaining) > 0);
+  const pays = state.payments.filter(p => !p.isDeleted && String(p.clientId) === String(clientId));
+  const rets = state.returns.filter(r => String(r.clientId) === String(clientId));
   const salesSum = sumList(invs, i => i.total) + sumList(dSales, s => s.total);
   const paidSum = sumList(invs, i => i.paid) + sumList(dSales, s => s.paid) + sumList(pays, p => p.amount) + sumList(rets, r => r.amount);
   const rawBal = getClientRawBalance(clientId), netDebt = Math.max(0, rawBal), adv = Math.max(0, -rawBal);
@@ -4023,19 +4106,13 @@ async function cancelUploadQueueUI() {
   toast('تم إلغاء طابور الرفع', 'info');
 }
 async function cleanAuditLogUI() {
-  const signed = !!(window.FireSync && FireSync.currentUser);
-  if (signed && !navigator.onLine) return warn('لا يوجد اتصال', 'مسح السجل من السحابة يحتاج إنترنت، وإلا سيعود السجل عند المزامنة.', 'info');
-  const c = await Swal.fire({ icon: 'warning', title: 'مسح سجل التدقيق', text: signed ? 'سيُمسح السجل من هذا الجهاز ومن السحابة.' : 'سيُمسح السجل من هذا الجهاز.', showCancelButton: true, confirmButtonText: 'نعم، امسح', cancelButtonText: 'إلغاء', confirmButtonColor: '#d33' });
+  const c = await Swal.fire({ icon: 'warning', title: 'مسح سجل التدقيق', text: 'يُمسح السجل من هذا الجهاز فقط. لا يُرفع ولا يُقرأ من السحابة.', showCancelButton: true, confirmButtonText: 'نعم، امسح', cancelButtonText: 'إلغاء', confirmButtonColor: '#d33' });
   if (!c.isConfirmed) return;
-  Swal.fire({ title: 'جاري المسح...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
-  try {
-    if (signed) await FireSync._deleteCollection(FireSync.currentUser.uid, 'auditLog');
-    state.auditLog = [];
-    logAudit('مسح سجل التدقيق', 'تم مسح السجل السابق');
-    await saveToStorage({ touchTime: false });
-    renderReports();
-    Swal.fire('تم', 'تم مسح سجل التدقيق.', 'success');
-  } catch (e) { warn('خطأ', 'تعذّر المسح: ' + ((e && e.message) || e), 'error'); }
+  state.auditLog = [];
+  logAudit('مسح سجل التدقيق', 'تم مسح السجل السابق على هذا الجهاز');
+  await saveToStorage({ touchTime: false });
+  renderReports();
+  Swal.fire('تم', 'تم مسح سجل التدقيق من هذا الجهاز.', 'success');
 }
 async function openPrintQueueModal() {
   const list = $('printQueueList'); if (!list) return;
