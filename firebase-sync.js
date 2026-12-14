@@ -25,7 +25,10 @@ const FireSync = {
   _loadInflight: null,
   _activeSave: null,
   _tail: Promise.resolve(),
-  _lastError: '',
+  _quotaBlocked: false,
+  _listenUid: null,
+  _firstCols: null,
+  _settingsFirst: false,
   _tombSet: new Set(),
   _syncCollections: [
     'clients', 'products', 'invoices', 'payments', 'returns',
@@ -181,6 +184,22 @@ const FireSync = {
     return Array.from(map.values());
   },
 
+  _isQuotaError(err) {
+    const code = String((err && err.code) || '');
+    const msg = String((err && (err.message || err)) || '');
+    return /resource-exhausted|quota exceeded/i.test(code + ' ' + msg);
+  },
+  _stopForQuota(err) {
+    if (!this._isQuotaError(err)) return false;
+    this._quotaBlocked = true;
+    this._lastError = 'تجاوز حد القراءات اليومي. بياناتك محفوظة على الجهاز، والمزامنة تعود بعد تجدد الحد (حوالي 11 صباحاً بتوقيت دمشق). أغلق النسخ القديمة ولا تُعد فتحها قبل ذلك.';
+    clearTimeout(this._retryTimer);
+    this.stopRealtimeListener();
+    this._updateLoginUI(this.currentUser);
+    if (typeof toast === 'function') toast('توقفت المزامنة: حد القراءات اليومي', 'warning');
+    return true;
+  },
+
   init() {
     const auth = window.firebaseAuth;
     if (!auth) { setTimeout(() => this.init(), 500); return; }
@@ -188,31 +207,35 @@ const FireSync = {
     this._initialized = true;
 
     window.firebaseOnAuthStateChanged(async (user) => {
+      const sameUser = !!(user && this.currentUser && user.uid === this.currentUser.uid);
       this.currentUser = user;
-      this._settingsFp = null;
-      this._loadedOnce = false;
       this._updateLoginUI(user);
       if (user) {
+        if (this._quotaBlocked) return;
+        if (sameUser && this._loadedOnce && this._unsubscribes.length) return;
+        if (!sameUser) {
+          this._settingsFp = null;
+          this._loadedOnce = false;
+        }
         if (navigator.onLine) {
-          await this.loadFromCloud(user.uid);
+          // قراءة واحدة فقط عبر المستمعات. لا نعمل get() ثم onSnapshot (هذا كان يضاعف القراءات).
           this.startRealtimeListener(user.uid);
-          if (this._hasPendingUpload && typeof state !== 'undefined') {
-            await this.saveToCloud(state);
-          }
         } else {
           this._hasPendingUpload = true;
           this._updateLoginUI(user);
         }
       } else {
         this.stopRealtimeListener();
+        this._listenUid = null;
+        this._loadedOnce = false;
       }
     });
 
     window.addEventListener('online', async () => {
       this._updateLoginUI(this.currentUser);
-      if (this.currentUser && typeof state !== 'undefined') {
-        if (!this._loadedOnce) await this.loadFromCloud(this.currentUser.uid);
-        this.startRealtimeListener(this.currentUser.uid);
+      if (!this.currentUser || typeof state === 'undefined' || this._quotaBlocked) return;
+      if (!this._unsubscribes.length) this.startRealtimeListener(this.currentUser.uid);
+      else if (this._loadedOnce) {
         const ok = await this.saveToCloud(state);
         if (ok && typeof toast === 'function') toast('تمت مزامنة البيانات بعد عودة الاتصال', 'success');
       }
@@ -225,9 +248,15 @@ const FireSync = {
   },
 
   startRealtimeListener(uid) {
-    if (!window.firebaseDB || this._wiping) return;
+    if (!window.firebaseDB || this._wiping || !uid || this._quotaBlocked) return;
+    if (this._listenUid === uid && this._unsubscribes.length) return;
     this.stopRealtimeListener();
+    this._listenUid = uid;
+    this._firstCols = new Set();
+    this._settingsFirst = false;
     const db = window.firebaseDB;
+    clearTimeout(this._firstTimer);
+    this._firstTimer = setTimeout(() => this._finishFirstLoad(), 12000);
 
     this._syncCollections.forEach((key) => {
       let first = true;
@@ -243,33 +272,82 @@ const FireSync = {
           const idx = arr.findIndex((x) => String(x.id) === String(data.id));
           if (change.type === 'removed') {
             if (idx > -1) { arr.splice(idx, 1); changed = true; }
+            if (typeof _cloudFp !== 'undefined' && _cloudFp) { try { _cloudFp.delete(key + ':' + data.id); } catch (_) {} }
           } else if (key !== 'tombstones' && this._isTombstoned(key, data.id)) {
             if (idx > -1) { arr.splice(idx, 1); changed = true; }
           } else if (idx > -1) {
             const before = this._fp(arr[idx]);
             arr[idx] = this._mergeById([arr[idx]], [data], key)[0];
             if (this._fp(arr[idx]) !== before) changed = true;
+            if (typeof _cloudFp !== 'undefined' && typeof itemCloudFingerprint === 'function' && data.id != null) {
+              _cloudFp.set(key + ':' + data.id, itemCloudFingerprint(data));
+            }
           } else {
             const added = this._mergeById([], [data], key)[0];
             if (added) { arr.push(added); changed = true; }
+            if (typeof _cloudFp !== 'undefined' && typeof itemCloudFingerprint === 'function' && data.id != null) {
+              _cloudFp.set(key + ':' + data.id, itemCloudFingerprint(data));
+            }
           }
         });
-        if (changed) {
+        if (isFirst) this._noteFirstCol(key);
+        if (changed && !isFirst) {
           if (key === 'tombstones') this._applyTombstones();
-          this._scheduleRemoteRefresh(!isFirst);
+          this._scheduleRemoteRefresh(true);
+        } else if (changed && isFirst && key === 'tombstones') {
+          this._applyTombstones();
         }
       }, (err) => {
         console.error('listen ' + key, err);
+        if (this._stopForQuota(err)) return;
         this._lastError = err && (err.message || err.code) || 'تعذر الاستماع';
+        this._noteFirstCol(key);
         this._updateLoginUI(this.currentUser);
       });
       this._unsubscribes.push(unsub);
     });
 
     this._startSettingsListener(uid);
-    // سجل التدقيق وحركة المخزون تبقى على الجهاز فقط لتوفير القراءات
-    // (لا مستمع لحركة المخزون)
+    // سجل التدقيق وحركة المخزون يبقيان على الجهاز: لا قراءة ولا مستمع ولا رفع.
     this.startPrintListener(uid);
+  },
+
+  _noteFirstCol(key) {
+    if (!this._firstCols) this._firstCols = new Set();
+    this._firstCols.add(key);
+    if (this._settingsFirst && this._firstCols.size >= this._syncCollections.length) this._finishFirstLoad();
+  },
+
+  _finishFirstLoad() {
+    if (this._loadedOnce || this._wiping || typeof state === 'undefined') return;
+    clearTimeout(this._firstTimer);
+    this._loadedOnce = true;
+    this._applyTombstones();
+    this._ensureCashClient();
+    if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state).catch(() => {});
+    if (typeof ensureCookieProducts === 'function') { try { ensureCookieProducts(); } catch (_) {} }
+    if (typeof refreshCategoryWidgets === 'function') refreshCategoryWidgets();
+    if (typeof initPOSCategories === 'function') initPOSCategories();
+    if (typeof renderAll === 'function') renderAll();
+    if (!this._quotaBlocked && typeof markChangedForCloud === 'function') markChangedForCloud();
+    const heardAll = this._firstCols && this._firstCols.size >= this._syncCollections.length;
+    if (!this._quotaBlocked && heardAll && (typeof _cloudFp === 'undefined' || !_cloudFp || !_cloudFp.size)) {
+      const now = Date.now();
+      this._syncCollections.forEach((key) => {
+        (state[key] || []).forEach((it) => {
+          if (!it || it.id == null) return;
+          it._isDirty = true;
+          if (!it._localTs) it._localTs = now;
+        });
+      });
+    }
+    const dirty = this._pendingUploadCount() > 0;
+    if ((dirty || this._pendingSave) && this.currentUser && !this._quotaBlocked) {
+      const p = this._pendingSave || state;
+      this._pendingSave = null;
+      this.saveToCloud(p);
+    }
+    this._updateLoginUI(this.currentUser);
   },
 
   stopRealtimeListener() {
@@ -279,35 +357,9 @@ const FireSync = {
     if (this._unsubscribePrint) { try { this._unsubscribePrint(); } catch (e) {} this._unsubscribePrint = null; }
   },
 
-  _listenLooseLog(uid, colName, cap, newestFirst) {
-    if (!window.firebaseDB || !uid) return;
-    const db = window.firebaseDB;
-    const unsub = db.collection('users').doc(uid).collection(colName).onSnapshot((snap) => {
-      if (this._wiping || this._isRemoteUpdate || typeof state === 'undefined') return;
-      if (!Array.isArray(state[colName])) state[colName] = [];
-      let changed = false;
-      snap.docChanges().forEach((change) => {
-        if (change.doc.metadata.hasPendingWrites) return;
-        const data = change.doc.data() || {};
-        const id = data.id != null ? String(data.id) : change.doc.id;
-        const arr = state[colName];
-        const idx = arr.findIndex((x) => x && String(x.id) === id);
-        if (change.type === 'removed') {
-          if (idx > -1) { arr.splice(idx, 1); changed = true; }
-          return;
-        }
-        if (idx > -1 && arr[idx] && arr[idx]._isDirty) return;
-        const row = { ...data, id };
-        delete row._isDirty;
-        if (idx > -1) arr[idx] = row;
-        else arr.push(row);
-        changed = true;
-      });
-      if (!changed) return;
-      this._capLog(colName, cap, newestFirst);
-      if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
-    }, (err) => console.error('listen ' + colName, err));
-    this._unsubscribes.push(unsub);
+  _listenLooseLog() {
+    // سجل التدقيق وحركة المخزون لا يُقرآن من السحابة.
+    return;
   },
 
   _capLog(key, cap, newestFirst) {
@@ -423,6 +475,10 @@ const FireSync = {
     if (!window.firebaseDB) return;
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} }
     this._unsubscribeSettings = this._settingsRef(uid).onSnapshot((doc) => {
+      if (!this._settingsFirst) {
+        this._settingsFirst = true;
+        if (this._firstCols && this._firstCols.size >= this._syncCollections.length) this._finishFirstLoad();
+      }
       if (!doc.exists || this._wiping || this._replacing || typeof state === 'undefined') return;
       const remote = doc.data() || {};
       if (doc.metadata.hasPendingWrites && !remote.wipeLock) return;
@@ -433,11 +489,32 @@ const FireSync = {
       }
       if (this._wipingRemote || remoteEpoch > (Number(state.cloudEpoch) || 0)) {
         this._wipingRemote = false;
-        if (!this._loadingCloud && this.currentUser) this.loadFromCloud(this.currentUser.uid);
+        this._resyncFromListeners(remoteEpoch);
         return;
       }
       this._applyRemoteSettings(remote, false);
-    }, (err) => console.error('listen settings', err));
+    }, (err) => {
+      console.error('listen settings', err);
+      if (!this._settingsFirst) {
+        this._settingsFirst = true;
+        if (this._firstCols && this._firstCols.size >= this._syncCollections.length) this._finishFirstLoad();
+      }
+      this._stopForQuota(err);
+    });
+  },
+  _resyncFromListeners(remoteEpoch) {
+    if (typeof state === 'undefined' || !this.currentUser) return;
+    this._syncCollections.forEach((key) => { state[key] = []; });
+    state.tombstones = [];
+    state.cart = [];
+    if (remoteEpoch) state.cloudEpoch = remoteEpoch;
+    this._tombSet = new Set();
+    if (typeof _cloudFp !== 'undefined') _cloudFp = new Map();
+    this._loadedOnce = false;
+    this._listenUid = null;
+    this._settingsFirst = false;
+    this.stopRealtimeListener();
+    this.startRealtimeListener(this.currentUser.uid);
   },
   _enterRemoteWipe(remoteEpoch) {
     if (typeof state === 'undefined') return;
@@ -474,9 +551,6 @@ const FireSync = {
       if (Number(remote.pinLength) > 0) state.pinLength = Number(remote.pinLength);
       state.pinChangedByUser = !!remote.pinChangedByUser;
     }
-    if (Array.isArray(remote.auditLog)) state.auditLog = this._mergeAudit(state.auditLog, remote.auditLog);
-    if (Array.isArray(remote.stockLog)) state.stockLog = this._mergeStock(state.stockLog, remote.stockLog);
-    if (typeof window.ensureLogIds === 'function') window.ensureLogIds();
     state.settingsUpdatedAt = remoteTs || state.settingsUpdatedAt || 0;
     if (typeof applyTheme === 'function') applyTheme(!!state.darkMode);
     if (typeof applyPrinterWidth === 'function') applyPrinterWidth(state.printerWidth);
@@ -521,7 +595,10 @@ const FireSync = {
         } catch (err) { console.error('print claim', err); return; }
         printInvoiceByRemoteJob(job.invoiceData);
       });
-    }, (err) => console.error('print queue', err));
+    }, (err) => {
+      console.error('print queue', err);
+      this._stopForQuota(err);
+    });
   },
 
   async sendPrintJobToCloud(invoice) {
@@ -654,22 +731,9 @@ const FireSync = {
     item._isDirty = true;
   },
 
-  async _pushLooseLogs(data) {
-    return; // السجلات المحلية لا تُرفع للسحابة (توفير الكتابات)
-    if (!data || !this.currentUser || !window.firebaseDB || this._wiping) return;
-    const uid = this.currentUser.uid;
-    const db = window.firebaseDB;
-    const jobs = [];
-    ['auditLog', 'stockLog'].forEach((key) => {
-      (Array.isArray(data[key]) ? data[key] : []).forEach((item) => {
-        if (!item || item.id == null || !item._isDirty) return;
-        jobs.push({ col: key, item });
-      });
-    });
-    for (let i = 0; i < jobs.length; i += 200) {
-      if (this._wiping || this._wipingRemote) return;
-      await this._commitItemBatch(db, uid, jobs.slice(i, i + 200));
-    }
+  async _pushLooseLogs() {
+    // لا يُرفع سجل التدقيق ولا حركة المخزون. يبقيان على الجهاز فقط.
+    return;
   },
 
   async _commitItemBatch(db, uid, part) {
@@ -922,9 +986,11 @@ const FireSync = {
     } catch (e) {
       console.error('Firebase Save Error:', e);
       ok = false;
-      this._lastError = (e && (e.message || e.code)) || 'تعذر الرفع';
-      this._hasPendingUpload = true;
-      this._scheduleRetry();
+      if (!this._stopForQuota(e)) {
+        this._lastError = (e && (e.message || e.code)) || 'تعذر الرفع';
+        this._hasPendingUpload = true;
+        this._scheduleRetry();
+      }
     }
     this._isSyncing = false;
     this._syncStartedAt = 0;
@@ -934,108 +1000,14 @@ const FireSync = {
   },
 
   async loadFromCloud(uid) {
-    if (!uid) return;
-    if (this._loadInflight) return this._loadInflight;
-    const job = this._loadFromCloudNow(uid).finally(() => {
-      if (this._loadInflight === job) this._loadInflight = null;
-    });
-    this._loadInflight = job;
-    const loaded = await job;
-    if (loaded && !this._wiping && !this._wipingRemote) await this.saveToCloud(state);
-    return loaded;
+    if (!uid || this._quotaBlocked || !window.firebaseDB) return false;
+    if (!this._unsubscribes.length) this.startRealtimeListener(uid);
+    return true;
   },
 
-  async _loadFromCloudNow(uid) {
-    if (!navigator.onLine || !window.firebaseDB || typeof state === 'undefined' || this._wiping) return false;
-    this._loadingCloud = true;
-    this._isSyncing = true;
-    this._syncStartedAt = Date.now();
-    if (this._syncWatch) clearTimeout(this._syncWatch);
-    this._syncWatch = setTimeout(() => { if (this._isSyncing) this._updateLoginUI(this.currentUser); }, 20000);
-    this._updateLoginUI(this.currentUser);
-    let loaded = false;
-
-    try {
-      const base = window.firebaseDB.collection('users').doc(uid);
-      const settingsDoc = await this._settingsRef(uid).get();
-      const _peek = settingsDoc && settingsDoc.exists ? (settingsDoc.data() || {}) : null;
-      const _fullKey = 'ashour_full_sync_' + uid;
-      let _didFull = false;
-      try { _didFull = localStorage.getItem(_fullKey) === '1'; } catch (_) {}
-      // قراءة كل الوثائق مرة واحدة فقط (أول مزامنة أو بعد تصفير). بعدها تكفي المستمعات
-      const _needFull = !_didFull || (_peek && (Number(_peek.cloudEpoch) || 0) > (Number(state.cloudEpoch) || 0));
-      const auditSnap = null, stockSnap = null;
-      const snaps = _needFull ? await Promise.all(this._syncCollections.map((col) => base.collection(col).get())) : [];
-
-      const remoteSettings = settingsDoc && settingsDoc.exists ? (settingsDoc.data() || {}) : null;
-      if (remoteSettings && remoteSettings.wipeLock && !this._replacing) {
-        this._enterRemoteWipe(Number(remoteSettings.cloudEpoch) || 0);
-        return false;
-      }
-      const remoteEpoch = remoteSettings ? (Number(remoteSettings.cloudEpoch) || 0) : 0;
-      const epochJump = remoteEpoch > (Number(state.cloudEpoch) || 0);
-      if (epochJump) {
-        this._syncCollections.forEach((key) => { state[key] = []; });
-        state.tombstones = [];
-        state.cart = [];
-        state.auditLog = [];
-        state.stockLog = [];
-        state.cloudEpoch = remoteEpoch;
-        this._tombSet = new Set();
-        if (typeof window.applyCloudPinReset === 'function' && !(remoteSettings && remoteSettings.pinHash)) {
-          try { await window.applyCloudPinReset(); } catch (_) {}
-        }
-      }
-
-      let hasCloudData = false;
-      this._syncCollections.forEach((key, i) => {
-        const snap = snaps[i];
-        if (!snap || snap.empty) return;
-        const remoteItems = snap.docs.map((d) => d.data());
-        state[key] = this._mergeById(Array.isArray(state[key]) ? state[key] : [], remoteItems, key);
-        hasCloudData = true;
-      });
-      this._applyTombstones();
-      this._ensureCashClient();
-      if (auditSnap && !auditSnap.empty) this._mergeLogBucket('auditLog', auditSnap.docs.map((d) => d.data()), 500, true);
-      if (stockSnap && !stockSnap.empty) this._mergeLogBucket('stockLog', stockSnap.docs.map((d) => d.data()), 1000, false);
-      if (typeof window.ensureLogIds === 'function') window.ensureLogIds();
-
-      let settingsApplied = false;
-      if (remoteSettings) {
-        if (epochJump) state.settingsUpdatedAt = 0;
-        settingsApplied = this._applyRemoteSettings(remoteSettings, true) || epochJump;
-        if (!settingsApplied && (Number(remoteSettings.updatedAt) || 0) === (Number(state.settingsUpdatedAt) || 0)) {
-          this._settingsFp = this._settingsFingerprint();
-        }
-      }
-      this._loadedOnce = true;
-      if (_needFull) { try { localStorage.setItem(_fullKey, '1'); } catch (_) {} }
-      if (hasCloudData || settingsApplied || epochJump) {
-        if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
-        if (typeof ensureCookieProducts === 'function') await ensureCookieProducts();
-        if (typeof refreshCategoryWidgets === 'function') refreshCategoryWidgets();
-        if (typeof initPOSCategories === 'function') initPOSCategories();
-        if (typeof renderAll === 'function') renderAll();
-        if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
-        if (typeof toast === 'function') toast(epochJump ? 'تم استلام تصفير من جهاز آخر' : 'تم تحديث البيانات من السحابة', 'info');
-      } else if (typeof captureCloudFingerprint === 'function') {
-        captureCloudFingerprint();
-      }
-      loaded = true;
-      this._lastError = '';
-    } catch (e) {
-      console.error('Firebase Load Error:', e);
-      this._lastError = (e && (e.message || e.code)) || 'تعذر التحميل';
-      this._hasPendingUpload = true;
-    } finally {
-      this._isSyncing = false;
-      this._syncStartedAt = 0;
-      if (this._syncWatch) clearTimeout(this._syncWatch);
-      this._loadingCloud = false;
-      this._updateLoginUI(this.currentUser);
-    }
-    return loaded;
+  async _loadFromCloudNow() {
+    // أُلغي التحميل بـ get() لكل المجموعات. المستمعات هي القراءة الوحيدة.
+    return false;
   },
 
   async pushFullReplace(data) {
