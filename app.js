@@ -1,4 +1,4 @@
-```javascript
+
 /* ==========================================================================
    app.js — مركز عاشور — الجزء 1/2
    ========================================================================== */
@@ -1498,18 +1498,30 @@ function updatePaymentSummaryPreview() {
 }
 window.updatePaymentSummaryPreview = updatePaymentSummaryPreview;
 
-function nextInvoiceNumber() {
+function getDeviceCode() {
   let deviceId = '';
   try { deviceId = localStorage.getItem('ashour_device_id') || ''; } catch (_) { deviceId = ''; }
-  if (!/^[A-Z]\d{1,2}$/.test(deviceId)) {
-    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    deviceId = letters[Math.floor(Math.random() * letters.length)] + String(Math.floor(Math.random() * 99) + 1);
+  if (!/^[A-Z](\d{1,2})?$/.test(deviceId)) {
+    deviceId = 'A' + String(Math.floor(Math.random() * 89) + 10);
     try { localStorage.setItem('ashour_device_id', deviceId); } catch (_) {}
   }
+  return deviceId;
+}
+function setDeviceCode(code) {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z](\d{1,2})?$/.test(clean)) return;
+  try { localStorage.setItem('ashour_device_id', clean); } catch (_) {}
+  if (typeof toast === 'function') toast(`تم تعيين رمز هذا الجهاز: ${clean}`, 'success');
+}
+window.getDeviceCode = getDeviceCode;
+window.setDeviceCode = setDeviceCode;
+
+function nextInvoiceNumber() {
+  const deviceId = getDeviceCode();
   let counter = Number(state.invoiceCounter) || 0;
   (state.invoices || []).forEach((inv) => {
     const id = String(inv && inv.id || '');
-    const match = id.match(/^AS-[A-Z]\d{1,2}-(\d+)$/i) || id.match(/^AS-(\d+)$/i);
+    const match = id.match(/^AS-[A-Z](?:\d{1,2})?-(\d+)$/i) || id.match(/^AS-(\d+)$/i);
     if (match) counter = Math.max(counter, Number(match[1]));
   });
   if (counter < 2800) counter = 2800;
@@ -2429,10 +2441,10 @@ async function importProductsCSV(ev) {
           sku, barcode,
           name: String(name).trim(),
           category: catIdx >= 0 && cols[catIdx] ? String(cols[catIdx]).trim() : 'مواد غذائية',
-          stock: stockIdx >= 0 ? roundMoney(toNum(cols[stockIdx])) : 0,
-          cost: costIdx >= 0 ? roundMoney(toNum(cols[costIdx])) : 0,
-          retailPrice: roundMoney(retailIdx > -1 ? (Number(cols[retailIdx]) || 0) : 0),
-          wholesalePrice: roundMoney(wholesaleIdx > -1 ? (Number(cols[wholesaleIdx]) || 0) : (retailIdx > -1 ? (Number(cols[retailIdx]) || 0) : 0)),
+          stock: stockIdx >= 0 ? roundMoney(toNum(normalizeArabic(cols[stockIdx]).replace(/[,٬\s]/g, ''))) : 0,
+          cost: costIdx >= 0 ? roundMoney(toNum(normalizeArabic(cols[costIdx]).replace(/[,٬\s]/g, ''))) : 0,
+          retailPrice: roundMoney(retailIdx > -1 ? toNum(normalizeArabic(cols[retailIdx]).replace(/[,٬\s]/g, '')) : 0),
+          wholesalePrice: roundMoney(wholesaleIdx > -1 ? toNum(normalizeArabic(cols[wholesaleIdx]).replace(/[,٬\s]/g, '')) : (retailIdx > -1 ? toNum(normalizeArabic(cols[retailIdx]).replace(/[,٬\s]/g, '')) : 0)),
           lowStockThreshold: 10,
           _localTs: Date.now()
         });
@@ -4152,6 +4164,7 @@ window.viewLastDailyClose = viewLastDailyClose;
 
 /* ---------- الإعدادات والتخزين ---------- */
 function loadStoreInfoToSettings() {
+  if ($('settingsDeviceCodeSelect')) $('settingsDeviceCodeSelect').value = getDeviceCode();
   const info = state.storeInfo || {};
   if ($('setStoreName')) $('setStoreName').value = info.name || '';
   if ($('setStorePhone')) $('setStorePhone').value = info.phone || '';
@@ -4279,22 +4292,30 @@ function importDataBackup(ev) {
       if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.products)) return warn('ملف غير صالح', 'تأكد من اختيار ملف نسخة احتياطية صحيح', 'error');
       const r = await Swal.fire({
         title: 'استعادة نسخة احتياطية',
-        text: 'سيتم استبدال جميع البيانات الحالية (الفواتير، الديون، الزبائن، المشتريات...) بالبيانات الموجودة في الملف. هل أنت متأكد؟',
-        icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#64748b',
-        confirmButtonText: 'نعم، استعادة الكل', cancelButtonText: 'إلغاء'
+        html: 'اختر طريقة الاستعادة:<br><small><b>الدمج الآمن</b> يضيف البيانات غير الموجودة دون مسح مبيعات الأجهزة الأخرى.</small>',
+        icon: 'warning', showDenyButton: true, showCancelButton: true,
+        confirmButtonColor: '#0F5C4E', denyButtonColor: '#d33', cancelButtonColor: '#64748b',
+        confirmButtonText: 'دمج آمن (موصى به)', denyButtonText: 'استبدال كامل', cancelButtonText: 'إلغاء'
       });
-      if (!r.isConfirmed) return;
+      if (!r.isConfirmed && !r.isDenied) return;
+      const isFullReplace = !!r.isDenied;
       Swal.fire({ title: 'جاري الاستعادة...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
       const prevPinHash = state.pinHash, prevPinSalt = state.pinSalt, prevPinLen = state.pinLength, prevPinChanged = state.pinChangedByUser;
       const prevEpoch = Number(state.cloudEpoch) || 0;
-      state = deepMerge(defaultState(), parsed);
+      if (!isFullReplace && window.FireSync && typeof window.FireSync._mergeById === 'function') {
+        CLOUD_SYNC_KEYS.forEach(k => {
+          if (Array.isArray(parsed[k])) state[k] = window.FireSync._mergeById(state[k] || [], parsed[k], k);
+        });
+      } else {
+        state = deepMerge(defaultState(), parsed);
+        state.cloudEpoch = prevEpoch + 1;
+        state.tombstones = [];
+      }
       if (prevPinHash) {
         state.pinHash = prevPinHash; state.pinSalt = prevPinSalt;
         state.pinLength = prevPinLen; state.pinChangedByUser = prevPinChanged;
       }
-      state.cloudEpoch = prevEpoch + 1;
-      state.tombstones = [];
       ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','tombstones'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
       if (!state.clients.some(c => String(c.id) === 'c1')) {
         state.clients.unshift({ id: 'c1', name: 'زبون نقدي مباشر', type: 'retail', phone: '-', address: '-', openingDebt: 0, customPrices: {}, creditLimit: 0 });
@@ -4308,7 +4329,7 @@ function importDataBackup(ev) {
       if (!ok) return;
       try {
         if (window.FireSync && window.FireSync.currentUser) {
-          if (typeof window.FireSync.pushFullReplace === 'function') await window.FireSync.pushFullReplace(state);
+          if (isFullReplace && typeof window.FireSync.pushFullReplace === 'function') await window.FireSync.pushFullReplace(state);
           else if (typeof window.FireSync.saveToCloud === 'function') await window.FireSync.saveToCloud(state);
         }
       } catch (_) {}
@@ -4369,22 +4390,8 @@ function toggleMobileCart(force) {
 window.toggleMobileCart = toggleMobileCart;
 
 function cleanOldDeletedItems() {
-  const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
-  if (!Array.isArray(state.invoices)) return;
-  const removed = state.invoices.filter((inv) => inv && inv.isDeleted && inv.deletedAt && inv.deletedAt < thirtyDaysAgo);
-  if (!removed.length) return;
-  const drop = new Set(removed.map((inv) => String(inv.id)));
-  state.invoices = state.invoices.filter((inv) => !drop.has(String(inv && inv.id)));
-  if (!Array.isArray(state.tombstones)) state.tombstones = [];
-  const now = Date.now();
-  removed.forEach((inv) => {
-    const tid = 'invoices__' + String(inv.id).replace(/\//g, '_');
-    if (!state.tombstones.some((t) => t && String(t.id) === tid)) {
-      state.tombstones.push({ id: tid, col: 'invoices', itemId: String(inv.id), ts: now, _isDirty: true, _localTs: now });
-    }
-  });
-  console.log('تم تنظيف الفواتير المؤرشفة الأقدم من 30 يوماً');
-  saveToStorage({ touchTime: false }).catch(() => {});
+  // معطّل: الفواتير المؤرشفة تبقى محفوظة في الأرشيف والسحابة ولا تُحذف تلقائياً
+  return;
 }
 window.cleanOldDeletedItems = cleanOldDeletedItems;
 
@@ -4581,4 +4588,3 @@ async function deletePrintJob(docId) {
     openPrintQueueModal();
   } catch (e) { warn('خطأ', (e && e.message) || String(e), 'error'); }
 }
-```
