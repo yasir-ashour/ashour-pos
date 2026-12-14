@@ -1,4 +1,4 @@
-```html
+
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -767,6 +767,7 @@ tailwind.config = {
         <button id="ledgerTabPaymentsBtn" onclick="switchLedgerSubTab('payments')" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition"><i class="fa-solid fa-money-bill-wave"></i> دفعات</button>
         <button id="ledgerTabReturnsBtn" onclick="switchLedgerSubTab('returns')" class="px-3 py-2 rounded-xl bg-amber-100 text-amber-900 hover:bg-amber-200 transition"><i class="fa-solid fa-rotate-left"></i> مرتجعات</button>
         <button id="ledgerTabStatementBtn" onclick="switchLedgerSubTab('statement')" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition"><i class="fa-solid fa-file-lines"></i> كشف حساب</button>
+        <button type="button" onclick="$('ledgerFilterBar')?.classList.toggle('hidden')" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition"><i class="fa-solid fa-filter"></i> بحث وفلترة</button>
       </div>
       <div class="flex flex-wrap gap-1.5 items-center num-tabular">
         <select id="payDebtMethod" class="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold">
@@ -780,7 +781,7 @@ tailwind.config = {
         <span id="payDebtRemainingPreview" class="text-[11px] font-bold text-slate-500"></span>
       </div>
     </div>
-    <div id="ledgerFilterBar" class="bg-white rounded-2xl border shadow-sm p-2.5 flex flex-wrap items-center gap-2 text-xs font-bold num-tabular">
+    <div id="ledgerFilterBar" class="hidden bg-white rounded-2xl border shadow-sm p-2.5 flex flex-wrap items-center gap-2 text-xs font-bold num-tabular">
       <input type="text" id="ledgerSearchInput" oninput="renderClientLedger(state.currentLedgerClientId)" placeholder="بحث برقم الفاتورة أو الصنف أو الملاحظة..." class="flex-1 min-w-[160px] bg-slate-50 border rounded-xl px-3 py-2 text-xs font-semibold">
       <label class="flex items-center gap-1 text-slate-600">من <input type="date" id="ledgerFromDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="bg-slate-50 border rounded-lg px-2 py-1.5"></label>
       <label class="flex items-center gap-1 text-slate-600">إلى <input type="date" id="ledgerToDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="bg-slate-50 border rounded-lg px-2 py-1.5"></label>
@@ -1502,11 +1503,11 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="firebase-sync.js?v=79"></script>
-<script src="db.js?v=79"></script>
-<script src="app.js?v=79"></script>
-<script src="updates.js?v=79"></script>
-<script src="upgrade.js?v=79"></script>
+<script src="firebase-sync.js?v=80"></script>
+<script src="db.js?v=80"></script>
+<script src="app.js?v=80"></script>
+<script src="updates.js?v=80"></script>
+<script src="upgrade.js?v=80"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
@@ -1538,4 +1539,3 @@ tailwind.config = {
 </div>
 </body>
 </html>
-```
