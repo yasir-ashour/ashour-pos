@@ -267,8 +267,8 @@ const FireSync = {
     });
 
     this._startSettingsListener(uid);
-    this._listenLooseLog(uid, 'auditLog', 500, true);
-    this._listenLooseLog(uid, 'stockLog', 1000, false);
+    // سجل التدقيق وحركة المخزون تبقى على الجهاز فقط لتوفير القراءات
+    // (لا مستمع لحركة المخزون)
     this.startPrintListener(uid);
   },
 
@@ -655,6 +655,7 @@ const FireSync = {
   },
 
   async _pushLooseLogs(data) {
+    return; // السجلات المحلية لا تُرفع للسحابة (توفير الكتابات)
     if (!data || !this.currentUser || !window.firebaseDB || this._wiping) return;
     const uid = this.currentUser.uid;
     const db = window.firebaseDB;
@@ -956,12 +957,15 @@ const FireSync = {
 
     try {
       const base = window.firebaseDB.collection('users').doc(uid);
-      const [settingsDoc, auditSnap, stockSnap, ...snaps] = await Promise.all([
-        this._settingsRef(uid).get(),
-        base.collection('auditLog').get(),
-        base.collection('stockLog').get(),
-        ...this._syncCollections.map((col) => base.collection(col).get())
-      ]);
+      const settingsDoc = await this._settingsRef(uid).get();
+      const _peek = settingsDoc && settingsDoc.exists ? (settingsDoc.data() || {}) : null;
+      const _fullKey = 'ashour_full_sync_' + uid;
+      let _didFull = false;
+      try { _didFull = localStorage.getItem(_fullKey) === '1'; } catch (_) {}
+      // قراءة كل الوثائق مرة واحدة فقط (أول مزامنة أو بعد تصفير). بعدها تكفي المستمعات
+      const _needFull = !_didFull || (_peek && (Number(_peek.cloudEpoch) || 0) > (Number(state.cloudEpoch) || 0));
+      const auditSnap = null, stockSnap = null;
+      const snaps = _needFull ? await Promise.all(this._syncCollections.map((col) => base.collection(col).get())) : [];
 
       const remoteSettings = settingsDoc && settingsDoc.exists ? (settingsDoc.data() || {}) : null;
       if (remoteSettings && remoteSettings.wipeLock && !this._replacing) {
@@ -1006,7 +1010,7 @@ const FireSync = {
         }
       }
       this._loadedOnce = true;
-
+      if (_needFull) { try { localStorage.setItem(_fullKey, '1'); } catch (_) {} }
       if (hasCloudData || settingsApplied || epochJump) {
         if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
         if (typeof ensureCookieProducts === 'function') await ensureCookieProducts();
