@@ -1,9 +1,12 @@
-/* upgrade.js — ترقية واجهة مركز عاشور (v78)
+/* upgrade.js — ترقية واجهة مركز عاشور (v79)
    ملف مستقل يُحمَّل بعد app.js مباشرة. لا يغيّر منطق الحفظ والمزامنة الموجود،
-   ويستبدل فقط الواجهات والدوال المذكورة أدناه. */
+   ويستبدل فقط الواجهات والدوال المذكورة أدناه.
+   يُنفَّذ مرة واحدة فقط حتى لو وُجد أكثر من سطر تحميل في الصفحة. */
 (function () {
   'use strict';
-  const g = window, BUILD = 'v78';
+  if (window.__ashourUpgradeLock) return;
+  window.__ashourUpgradeLock = 'v79';
+  const g = window, BUILD = 'v79';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -58,7 +61,7 @@ main,.tab-view,.pos-v2-layout>*,.pos-v2-products,.pos-v2-products>*{min-width:0!
 @keyframes abBump{0%{transform:scale(1)}35%{transform:scale(1.07)}100%{transform:scale(1)}}
 .ab-new{outline:2px solid #10b981;box-shadow:0 0 0 4px rgba(16,185,129,.18)}
 
-.abm{display:none;position:fixed;inset:0;z-index:1000;background:rgba(2,6,23,.62);backdrop-filter:blur(3px);align-items:flex-end;justify-content:center}
+.abm{display:none;position:fixed;inset:0;z-index:8000;background:rgba(2,6,23,.62);backdrop-filter:blur(3px);align-items:flex-end;justify-content:center}
 .abm.show{display:flex;animation:abFade .18s ease}
 .abm-card{background:#fff;color:#0f172a;width:100%;max-width:480px;border-radius:26px 26px 0 0;padding:18px 16px calc(16px + env(safe-area-inset-bottom,0px));box-shadow:0 -16px 48px rgba(0,0,0,.35);max-height:94dvh;overflow:auto;animation:abUp .28s cubic-bezier(.2,.9,.3,1.1)}
 @media (min-width:640px){.abm{align-items:center;padding:16px}.abm-card{border-radius:26px}}
@@ -404,16 +407,28 @@ header .theme-toggle{width:46px;height:46px}
   /* ====================== السلة + لوحة العدد ====================== */
   function cartExtras() {
     const head = $1('.pos-v2-cart > div:first-child'); if (!head || $1('.ab-scan', head)) return;
-    const b = mk('<button type="button" class="ab-scan" aria-label="مسح باركود"><i class="fa-solid fa-barcode"></i> مسح</button>');
-    b.addEventListener('click', () => g.openBarcodeScanner('quickEntryInput'));
+    const b = mk('<button type="button" class="ab-scan" aria-label="مسح باركود للسلة"><i class="fa-solid fa-barcode"></i> مسح</button>');
+    b.addEventListener('click', () => {
+      g.__reopenCart = true;
+      try { if (typeof g.toggleMobileCart === 'function') g.toggleMobileCart(false); } catch (_) {}
+      g.openBarcodeScanner('quickEntryInput');
+    });
     head.insertBefore(b, $1('.cart-hide-btn', head) || head.lastElementChild);
   }
   let pad = null;
   const padEl = () => $id('abQty');
   const padQty = () => Math.max(0.01, roundMoney(n0($id('qpInput').value) || 1));
-  function padTotal() { if (pad) $id('qpTotal').textContent = 'الإجمالي: ' + fmtCur(calcLineTotal(pad.price, padQty())); }
-  function padSet(v) { $id('qpInput').value = String(Math.max(0.01, roundMoney(v))); padTotal(); }
-  function padClose() { const m = padEl(); if (m) m.classList.remove('show'); pad = null; if (!coarse()) { const q = $id('quickEntryInput'); if (q) q.focus(); } }
+  function padTotal() { if (g.__abQtyPad) $id('qpTotal').textContent = 'الإجمالي: ' + fmtCur(calcLineTotal(g.__abQtyPad.price, padQty())); }
+  function padSet(v) { const el = $id('qpInput'); if (!el) return; el.value = String(Math.max(0.01, roundMoney(v))); padTotal(); }
+  function padClose() {
+    const m = padEl(); if (m) m.classList.remove('show');
+    pad = null; g.__abQtyPad = null;
+    if (g.__reopenCart && typeof g.toggleMobileCart === 'function') {
+      g.__reopenCart = false;
+      try { g.toggleMobileCart(true); } catch (_) {}
+    }
+    if (!coarse()) { const q = $id('quickEntryInput'); if (q) q.focus(); }
+  }
   function buildPad() {
     if (padEl()) return;
     const m = mk('<div id="abQty" class="abm" role="dialog" aria-modal="true"><div class="abm-card"><div class="qp-name" id="qpName"></div><div class="qp-price" id="qpPrice"></div>' +
@@ -429,35 +444,64 @@ header .theme-toggle{width:46px;height:46px}
       else if (ch) { vib(8); padSet(Number(ch.dataset.v)); }
     });
     $id('qpInput').addEventListener('input', padTotal);
-    $id('qpAdd').addEventListener('click', padConfirm);
-    $id('qpCancel').addEventListener('click', padClose);
-    $id('qpMore').addEventListener('click', () => {
-      const cat = pad && pad.product ? pad.product.category : '';
+    $id('qpAdd').onclick = function (e) { e.preventDefault(); e.stopPropagation(); padConfirm(); };
+    $id('qpCancel').onclick = function (e) { e.preventDefault(); padClose(); };
+    $id('qpMore').onclick = function () {
+      const cat = g.__abQtyPad && g.__abQtyPad.product ? g.__abQtyPad.product.category : '';
       padClose(); suppressUntil = 0; g.openProductModal();
       const c = $id('prodCatInput'); if (c && cat) c.value = cat;
-    });
-    document.addEventListener('keydown', (e) => {
-      if (!pad) return;
-      if (e.key === 'Enter') { e.preventDefault(); padConfirm(); }
-      else if (e.key === 'Escape') { e.preventDefault(); padClose(); }
-    });
+    };
+    if (!g.__abPadKeys) {
+      g.__abPadKeys = true;
+      document.addEventListener('keydown', (e) => {
+        if (!g.__abQtyPad) return;
+        if (e.key === 'Enter') { e.preventDefault(); padConfirm(); }
+        else if (e.key === 'Escape') { e.preventDefault(); padClose(); }
+      });
+    }
   }
   function openQtyPad(product, opts) {
+    if (!product) return;
     buildPad();
+    if (g.__abQtyPad && String(g.__abQtyPad.product.id) === String(product.id) && !(opts && opts.force)) {
+      padSet(padQty() + 1);
+      padEl().classList.add('show');
+      return;
+    }
     const res = resolveProductPricing(product, getSelectedPosClient(), state.posPriceOverride);
     pad = { product, price: res.price, more: !!(opts && opts.more) };
+    g.__abQtyPad = pad;
     $id('qpName').textContent = product.name;
     $id('qpPrice').textContent = 'السعر: ' + fmtCur(res.price) + (res.label ? ' (' + res.label + ')' : '');
     $id('qpMore').style.display = pad.more ? '' : 'none';
-    padSet(1);
+    padSet(opts && opts.qty ? opts.qty : 1);
     padEl().classList.add('show');
+    setTimeout(() => { const i = $id('qpInput'); if (i) { try { i.focus(); i.select(); } catch (_) {} } }, 60);
   }
   g.openQtyPad = openQtyPad;
   function addProductQty(product, qty) {
-    const ex = state.cart.find((i) => i.productId === product.id && !i.isQuickOnly);
+    if (typeof g.commitCartQty === 'function') return g.commitCartQty(product, qty);
+    const ex = state.cart.find((i) => String(i.productId) === String(product.id) && !i.isQuickOnly);
     if (ex) ex.qty = roundMoney(n0(ex.qty) + qty); else state.cart.push({ productId: product.id, qty });
     playSound('add'); markCartEdited(product.id, true); autoSaveCart();
   }
+  function padConfirm() {
+    const cur = g.__abQtyPad || pad;
+    if (!cur || !cur.product) return;
+    const qty = padQty(); if (!(qty > 0)) return;
+    const p = cur.product, from = $id('qpAdd').getBoundingClientRect();
+    pad = null; g.__abQtyPad = null;
+    const m = padEl(); if (m) m.classList.remove('show');
+    vib(15);
+    addProductQty(p, qty);
+    fly(from, '+' + fmt(qty) + ' ' + p.name);
+    if (g.__reopenCart && typeof g.toggleMobileCart === 'function') {
+      g.__reopenCart = false;
+      try { g.toggleMobileCart(true); } catch (_) {}
+    }
+    if (typeof toast === 'function') toast('تمت إضافة ' + fmt(qty) + ' × ' + p.name);
+  }
+  g.__abPadConfirm = padConfirm;
   function cartTarget() {
     const drawer = $1('.pos-v2-cart'), open = drawer && (drawer.classList.contains('mobile-cart-open') || mq('(min-width:1025px)'));
     const cand = open ? $id('cartItemsList') : $1('.mobile-cart-bar button');
@@ -474,25 +518,19 @@ header .theme-toggle{width:46px;height:46px}
     if (chip.animate) chip.animate([{ transform: 'translate(0,0) scale(1)', opacity: 1 }, { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.35)', opacity: 0.25 }], { duration: 620, easing: 'cubic-bezier(.2,.8,.2,1)' }).onfinish = done;
     else done();
   }
-  function padConfirm() {
-    if (!pad) return; const qty = padQty(); if (!(qty > 0)) return;
-    const p = pad.product, from = $id('qpAdd').getBoundingClientRect();
-    padClose(); vib(15);
-    addProductQty(p, qty); fly(from, '+' + fmt(qty) + ' ' + p.name);
-  }
   g.handleQuickEntry = async function (ev) {
     if (!ev || ev.key !== 'Enter') return;
     const input = ev.target, rawCode = input && input.value != null ? String(input.value) : '';
     if (!rawCode.trim()) return;
-    const clean = rawCode.replace(/[\r\n\t\s]+/g, '').trim();
+    const clean = (typeof g.normScanCode === 'function') ? g.normScanCode(rawCode) : rawCode.replace(/[\r\n\t\s]+/g, '').trim();
     let code = clean, qty = 1, explicit = false;
     if (clean.includes('*')) { const p = clean.split('*'); code = p[0].trim(); qty = Math.max(0.01, Number(p[1]) || 1); explicit = true; }
-    const product = state.products.find((p) => {
+    const product = (typeof g.findProductByCode === 'function') ? g.findProductByCode(code) : state.products.find((p) => {
       if (!p || p.isDeleted) return false;
       return splitBarcodes(p.barcode).includes(code) || String(p.sku || '').trim() === code || String(p.id || '').trim() === code;
     });
-    input.value = '';
-    if (!product) { playSound('error'); Swal.fire('غير موجود', 'هذا الباركود غير مسجل أو غير مطابق', 'warning'); if (input.focus) input.focus(); return; }
+    if (input) input.value = '';
+    if (!product) { playSound('error'); Swal.fire('غير موجود', 'هذا الباركود غير مسجل أو غير مطابق', 'warning'); if (input && input.focus) input.focus(); return; }
     const res = resolveProductPricing(product, getSelectedPosClient(), state.posPriceOverride);
     if (!(res.price > 0)) {
       playSound('error');
@@ -500,9 +538,9 @@ header .theme-toggle{width:46px;height:46px}
       return;
     }
     playSound('scan');
-    if (explicit) { addProductQty(product, qty); toast('تمت إضافة ' + qty + ' × ' + product.name); if (input.focus && !coarse()) input.focus(); return; }
-    if (pad) {
-      if (pad.product.id === product.id) padSet(padQty() + 1);
+    if (explicit) { addProductQty(product, qty); toast('تمت إضافة ' + qty + ' × ' + product.name); if (input && input.focus && !coarse()) input.focus(); return; }
+    if (g.__abQtyPad) {
+      if (String(g.__abQtyPad.product.id) === String(product.id)) padSet(padQty() + 1);
       else { padConfirm(); openQtyPad(product); }
       return;
     }
@@ -513,28 +551,41 @@ header .theme-toggle{width:46px;height:46px}
   const origCheckout = g.checkoutPOS;
   let cfRes = null, checkoutRunning = false;
   function buildConfirm() {
-    if ($id('abCf')) return;
-    const m = mk('<div id="abCf" class="abm" role="dialog" aria-modal="true"><div class="abm-card"><div class="cf-h"><span>تأكيد الفاتورة</span><button type="button" id="cfX" aria-label="إغلاق">&times;</button></div>' +
-      '<label class="cf-l">الزبون</label><select id="cfClient"></select><label class="cf-l">نوع السعر</label><div class="cf-seg" id="cfSeg"><button type="button" data-m="retail">تجزئة</button><button type="button" data-m="wholesale">جملة</button></div>' +
-      '<div id="cfWarn"></div><div class="cf-items" id="cfItems"></div><div class="cf-sum" id="cfSum"></div>' +
-      '<div class="cf-pay"><label for="cfPaid">المدفوع</label><input id="cfPaid" type="number" inputmode="decimal" step="any" min="0" placeholder="كامل الإجمالي"><div class="cf-pb"><button type="button" id="cfFull">نقد كامل</button><button type="button" id="cfDebt">آجل</button></div></div>' +
-      '<div class="cf-res" id="cfRes"></div><button type="button" class="cf-go" id="cfPrint"><i class="fa-solid fa-print"></i> حفظ وطباعة</button><div class="cf-sec"><button type="button" id="cfSave">حفظ فقط</button><button type="button" id="cfBack">رجوع</button></div></div></div>');
-    document.body.appendChild(m);
-    const done = (v) => { m.classList.remove('show'); const r = cfRes; cfRes = null; if (r) r(v); };
-    m.addEventListener('click', (e) => { if (e.target === m) done(null); });
-    $id('cfX').addEventListener('click', () => done(null)); $id('cfBack').addEventListener('click', () => done(null));
-    $id('cfPrint').addEventListener('click', () => done('print')); $id('cfSave').addEventListener('click', () => done('save'));
-    $id('cfClient').addEventListener('change', (e) => { g.selectClientById(e.target.value, true); renderConfirm(); });
-    $id('cfSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; applyPriceMode(b.dataset.m); renderConfirm(); });
-    $id('cfPaid').addEventListener('input', (e) => { $id('posPaidAmount').value = e.target.value; updatePaymentSummaryPreview(); renderConfirm(); });
-    $id('cfFull').addEventListener('click', () => { $id('cfPaid').value = ''; $id('posPaidAmount').value = ''; updatePaymentSummaryPreview(); renderConfirm(); });
-    $id('cfDebt').addEventListener('click', () => { $id('cfPaid').value = '0'; $id('posPaidAmount').value = 0; updatePaymentSummaryPreview(); renderConfirm(); });
-    m.addEventListener('change', (e) => { if (e.target.id === 'cfDiscOk') renderConfirm(true); });
-    document.addEventListener('keydown', (e) => {
-      if (!cfRes) return;
-      if (e.key === 'Escape') done(null);
-      else if (e.key === 'Enter' && e.target.tagName !== 'SELECT' && !$id('cfPrint').disabled) { e.preventDefault(); done('print'); }
-    });
+    let m = $id('abCf');
+    if (!m) {
+      m = mk('<div id="abCf" class="abm" role="dialog" aria-modal="true"><div class="abm-card"><div class="cf-h"><span>تأكيد الفاتورة</span><button type="button" id="cfX" aria-label="إغلاق">&times;</button></div>' +
+        '<label class="cf-l">الزبون</label><select id="cfClient"></select><label class="cf-l">نوع السعر</label><div class="cf-seg" id="cfSeg"><button type="button" data-m="retail">تجزئة</button><button type="button" data-m="wholesale">جملة</button></div>' +
+        '<div id="cfWarn"></div><div class="cf-items" id="cfItems"></div><div class="cf-sum" id="cfSum"></div>' +
+        '<div class="cf-pay"><label for="cfPaid">المدفوع</label><input id="cfPaid" type="number" inputmode="decimal" step="any" min="0" placeholder="كامل الإجمالي"><div class="cf-pb"><button type="button" id="cfFull">نقد كامل</button><button type="button" id="cfDebt">آجل</button></div></div>' +
+        '<div class="cf-res" id="cfRes"></div><button type="button" class="cf-go" id="cfPrint"><i class="fa-solid fa-print"></i> حفظ وطباعة</button><div class="cf-sec"><button type="button" id="cfSave">حفظ فقط</button><button type="button" id="cfBack">رجوع</button></div></div></div>');
+      document.body.appendChild(m);
+    }
+    const done = (v) => {
+      m.classList.remove('show');
+      const r = g.__abCfRes || cfRes;
+      cfRes = null; g.__abCfRes = null;
+      if (r) r(v);
+    };
+    g.__abCfDone = done;
+    m.onclick = (e) => { if (e.target === m) done(null); };
+    $id('cfX').onclick = () => done(null);
+    $id('cfBack').onclick = () => done(null);
+    $id('cfPrint').onclick = () => { if (!$id('cfPrint').disabled) done('print'); };
+    $id('cfSave').onclick = () => { if (!$id('cfSave').disabled) done('save'); };
+    $id('cfClient').onchange = (e) => { g.selectClientById(e.target.value, true); renderConfirm(); };
+    $id('cfSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; applyPriceMode(b.dataset.m); renderConfirm(); };
+    $id('cfPaid').oninput = (e) => { $id('posPaidAmount').value = e.target.value; updatePaymentSummaryPreview(); renderConfirm(); };
+    $id('cfFull').onclick = () => { $id('cfPaid').value = ''; $id('posPaidAmount').value = ''; updatePaymentSummaryPreview(); renderConfirm(); };
+    $id('cfDebt').onclick = () => { $id('cfPaid').value = '0'; $id('posPaidAmount').value = 0; updatePaymentSummaryPreview(); renderConfirm(); };
+    m.onchange = (e) => { if (e.target.id === 'cfDiscOk') renderConfirm(true); };
+    if (!g.__abCfKeys) {
+      g.__abCfKeys = true;
+      document.addEventListener('keydown', (e) => {
+        if (!g.__abCfRes) return;
+        if (e.key === 'Escape') g.__abCfDone(null);
+        else if (e.key === 'Enter' && e.target.tagName !== 'SELECT' && !$id('cfPrint').disabled) { e.preventDefault(); g.__abCfDone('print'); }
+      });
+    }
   }
   function applyPriceMode(next) {
     const client = getSelectedPosClient();
@@ -572,7 +623,7 @@ header .theme-toggle{width:46px;height:46px}
   function showConfirm() {
     buildConfirm();
     return new Promise((resolve) => {
-      cfRes = resolve; $id('cfPaid').value = $id('posPaidAmount').value || '';
+      cfRes = resolve; g.__abCfRes = resolve; $id('cfPaid').value = $id('posPaidAmount').value || '';
       renderConfirm(); $id('abCf').classList.add('show');
     });
   }
