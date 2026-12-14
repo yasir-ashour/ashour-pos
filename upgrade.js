@@ -1,4 +1,4 @@
-```javascript
+
 /* upgrade.js — ترقية واجهة مركز عاشور (v79)
    ملف مستقل يُحمَّل بعد app.js مباشرة. لا يغيّر منطق الحفظ والمزامنة الموجود،
    ويستبدل فقط الواجهات والدوال المذكورة أدناه.
@@ -444,7 +444,18 @@ header .theme-toggle{width:46px;height:46px}
       if (pm) { vib(8); const d = Number(pm.dataset.d); padSet(Math.max(d < 0 ? 1 : 0.01, roundMoney(padQty() + d))); }
       else if (ch) { vib(8); padSet(Number(ch.dataset.v)); }
     });
-    $id('qpInput').addEventListener('input', padTotal);
+    $id('qpInput').addEventListener('input', () => {
+      const val = String($id('qpInput').value || '').trim();
+      if (val.length >= 6 && typeof g.findProductByCode === 'function' && g.findProductByCode(val)) {
+        const prev = g.__abQtyPad && g.__abQtyPad.product;
+        $id('qpInput').value = '1';
+        padClose();
+        if (prev) addProductQty(prev, 1);
+        if (typeof g.deliverScannedCode === 'function') g.deliverScannedCode(val);
+        return;
+      }
+      padTotal();
+    });
     $id('qpAdd').onclick = function (e) { e.preventDefault(); e.stopPropagation(); padConfirm(); };
     $id('qpCancel').onclick = function (e) { e.preventDefault(); padClose(); };
     $id('qpMore').onclick = function () {
@@ -489,7 +500,15 @@ header .theme-toggle{width:46px;height:46px}
   function padConfirm() {
     const cur = g.__abQtyPad || pad;
     if (!cur || !cur.product) return;
+    const rawVal = String(($id('qpInput') || {}).value || '').trim();
+    if (rawVal.length >= 6 && typeof g.findProductByCode === 'function' && g.findProductByCode(rawVal)) {
+      padClose();
+      addProductQty(cur.product, 1);
+      if (typeof g.deliverScannedCode === 'function') g.deliverScannedCode(rawVal);
+      return;
+    }
     const qty = padQty(); if (!(qty > 0)) return;
+    if (qty > 10000) { warn('تنبيه', 'الكمية المدخلة كبيرة جداً (أكثر من 10,000). يرجى التأكد.'); return; }
     const p = cur.product, from = $id('qpAdd').getBoundingClientRect();
     pad = null; g.__abQtyPad = null;
     const m = padEl(); if (m) m.classList.remove('show');
@@ -501,6 +520,7 @@ header .theme-toggle{width:46px;height:46px}
       try { g.toggleMobileCart(true); } catch (_) {}
     }
     if (typeof toast === 'function') toast('تمت إضافة ' + fmt(qty) + ' × ' + p.name);
+    if (!coarse()) { const q = $id('quickEntryInput'); if (q) setTimeout(() => q.focus(), 50); }
   }
   g.__abPadConfirm = padConfirm;
   function cartTarget() {
@@ -926,4 +946,3 @@ header .theme-toggle{width:46px;height:46px}
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   g.AshourUpgrade = { build: BUILD };
 })();
-```
