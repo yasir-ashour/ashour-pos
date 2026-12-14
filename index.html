@@ -1,4 +1,4 @@
-```html
+
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -938,6 +938,12 @@ tailwind.config = {
       <h2 class="text-xl font-bold text-ashour border-b pb-2">الإعدادات والأمان</h2>
 
       <div class="space-y-2 pb-4 border-b border-slate-100">
+        <div class="bg-slate-50 border rounded-xl p-3 flex items-center justify-between gap-2 mb-2">
+          <div><p class="text-sm font-bold text-slate-700">رمز هذا الجهاز (لمنع تصادم أرقام الفواتير)</p><p class="text-xs text-slate-500">اختر رمزاً مختلفاً لكل جهاز (مثل A للابتوب، B للجوال...)</p></div>
+          <select id="settingsDeviceCodeSelect" onchange="setDeviceCode(this.value)" class="bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-sm font-bold text-ashour">
+            <option value="A">A</option><option value="B">B</option><option value="C">C</option><option value="D">D</option><option value="E">E</option><option value="F">F</option>
+          </select>
+        </div>
         <h3 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-cloud text-blue-500"></i> المزامنة السحابية</h3>
         <div class="bg-slate-50 border rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div class="text-center sm:text-right">
@@ -1503,11 +1509,11 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="firebase-sync.js?v=80"></script>
-<script src="db.js?v=80"></script>
-<script src="app.js?v=80"></script>
-<script src="updates.js?v=80"></script>
-<script src="upgrade.js?v=80"></script>
+<script src="firebase-sync.js?v=81"></script>
+<script src="db.js?v=81"></script>
+<script src="app.js?v=81"></script>
+<script src="updates.js?v=81"></script>
+<script src="upgrade.js?v=81"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
@@ -1539,4 +1545,3 @@ tailwind.config = {
 </div>
 </body>
 </html>
-```
