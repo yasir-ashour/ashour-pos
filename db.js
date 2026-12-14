@@ -1,4 +1,4 @@
-```javascript
+
 (function (global) {
   'use strict';
   const DB_NAME = 'ashour_pos_db', DB_VERSION = 6; // 6: فصل السلة (STORE_CART) + طابور المزامنة (STORE_SYNC_QUEUE)
@@ -473,4 +473,3 @@
 
   global.AshourDB = Storage;
 })(window);
-```
