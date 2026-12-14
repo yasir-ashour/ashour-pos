@@ -2774,8 +2774,7 @@ function switchLedgerSubTab(sub) {
       }
     }
   });
-  $('ledgerFilterBar')?.classList.toggle('hidden', _currentLedgerTab === 'overview' || _currentLedgerTab === 'returns');
-  if (_currentLedgerTab === 'returns' && state.currentLedgerClientId) renderClientReturnsTab(state.currentLedgerClientId);
+    if (_currentLedgerTab === 'returns' && state.currentLedgerClientId) renderClientReturnsTab(state.currentLedgerClientId);
 }
 window.switchLedgerSubTab = switchLedgerSubTab;
 
