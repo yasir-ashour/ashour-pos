@@ -183,7 +183,7 @@ function defaultState() {
     storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
     displayCurrency: 'SYP', exchangeRate: 15000, printerWidth: 80, darkMode: false,
     products: [], clients: [{ id:'c1', name:'زبون نقدي مباشر', type:'retail', phone:'-', address:'-', openingDebt:0, customPrices:{}, creditLimit:0 }],
-    invoices: [], expenses: [], payments: [], returns: [], directSales: [], noInvoiceItems: [], refunds: [],
+    invoices: [], payments: [], returns: [], directSales: [], noInvoiceItems: [], refunds: [],
     companies: [], purchases: [], companyPayments: [], personDebts: [], orders: [], dailyCloses: [],
     heldInvoices: [], tombstones: [], cloudEpoch: 0,
     auditLog: [{ ts: Date.now(), date: nowStr(), type: 'النظام', details: 'بدء تشغيل النظام', status: 'مكتمل' }],
@@ -195,7 +195,7 @@ function defaultState() {
   };
 }
 
-const CLOUD_SYNC_KEYS = ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','tombstones'];
+const CLOUD_SYNC_KEYS = ['products','clients','invoices','payments','returns','purchases','companyPayments','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','tombstones'];
 let _cloudFp = new Map();
 
 function itemCloudFingerprint(item) {
@@ -272,7 +272,7 @@ async function loadFromStorage() {
   const result = await AshourDB.load();
   if (result.ok && result.state) state = deepMerge(defaultState(), result.state);
   else state = defaultState();
-  ['returns','directSales','noInvoiceItems','companies','payments','expenses','invoices','products','clients','purchases','companyPayments','personDebts','orders','dailyCloses','refunds','heldInvoices','tombstones'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
+  ['returns','directSales','noInvoiceItems','companies','payments','invoices','products','clients','purchases','companyPayments','personDebts','orders','dailyCloses','refunds','heldInvoices','tombstones'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
   state.clients.forEach(c => { if (!c.customPrices || typeof c.customPrices !== 'object') c.customPrices = {}; if (typeof c.creditLimit === 'undefined') c.creditLimit = 0; });
   state.products.forEach(p => { if (p.stock == null || !Number.isFinite(Number(p.stock))) p.stock = 0; if (p.lowStockThreshold == null) p.lowStockThreshold = 10; });
   ensureLogIds();
@@ -514,7 +514,7 @@ function switchTab(tabId) {
 }
 window.switchTab = switchTab;
 
-const MODAL_IDS = ['barcodeScannerModal','directSaleModal','productModal','companyModal','companyProductModal','purchaseModal','personDebtModal','companyPaymentModal','receiptModal','clientModal','customPricesModal','expenseModal','dailyCloseModal','heldInvoicesModal','shortcutsHelpModal','printQueueModal'];
+const MODAL_IDS = ['barcodeScannerModal','directSaleModal','productModal','companyModal','companyProductModal','purchaseModal','personDebtModal','companyPaymentModal','receiptModal','clientModal','customPricesModal','dailyCloseModal','heldInvoicesModal','shortcutsHelpModal','printQueueModal'];
 
 window.addEventListener('popstate', () => {
   if ($('barcodeScannerModal') && !$('barcodeScannerModal').classList.contains('hidden')) { closeBarcodeScanner(); history.pushState(null, null, location.href); return; }
@@ -3574,39 +3574,6 @@ function deletePersonDebt(id) {
 }
 window.deletePersonDebt = deletePersonDebt;
 
-/* ---------- المصاريف ---------- */
-function openExpenseModal() { $('expTitle').value = ''; $('expCategory').value = 'عام'; $('expAmount').value = ''; $('expNotes').value = ''; openModal('expenseModal'); }
-window.openExpenseModal = openExpenseModal;
-async function saveExpense() {
-  const title = $('expTitle').value.trim(), category = $('expCategory').value;
-  const raw = toNum($('expAmount').value);
-  const amount = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
-  const notes = $('expNotes').value.trim();
-  if (!title) return warn('خطأ', 'أدخل البند');
-  if (!(amount > 0)) return warn('خطأ', 'أدخل مبلغاً');
-  state.expenses.push(touchItem({ id: 'exp_' + Date.now(), ts: Date.now(), date: nowStr(), title, category, amount, notes, exchangeRate: getRate() }));
-  logAudit('تسجيل مصروف', `${title}: ${fmtCur(amount)}`);
-  await saveToStorage(); closeModal('expenseModal'); renderAll(); playSound('success'); toast('تم التسجيل');
-}
-window.saveExpense = saveExpense;
-function renderExpensesTable() {
-  $('expensesTableBody').innerHTML = state.expenses.filter(e => !e.isDeleted).slice().reverse().map(e => `<tr class="hover:bg-slate-50 border-b border-slate-100">
-    <td class="p-3 text-xs text-slate-500">${esc(e.date)}</td>
-    <td class="p-3 font-bold text-slate-800">${esc(e.title)}</td>
-    <td class="p-3"><span class="bg-purple-100 text-purple-800 px-2 py-0.5 rounded text-[11px]">${esc(e.category)}</span></td>
-    <td class="p-3 font-bold text-rose-600">${fmtCur(e.amount)}</td>
-    <td class="p-3 text-xs text-slate-500">${esc(e.notes||'-')}</td>
-    <td class="p-3 text-center"><button onclick="deleteExpense('${esc(e.id)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-600 hover:text-white px-2.5 py-1 rounded text-xs font-bold"><i class="fa-solid fa-trash"></i></button></td>
-  </tr>`).join('') || `<tr><td colspan="6" class="p-6 text-center text-slate-400 text-sm">لا توجد مصاريف</td></tr>`;
-}
-function deleteExpense(id) {
-  confirmArchive('أرشفة المصروف؟').then(async r => {
-    if (!r.isConfirmed) return;
-    if (await softDeleteItem('expenses', id, 'أرشفة مصروف', e => `${e.title}: ${fmtCur(e.amount)}`)) { renderAll(); toast('تمت الأرشفة'); }
-  });
-}
-window.deleteExpense = deleteExpense;
-
 /* ---------- المبيعات والفاتورة ---------- */
 function renderInvoicesTable() {
   const q = normalizeArabic(($('invoiceSearchInput')?.value || '').trim());
@@ -3979,7 +3946,7 @@ function renderReports() {
 
   const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
   const dSales = (state.directSales||[]).filter(s => (s.ts||0) >= f && (s.ts||0) <= t);
-  const exps = state.expenses.filter(e => !e.isDeleted && (e.ts||0) >= f && (e.ts||0) <= t);
+  const exps = [];
 
   const periodReturns = (state.returns || []).filter(r => (r.ts || 0) >= f && (r.ts || 0) <= t);
   const totalReturns = sumList(periodReturns, r => r.amount != null ? r.amount : r.total);
@@ -3996,7 +3963,6 @@ function renderReports() {
     $('reportCards').innerHTML = `
       <div class="bg-ashour/10 border border-ashour/30 rounded-xl p-3"><span class="block text-xs text-ashour">إجمالي المبيعات</span><span class="font-bold text-ashour">${fmtCur(salesTotal)}</span></div>
       <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3"><span class="block text-xs text-emerald-700">إجمالي الربح</span><span class="font-bold text-emerald-800">${fmtCur(grossProfit)}</span></div>
-      <div class="bg-rose-50 border border-rose-200 rounded-xl p-3"><span class="block text-xs text-rose-700">المصاريف</span><span class="font-bold text-rose-700">${fmtCur(expTotal)}</span></div>
       <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-3"><span class="block text-xs text-indigo-700">صافي الربح</span><span class="font-bold ${netProfit>=0?'text-indigo-800':'text-rose-700'}">${fmtCur(netProfit)}</span></div>`;
   }
 
@@ -4127,7 +4093,7 @@ function openDailyCloseModal() {
   const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && dayKey(i.ts||0) === today);
   const dSales = (state.directSales||[]).filter(s => dayKey(s.ts||0) === today);
   const pays = state.payments.filter(p => !p.isDeleted && dayKey(p.ts||0) === today);
-  const exps = state.expenses.filter(e => !e.isDeleted && dayKey(e.ts||0) === today);
+  const exps = [];
 
   const cashIn = roundMoney(sumList(invs, i => i.paid) + sumList(dSales, s => s.paid) + sumList(pays, p => p.amount));
   const cashOut = roundMoney(sumList(exps, e => e.amount));
@@ -4316,7 +4282,7 @@ function importDataBackup(ev) {
         state.pinHash = prevPinHash; state.pinSalt = prevPinSalt;
         state.pinLength = prevPinLen; state.pinChangedByUser = prevPinChanged;
       }
-      ['products','clients','invoices','payments','returns','purchases','companyPayments','expenses','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','tombstones'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
+      ['products','clients','invoices','payments','returns','purchases','companyPayments','orders','personDebts','companies','directSales','noInvoiceItems','heldInvoices','refunds','dailyCloses','tombstones'].forEach(k => { if (!Array.isArray(state[k])) state[k] = []; });
       if (!state.clients.some(c => String(c.id) === 'c1')) {
         state.clients.unshift({ id: 'c1', name: 'زبون نقدي مباشر', type: 'retail', phone: '-', address: '-', openingDebt: 0, customPrices: {}, creditLimit: 0 });
       }
@@ -4363,7 +4329,6 @@ function renderAll() {
   renderClientsGrid();
   renderCompaniesGrid();
   renderPersonDebts();
-  renderExpensesTable();
   renderReports();
 }
 window.renderAll = renderAll;
@@ -4401,16 +4366,7 @@ window._recentlyPrinted = window._recentlyPrinted || _recentlyPrinted;
 function printInvoiceByRemoteJob(invoiceData, onSuccess, onFail) {
   if (!invoiceData || !invoiceData.id) return;
 
-  // درع الحماية: إذا طُبعت نفس الفاتورة خلال آخر 15 ثانية، تجاهل الطلب
-  window._recentlyPrinted = window._recentlyPrinted || new Set();
-  if (window._recentlyPrinted.has(String(invoiceData.id))) {
-    console.log('تم تجاهل طلب طباعة مكرر للفاتورة:', invoiceData.id);
-    return;
-  }
-  window._recentlyPrinted.add(String(invoiceData.id));
-  setTimeout(() => {
-    window._recentlyPrinted.delete(String(invoiceData.id));
-  }, 15000);
+
 
   if (!state.invoices.find(i => String(i.id) === String(invoiceData.id))) {
     state.invoices.push(invoiceData);
@@ -4484,7 +4440,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   flushLocalPrintQueue();
 });
 /* ================= أدوات الصيانة والتنظيف ================= */
-const DEDUPE_KEYS = ['invoices', 'payments', 'returns', 'purchases', 'expenses', 'orders', 'personDebts', 'companyPayments', 'clients', 'products', 'companies'];
+const DEDUPE_KEYS = ['invoices', 'payments', 'returns', 'purchases',  'orders', 'personDebts', 'companyPayments', 'clients', 'products', 'companies'];
 function _dedupeById(arr) {
   const out = [], pos = new Map(), dirty = new Set();
   const ts = (x) => Math.max(Number(x._localTs) || 0, Number(x.deletedAt) || 0, Number(x.ts) || 0);
