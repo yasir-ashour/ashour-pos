@@ -32,13 +32,13 @@ const FireSync = {
   _lastError: '',
   _syncCollections: [
     'clients', 'products', 'invoices', 'payments', 'returns',
-    'purchases', 'companyPayments', 'expenses', 'orders',
+    'purchases', 'companyPayments', 'orders',
     'personDebts', 'companies', 'directSales',
     'noInvoiceItems', 'heldInvoices', 'refunds', 'dailyCloses',
     'tombstones'
   ],
-  _realtimeCols: ['invoices', 'clients'],
-  _dateBoundedCols: ['invoices', 'purchases', 'expenses', 'directSales'],
+  _realtimeCols: ['invoices', 'clients', 'payments', 'returns', 'products', 'directSales', 'personDebts', 'orders', 'tombstones'],
+  _dateBoundedCols: ['invoices', 'purchases', 'directSales'],
   _priorityMap: {
     invoices: 1,
     payments: 1,
@@ -143,7 +143,14 @@ const FireSync = {
 
   // 2.2 حفظ واسترجاع آخر وقت مزامنة لكل مجموعة
   _syncMapKey(uid) {
-    return 'ashour_last_sync_v2_' + String(uid || 'anon');
+    return 'ashour_last_sync_v3_' + String(uid || 'anon');
+  },
+  _extractServerTs(data) {
+    if (!data || !data._serverTs) return 0;
+    if (typeof data._serverTs.toMillis === 'function') return data._serverTs.toMillis();
+    if (typeof data._serverTs.seconds === 'number') return data._serverTs.seconds * 1000;
+    const n = Number(data._serverTs);
+    return Number.isFinite(n) ? n : 0;
   },
   _getLastSyncMap(uid) {
     try {
@@ -308,6 +315,11 @@ const FireSync = {
     if (this._initialized) return;
     this._initialized = true;
     this._ensurePersistence();
+    if (typeof auth.getRedirectResult === 'function') {
+      auth.getRedirectResult().catch((err) => {
+        if (err && err.code && err.code !== 'auth/popup-closed-by-user') console.warn('redirect auth:', err);
+      });
+    }
 
     window.firebaseOnAuthStateChanged(async (user) => {
       const sameUser = !!(user && this.currentUser && user.uid === this.currentUser.uid);
@@ -427,8 +439,8 @@ const FireSync = {
       const lastTs = Number(syncMap[key]) || 0;
       let queryRef = colRef;
       if (lastTs > 0) {
-        // نافذة تداخل 24 ساعة لضمان التقاط السجلات المرفوعة متأخراً أو باختلاف ساعة الجهاز
-        queryRef = colRef.where('_localTs', '>', Math.max(0, lastTs - 86400000));
+        // استعلام بتوقيت الخادم _serverTs فقط بدون إعادة تنزيل آخر 24 ساعة
+        queryRef = colRef.where('_serverTs', '>', new Date(lastTs));
       } else if (key === 'invoices') {
         const cutoff = Date.now() - (45 * 86400000);
         queryRef = colRef.where('ts', '>=', cutoff);
@@ -458,8 +470,8 @@ const FireSync = {
         snap.docChanges().forEach((change) => {
           if (change.doc.metadata.hasPendingWrites) return;
           const data = change.doc.data();
-          const t = this._touched(data);
-          if (t > maxTs) maxTs = t;
+          const st = this._extractServerTs(data);
+          if (st > maxTs) maxTs = st;
 
           const arr = state[key];
           const idx = arr.findIndex((x) => String(x.id) === String(data.id));
@@ -479,8 +491,8 @@ const FireSync = {
           }
         });
 
-        if (!snap.metadata.fromCache) {
-          this._setLastSyncTs(uid, key, maxTs || (Date.now() - 2000));
+        if (!snap.metadata.fromCache && maxTs > 0) {
+          this._setLastSyncTs(uid, key, maxTs);
         }
         if (isFirst) this._noteFirstCol(key);
         if (changed && !isFirst) this._scheduleRemoteRefresh(true);
@@ -506,7 +518,7 @@ const FireSync = {
       if (navigator.onLine && this.currentUser && !this._quotaBlocked && !this._wiping) {
         this._pullDeltaCollections(this.currentUser.uid, false).catch(() => {});
       }
-    }, 180000);
+    }, 600000);
   },
 
   async _pullDeltaCollections(uid, notifyFirst) {
@@ -522,7 +534,7 @@ const FireSync = {
       const lastTs = Number(syncMap[key]) || 0;
       let q = colRef;
       if (lastTs > 0) {
-        q = colRef.where('_localTs', '>', Math.max(0, lastTs - 86400000));
+        q = colRef.where('_serverTs', '>', new Date(lastTs));
       } else if (this._dateBoundedCols.includes(key)) {
         const cutoff = Date.now() - (60 * 86400000);
         q = colRef.where('ts', '>=', cutoff);
@@ -534,8 +546,8 @@ const FireSync = {
       snap.forEach((doc) => {
         const d = doc.data();
         if (!d) return;
-        const t = this._touched(d);
-        if (t > maxTs) maxTs = t;
+        const st = this._extractServerTs(d);
+        if (st > maxTs) maxTs = st;
         incoming.push(d);
       });
       if (incoming.length) {
@@ -548,7 +560,7 @@ const FireSync = {
           if (key === 'tombstones') tombChanged = true;
         }
       }
-      this._setLastSyncTs(uid, key, maxTs || (Date.now() - 2000));
+      if (maxTs > 0) this._setLastSyncTs(uid, key, maxTs);
       if (notifyFirst) this._noteFirstCol(key);
     };
 
@@ -965,7 +977,7 @@ const FireSync = {
       const clean = JSON.parse(JSON.stringify(invoice));
       delete clean._isDirty;
       delete clean._mirroredAt;
-      const ref = window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').doc(String(invoice.id).replace(/\//g, '_'));
+      const ref = window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').doc(String(invoice.id).replace(/\//g, '_') + '_' + Date.now());
       await Promise.race([
         ref.set({ status: 'pending', invoiceData: clean, createdAt: Date.now() }),
         new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة إرسال الطباعة')), 10000))
