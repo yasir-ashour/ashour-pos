@@ -1,4 +1,4 @@
-```javascript
+
 // firebase-sync.js — مزامنة ذكية بين الأجهزة (المرحلة 2: Delta Sync + 4 مستمعات + طابور IndexedDB + Mutex + Delta Upload)
 const FireSync = {
   currentUser: null,
@@ -1654,4 +1654,3 @@ window.handleGoogleLoginClick = function () {
 window.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => FireSync.init(), 500);
 });
-```
