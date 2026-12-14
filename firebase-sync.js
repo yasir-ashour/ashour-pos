@@ -316,7 +316,19 @@ const FireSync = {
     this._initialized = true;
     this._ensurePersistence();
     if (typeof auth.getRedirectResult === 'function') {
-      auth.getRedirectResult().catch((err) => {
+      auth.getRedirectResult().then((res) => {
+        let wasRedir = false;
+        try { wasRedir = sessionStorage.getItem('ashour_auth_redirecting') === '1'; sessionStorage.removeItem('ashour_auth_redirecting'); } catch (_) {}
+        if (wasRedir && (!res || !res.user) && !auth.currentUser && typeof Swal !== 'undefined') {
+          Swal.fire({
+            icon: 'info',
+            title: 'حظر المتصفح جلسة الدخول في وضع التطبيق',
+            html: 'بسبب اختلاف النطاق بين <b>github.io</b> و<b>firebaseapp.com</b>، يمنع Chrome إكمال دخول Redirect داخل التطبيق المثبّت.<br><br>افتح الموقع في <b>متصفح Chrome العادي</b> لتسجيل الدخول، أو انشر الموقع على <b>ashour-pos.firebaseapp.com</b>.',
+            confirmButtonColor: '#0F5C4E'
+          });
+        }
+      }).catch((err) => {
+        try { sessionStorage.removeItem('ashour_auth_redirecting'); } catch (_) {}
         if (err && err.code && err.code !== 'auth/popup-closed-by-user') console.warn('redirect auth:', err);
       });
     }
