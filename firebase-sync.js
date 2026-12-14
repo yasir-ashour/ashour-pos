@@ -1,10 +1,5 @@
-// firebase-sync.js — مزامنة كاملة بين الأجهزة
-// الإصلاحات:
-// 1) الحذف والتصفير يُسجَّلان كشواهد (tombstones) حتى لا تعود البيانات بعد التحديث أو من جهاز كان غير متصل
-// 2) التصفير الشامل يرفع رقم جيل (cloudEpoch) فيمسح النسخ القديمة على كل الأجهزة
-// 3) الإعدادات كلها تتزامن: المتجر، الضريبة، سعر الصرف، العملة، الطباعة، الوضع الليلي، PIN، سجل التدقيق، حركة المخزون
-// 4) الكتابة تستبدل الوثيقة كاملة حتى لا يرجع حقل حُذف (سعر خاص، منتج شركة)
-// 5) فشل وثيقة واحدة لا يوقف باقي المزامنة، وخطأ السحابة يظهر في شريط الحالة
+```javascript
+// firebase-sync.js — مزامنة ذكية بين الأجهزة (المرحلة 2: Delta Sync + 4 مستمعات + طابور IndexedDB + Mutex + Delta Upload)
 const FireSync = {
   currentUser: null,
   _isSyncing: false,
@@ -18,18 +13,23 @@ const FireSync = {
   _unsubscribeSettings: null,
   _settingsFp: null,
   _retryTimer: null,
+  _deltaPollTimer: null,
   _retryDelay: 4000,
   _replacing: false,
   _wipingRemote: false,
+  _wiping: false,
   _loadingCloud: false,
   _loadInflight: null,
   _activeSave: null,
   _tail: Promise.resolve(),
+  _mutexChain: Promise.resolve(),
   _quotaBlocked: false,
   _listenUid: null,
   _firstCols: null,
   _settingsFirst: false,
   _tombSet: new Set(),
+  _cloudDocMap: new Map(),
+  _lastError: '',
   _syncCollections: [
     'clients', 'products', 'invoices', 'payments', 'returns',
     'purchases', 'companyPayments', 'expenses', 'orders',
@@ -37,6 +37,21 @@ const FireSync = {
     'noInvoiceItems', 'heldInvoices', 'refunds', 'dailyCloses',
     'tombstones'
   ],
+  _realtimeCols: ['invoices', 'clients'],
+  _dateBoundedCols: ['invoices', 'payments', 'returns', 'purchases', 'expenses', 'directSales'],
+  _priorityMap: {
+    invoices: 1,
+    payments: 1,
+    clients: 1,
+    tombstones: 1,
+    products: 2,
+    returns: 2,
+    directSales: 2
+  },
+
+  _priorityOf(col) {
+    return this._priorityMap[col] || 3;
+  },
 
   _normalizeProductPrices(item) {
     if (!item || typeof item !== 'object') return item;
@@ -49,33 +64,50 @@ const FireSync = {
     return item;
   },
 
+  // 2.14 توحيد الطابع الزمني updatedAt مع دعم _localTs القديم
   _touched(item) {
-    return Math.max(Number(item._localTs) || 0, Number(item.deletedAt) || 0, Number(item.ts) || 0);
+    if (!item || typeof item !== 'object') return 0;
+    return Math.max(
+      Number(item.updatedAt) || 0,
+      Number(item._localTs) || 0,
+      Number(item.deletedAt) || 0,
+      Number(item.ts) || 0
+    );
   },
+
   _round(n) {
     const x = Number(n);
     if (!Number.isFinite(x)) return 0;
     return Math.round((x + Number.EPSILON) * 100) / 100;
   },
+
   _cleanForCloud(item) {
     const c = JSON.parse(JSON.stringify(item));
     delete c._isDirty;
     delete c._mirroredAt;
     delete c._baseStock;
     delete c._stockDelta;
+    delete c._cloudFail;
+    const ts = this._touched(item) || Date.now();
+    c.updatedAt = Number(c.updatedAt) || ts;
+    c._localTs = Number(c._localTs) || c.updatedAt;
     return c;
   },
+
   _fp(item) {
     const c = { ...item };
     delete c._mirroredAt;
     delete c._isDirty;
     delete c._baseStock;
+    delete c._cloudFail;
     return JSON.stringify(c);
   },
+
   _isTombstoned(col, id) {
     if (!this._tombSet || id == null) return false;
     return this._tombSet.has(col + ':' + String(id));
   },
+
   _rebuildTombSet() {
     const set = new Set();
     (Array.isArray(state.tombstones) ? state.tombstones : []).forEach((t) => {
@@ -84,6 +116,7 @@ const FireSync = {
     this._tombSet = set;
     return set;
   },
+
   _applyTombstones() {
     if (typeof state === 'undefined') return;
     const set = this._rebuildTombSet();
@@ -95,17 +128,51 @@ const FireSync = {
       }
     });
   },
+
   _ensureCashClient() {
     if (typeof state === 'undefined') return;
     if (!Array.isArray(state.clients)) state.clients = [];
     if (!state.clients.some((c) => c && String(c.id) === 'c1')) {
+      const now = Date.now();
       state.clients.unshift({
         id: 'c1', name: 'زبون نقدي مباشر', type: 'retail', phone: '-', address: '-',
-        openingDebt: 0, customPrices: {}, creditLimit: 0, _isDirty: true, _localTs: Date.now()
+        openingDebt: 0, customPrices: {}, creditLimit: 0, _isDirty: true, _localTs: now, updatedAt: now
       });
     }
   },
 
+  // 2.2 حفظ واسترجاع آخر وقت مزامنة لكل مجموعة
+  _syncMapKey(uid) {
+    return 'ashour_last_sync_v2_' + String(uid || 'anon');
+  },
+  _getLastSyncMap(uid) {
+    try {
+      const raw = localStorage.getItem(this._syncMapKey(uid));
+      const parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (_) { return {}; }
+  },
+  _setLastSyncTs(uid, col, ts) {
+    if (!uid || !col || !(ts > 0)) return;
+    try {
+      const map = this._getLastSyncMap(uid);
+      if ((Number(map[col]) || 0) < ts) {
+        map[col] = ts;
+        localStorage.setItem(this._syncMapKey(uid), JSON.stringify(map));
+      }
+    } catch (_) {}
+  },
+
+  _rememberCloudDoc(col, docData) {
+    if (!col || !docData || docData.id == null) return;
+    const clean = this._cleanForCloud(docData);
+    this._cloudDocMap.set(col + ':' + String(docData.id), clean);
+    if (typeof _cloudFp !== 'undefined' && _cloudFp && typeof itemCloudFingerprint === 'function') {
+      _cloudFp.set(col + ':' + String(docData.id), itemCloudFingerprint(docData));
+    }
+  },
+
+  // 1.5 + 2.14 دمج السجلات باستخدام updatedAt/_localTs مع إعادة بناء الكائن من السحابة
   _mergeById(localArr = [], remoteArr = [], collectionName) {
     const map = new Map();
     (Array.isArray(localArr) ? localArr : []).forEach((it) => {
@@ -117,12 +184,16 @@ const FireSync = {
         map.delete(String(remote.id));
         return;
       }
+      if (collectionName) this._rememberCloudDoc(collectionName, remote);
       const key = String(remote.id);
       const local = map.get(key);
+      const localTs = this._touched(local);
+      const remoteTs = this._touched(remote);
+
       if (collectionName === 'products' && local && typeof local === 'object') {
         const unsent = Number(local._stockDelta) || 0;
-        const localNewer = (Number(local._localTs) || 0) > (Number(remote._localTs) || 0);
-        const merged = localNewer ? { ...remote, ...local } : { ...local, ...remote };
+        const localNewer = localTs > remoteTs;
+        const merged = localNewer ? { ...local } : { ...remote };
         if (local.isDeleted || remote.isDeleted) {
           merged.isDeleted = true;
           merged.deletedAt = remote.deletedAt || local.deletedAt || Date.now();
@@ -144,12 +215,15 @@ const FireSync = {
         }
         if (local.isDeleted && !remote.isDeleted) {
           merged._isDirty = true;
-          merged._localTs = Date.now();
+          const now = Date.now();
+          merged._localTs = now;
+          merged.updatedAt = now;
           delete merged._mirroredAt;
         }
         map.set(key, this._normalizeProductPrices(merged));
         return;
       }
+
       if (!local || typeof local !== 'object') {
         const fresh = this._normalizeProductPrices({ ...remote });
         delete fresh._isDirty;
@@ -157,7 +231,8 @@ const FireSync = {
         map.set(key, fresh);
         return;
       }
-      if ((Number(local._localTs) || 0) > (Number(remote._localTs) || 0)) {
+
+      if (localTs > remoteTs) {
         if (remote.isDeleted && !local.isDeleted) {
           local.isDeleted = true;
           local.deletedAt = remote.deletedAt || Date.now();
@@ -165,15 +240,17 @@ const FireSync = {
         }
         return;
       }
-      const merged = { ...local };
-      for (const k in remote) { if (remote[k] !== undefined) merged[k] = remote[k]; }
+
+      const merged = { ...remote };
       if (local.isDeleted || remote.isDeleted) {
         merged.isDeleted = true;
         merged.deletedAt = remote.deletedAt || local.deletedAt || Date.now();
       }
       if (local.isDeleted && !remote.isDeleted) {
         merged._isDirty = true;
-        merged._localTs = Date.now();
+        const now = Date.now();
+        merged._localTs = now;
+        merged.updatedAt = now;
         delete merged._mirroredAt;
       } else {
         delete merged._isDirty;
@@ -189,15 +266,40 @@ const FireSync = {
     const msg = String((err && (err.message || err)) || '');
     return /resource-exhausted|quota exceeded/i.test(code + ' ' + msg);
   },
+
   _stopForQuota(err) {
     if (!this._isQuotaError(err)) return false;
     this._quotaBlocked = true;
-    this._lastError = 'تجاوز حد القراءات اليومي. بياناتك محفوظة على الجهاز، والمزامنة تعود بعد تجدد الحد (حوالي 11 صباحاً بتوقيت دمشق). أغلق النسخ القديمة ولا تُعد فتحها قبل ذلك.';
+    this._lastError = 'تجاوز حد القراءات اليومي. بياناتك محفوظة على الجهاز، والمزامنة تعود بعد تجدد الحد أو عند الضغط على إعادة المحاولة.';
     clearTimeout(this._retryTimer);
+    clearInterval(this._deltaPollTimer);
     this.stopRealtimeListener();
     this._updateLoginUI(this.currentUser);
     if (typeof toast === 'function') toast('توقفت المزامنة: حد القراءات اليومي', 'warning');
     return true;
+  },
+
+  // 2.9 Mutex Lock لمنع تداخل عمليات المزامنة
+  async _withMutex(fn) {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request('ashour_sync_lock', { mode: 'exclusive' }, () => fn());
+    }
+    const prev = this._mutexChain;
+    let release;
+    this._mutexChain = new Promise((res) => { release = res; });
+    await prev.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  },
+
+  // 2.1 التأكد من تفعيل Firestore IndexedDB Persistence
+  _ensurePersistence() {
+    if (window._firestorePersistenceReady || !window.firebaseDB || typeof window.firebaseDB.enablePersistence !== 'function') return;
+    window._firestorePersistenceReady = true;
+    window.firebaseDB.enablePersistence({ synchronizeTabs: true }).catch(() => {});
   },
 
   init() {
@@ -205,6 +307,7 @@ const FireSync = {
     if (!auth) { setTimeout(() => this.init(), 500); return; }
     if (this._initialized) return;
     this._initialized = true;
+    this._ensurePersistence();
 
     window.firebaseOnAuthStateChanged(async (user) => {
       const sameUser = !!(user && this.currentUser && user.uid === this.currentUser.uid);
@@ -216,9 +319,10 @@ const FireSync = {
         if (!sameUser) {
           this._settingsFp = null;
           this._loadedOnce = false;
+          this._cloudDocMap.clear();
         }
+        await this.loadDataBundleIfAvailable(user.uid);
         if (navigator.onLine) {
-          // قراءة واحدة فقط عبر المستمعات. لا نعمل get() ثم onSnapshot (هذا كان يضاعف القراءات).
           this.startRealtimeListener(user.uid);
         } else {
           this._hasPendingUpload = true;
@@ -234,8 +338,10 @@ const FireSync = {
     window.addEventListener('online', async () => {
       this._updateLoginUI(this.currentUser);
       if (!this.currentUser || typeof state === 'undefined' || this._quotaBlocked) return;
-      if (!this._unsubscribes.length) this.startRealtimeListener(this.currentUser.uid);
-      else if (this._loadedOnce) {
+      if (!this._unsubscribes.length) {
+        this.startRealtimeListener(this.currentUser.uid);
+      } else if (this._loadedOnce) {
+        await this._pullDeltaCollections(this.currentUser.uid, false);
         const ok = await this.saveToCloud(state);
         if (ok && typeof toast === 'function') toast('تمت مزامنة البيانات بعد عودة الاتصال', 'success');
       }
@@ -247,6 +353,60 @@ const FireSync = {
     });
   },
 
+  // 2.4 تحميل حزمة البيانات الأولية (Data Bundle) لتقليل القراءات عند التشغيل الأول
+  async loadDataBundleIfAvailable(uid) {
+    if (!uid || typeof state === 'undefined') return false;
+    const bundleFlag = 'ashour_bundle_loaded_' + uid;
+    if (localStorage.getItem(bundleFlag)) return false;
+    const hasLocal = (Array.isArray(state.products) && state.products.length > 0) ||
+      (Array.isArray(state.invoices) && state.invoices.length > 0) ||
+      (Array.isArray(state.clients) && state.clients.length > 1);
+    if (hasLocal) return false;
+
+    try {
+      const res = await fetch('./data-bundle.json', { cache: 'no-store' });
+      if (!res || !res.ok) return false;
+      let raw = await res.json();
+      if (raw && raw.compressed && raw.lz && typeof window.LZString !== 'undefined') {
+        raw = JSON.parse(window.LZString.decompressFromUTF16(raw.lz) || '{}');
+      }
+      if (!raw || typeof raw !== 'object') return false;
+      const genTs = Number(raw.generatedAt) || Date.now();
+      this._syncCollections.forEach((col) => {
+        if (!Array.isArray(raw[col])) return;
+        state[col] = this._mergeById(state[col] || [], raw[col], col);
+        this._setLastSyncTs(uid, col, genTs);
+      });
+      this._applyTombstones();
+      this._ensureCashClient();
+      if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
+      localStorage.setItem(bundleFlag, String(genTs));
+      if (typeof renderAll === 'function') renderAll();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+
+  exportDataBundle(compressed = true) {
+    if (typeof state === 'undefined') return null;
+    const payload = { generatedAt: Date.now() };
+    this._syncCollections.forEach((col) => {
+      payload[col] = (Array.isArray(state[col]) ? state[col] : []).map((it) => this._cleanForCloud(it));
+    });
+    const out = (compressed && typeof window.LZString !== 'undefined')
+      ? { compressed: true, generatedAt: payload.generatedAt, lz: window.LZString.compressToUTF16(JSON.stringify(payload)) }
+      : payload;
+    const blob = new Blob([JSON.stringify(out)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'data-bundle.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    return out;
+  },
+
+  // 2.2 + 2.5 + 2.6: 4 مستمعات مقيدة فقط (invoices, clients, settings, print_queue) + Delta get() للباقي
   startRealtimeListener(uid) {
     if (!window.firebaseDB || this._wiping || !uid || this._quotaBlocked) return;
     if (this._listenUid === uid && this._unsubscribes.length) return;
@@ -255,61 +415,189 @@ const FireSync = {
     this._firstCols = new Set();
     this._settingsFirst = false;
     const db = window.firebaseDB;
+    const syncMap = this._getLastSyncMap(uid);
+
     clearTimeout(this._firstTimer);
     this._firstTimer = setTimeout(() => this._finishFirstLoad(), 12000);
 
-    this._syncCollections.forEach((key) => {
+    // المستمعان 1 و 2: الفواتير والزبائن (مقيدان بالزمن / آخر مزامنة + includeMetadataChanges)
+    this._realtimeCols.forEach((key) => {
       let first = true;
-      const unsub = db.collection('users').doc(uid).collection(key).onSnapshot((snap) => {
+      const colRef = db.collection('users').doc(uid).collection(key);
+      const lastTs = Number(syncMap[key]) || 0;
+      let queryRef = colRef;
+      if (lastTs > 0) {
+        queryRef = colRef.where('_localTs', '>', Math.max(0, lastTs - 2000));
+      } else if (key === 'invoices') {
+        const cutoff = Date.now() - (45 * 86400000);
+        queryRef = colRef.where('ts', '>=', cutoff);
+      }
+
+      const unsub = queryRef.onSnapshot({ includeMetadataChanges: true }, (snap) => {
         if (this._wiping || typeof state === 'undefined') return;
-        const isFirst = first; first = false;
+        const isFirst = first;
+        first = false;
+        if (snap.metadata && snap.metadata.fromCache && this._loadedOnce && !snap.docChanges().length) return;
+
         if (!Array.isArray(state[key])) state[key] = [];
         let changed = false;
+        let maxTs = Number(syncMap[key]) || 0;
+
         snap.docChanges().forEach((change) => {
           if (change.doc.metadata.hasPendingWrites) return;
           const data = change.doc.data();
+          const t = this._touched(data);
+          if (t > maxTs) maxTs = t;
+
           const arr = state[key];
           const idx = arr.findIndex((x) => String(x.id) === String(data.id));
           if (change.type === 'removed') {
             if (idx > -1) { arr.splice(idx, 1); changed = true; }
+            this._cloudDocMap.delete(key + ':' + data.id);
             if (typeof _cloudFp !== 'undefined' && _cloudFp) { try { _cloudFp.delete(key + ':' + data.id); } catch (_) {} }
-          } else if (key !== 'tombstones' && this._isTombstoned(key, data.id)) {
+          } else if (this._isTombstoned(key, data.id)) {
             if (idx > -1) { arr.splice(idx, 1); changed = true; }
           } else if (idx > -1) {
             const before = this._fp(arr[idx]);
             arr[idx] = this._mergeById([arr[idx]], [data], key)[0];
             if (this._fp(arr[idx]) !== before) changed = true;
-            if (typeof _cloudFp !== 'undefined' && typeof itemCloudFingerprint === 'function' && data.id != null) {
-              _cloudFp.set(key + ':' + data.id, itemCloudFingerprint(data));
-            }
           } else {
             const added = this._mergeById([], [data], key)[0];
             if (added) { arr.push(added); changed = true; }
-            if (typeof _cloudFp !== 'undefined' && typeof itemCloudFingerprint === 'function' && data.id != null) {
-              _cloudFp.set(key + ':' + data.id, itemCloudFingerprint(data));
-            }
           }
         });
-        if (isFirst) this._noteFirstCol(key);
-        if (changed && !isFirst) {
-          if (key === 'tombstones') this._applyTombstones();
-          this._scheduleRemoteRefresh(true);
-        } else if (changed && isFirst && key === 'tombstones') {
-          this._applyTombstones();
+
+        if (!snap.metadata.fromCache) {
+          this._setLastSyncTs(uid, key, maxTs || (Date.now() - 2000));
         }
+        if (isFirst) this._noteFirstCol(key);
+        if (changed && !isFirst) this._scheduleRemoteRefresh(true);
       }, (err) => {
         console.error('listen ' + key, err);
         if (this._stopForQuota(err)) return;
-        this._lastError = err && (err.message || err.code) || 'تعذر الاستماع';
+        this._lastError = (err && (err.message || err.code)) || 'تعذر الاستماع';
         this._noteFirstCol(key);
         this._updateLoginUI(this.currentUser);
       });
       this._unsubscribes.push(unsub);
     });
 
+    // المستمع 3: الإعدادات (وثيقة واحدة)
     this._startSettingsListener(uid);
-    // سجل التدقيق وحركة المخزون يبقيان على الجهاز: لا قراءة ولا مستمع ولا رفع.
+    // المستمع 4: طابور الطباعة (على اللابتوب فقط)
     this.startPrintListener(uid);
+
+    // جلب Delta للـ 15 مجموعة الأخرى عند البدء ثم كل 3 دقائق
+    this._pullDeltaCollections(uid, true).catch(() => {});
+    clearInterval(this._deltaPollTimer);
+    this._deltaPollTimer = setInterval(() => {
+      if (navigator.onLine && this.currentUser && !this._quotaBlocked && !this._wiping) {
+        this._pullDeltaCollections(this.currentUser.uid, false).catch(() => {});
+      }
+    }, 180000);
+  },
+
+  async _pullDeltaCollections(uid, notifyFirst) {
+    if (!window.firebaseDB || !uid || this._wiping || this._quotaBlocked || !navigator.onLine) return false;
+    const db = window.firebaseDB;
+    const syncMap = this._getLastSyncMap(uid);
+    const deltaCols = this._syncCollections.filter((k) => !this._realtimeCols.includes(k));
+    let anyChanged = false;
+    let tombChanged = false;
+
+    const fetchCol = async (key) => {
+      const colRef = db.collection('users').doc(uid).collection(key);
+      const lastTs = Number(syncMap[key]) || 0;
+      let q = colRef;
+      if (lastTs > 0) {
+        q = colRef.where('_localTs', '>', Math.max(0, lastTs - 2000));
+      } else if (this._dateBoundedCols.includes(key)) {
+        const cutoff = Date.now() - (60 * 86400000);
+        q = colRef.where('ts', '>=', cutoff);
+      }
+      const snap = await q.get();
+      if (!Array.isArray(state[key])) state[key] = [];
+      let maxTs = lastTs;
+      const incoming = [];
+      snap.forEach((doc) => {
+        const d = doc.data();
+        if (!d) return;
+        const t = this._touched(d);
+        if (t > maxTs) maxTs = t;
+        incoming.push(d);
+      });
+      if (incoming.length) {
+        const beforeLen = state[key].length;
+        const beforeFp = JSON.stringify(state[key].slice(0, 50).map((x) => this._fp(x)));
+        state[key] = this._mergeById(state[key], incoming, key);
+        const afterFp = JSON.stringify(state[key].slice(0, 50).map((x) => this._fp(x)));
+        if (state[key].length !== beforeLen || beforeFp !== afterFp) {
+          anyChanged = true;
+          if (key === 'tombstones') tombChanged = true;
+        }
+      }
+      this._setLastSyncTs(uid, key, maxTs || (Date.now() - 2000));
+      if (notifyFirst) this._noteFirstCol(key);
+    };
+
+    try {
+      await Promise.all(deltaCols.map((k) => fetchCol(k).catch((err) => {
+        console.error('delta pull ' + k, err);
+        this._stopForQuota(err);
+        if (notifyFirst) this._noteFirstCol(k);
+      })));
+      if (tombChanged) this._applyTombstones();
+      if (anyChanged && this._loadedOnce) this._scheduleRemoteRefresh(true);
+      return anyChanged;
+    } catch (e) {
+      this._stopForQuota(e);
+      return false;
+    }
+  },
+
+  // 2.3 زر "جلب الأرشيف الأقدم" لتحميل السجلات الأقدم من 45/60 يوماً عند الحاجة
+  async fetchOlderArchive(daysBack = 90) {
+    if (!this.currentUser || !window.firebaseDB) throw new Error('يرجى تسجيل الدخول أولاً');
+    if (!navigator.onLine) throw new Error('لا يوجد اتصال بالإنترنت');
+    const uid = this.currentUser.uid;
+    const db = window.firebaseDB;
+    const cursorKey = 'ashour_archive_cursor_' + uid;
+    const defaultCursor = Date.now() - (45 * 86400000);
+    const upperTs = Number(localStorage.getItem(cursorKey)) || defaultCursor;
+    const lowerTs = Math.max(0, upperTs - (daysBack * 86400000));
+
+    let fetchedCount = 0;
+    await Promise.all(this._dateBoundedCols.map(async (col) => {
+      const snap = await db.collection('users').doc(uid).collection(col)
+        .where('ts', '>=', lowerTs)
+        .where('ts', '<', upperTs)
+        .get();
+      const incoming = [];
+      snap.forEach((doc) => { const d = doc.data(); if (d) incoming.push(d); });
+      if (incoming.length) {
+        fetchedCount += incoming.length;
+        state[col] = this._mergeById(state[col] || [], incoming, col);
+      }
+    }));
+
+    localStorage.setItem(cursorKey, String(lowerTs));
+    this._applyTombstones();
+    if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
+    if (typeof safeRenderAll === 'function') safeRenderAll();
+    else if (typeof renderAll === 'function') renderAll();
+    return { fetchedCount, fromTs: lowerTs, toTs: upperTs };
+  },
+
+  async fetchOlderArchiveUI() {
+    try {
+      if (typeof toast === 'function') toast('جاري جلب الأرشيف الأقدم...', 'info');
+      const res = await this.fetchOlderArchive(90);
+      if (typeof toast === 'function') {
+        toast(res.fetchedCount > 0 ? `تم جلب ${res.fetchedCount} سجل من الأرشيف الأقدم` : 'لا توجد سجلات أقدم في هذه الفترة (يمكنك الضغط مجدداً للرجوع أكثر)', res.fetchedCount > 0 ? 'success' : 'info');
+      }
+    } catch (e) {
+      if (typeof toast === 'function') toast((e && e.message) || 'تعذر جلب الأرشيف', 'error');
+    }
   },
 
   _noteFirstCol(key) {
@@ -318,7 +606,7 @@ const FireSync = {
     if (this._settingsFirst && this._firstCols.size >= this._syncCollections.length) this._finishFirstLoad();
   },
 
-  _finishFirstLoad() {
+  async _finishFirstLoad() {
     if (this._loadedOnce || this._wiping || typeof state === 'undefined') return;
     clearTimeout(this._firstTimer);
     this._loadedOnce = true;
@@ -330,19 +618,18 @@ const FireSync = {
     if (typeof initPOSCategories === 'function') initPOSCategories();
     if (typeof renderAll === 'function') renderAll();
     if (!this._quotaBlocked && typeof markChangedForCloud === 'function') markChangedForCloud();
-    const heardAll = this._firstCols && this._firstCols.size >= this._syncCollections.length;
-    if (!this._quotaBlocked && heardAll && (typeof _cloudFp === 'undefined' || !_cloudFp || !_cloudFp.size)) {
-      const now = Date.now();
-      this._syncCollections.forEach((key) => {
-        (state[key] || []).forEach((it) => {
-          if (!it || it.id == null) return;
-          it._isDirty = true;
-          if (!it._localTs) it._localTs = now;
-        });
-      });
+
+    // 2.7 استرجاع أي عمليات معلقة في IndexedDB Sync Queue
+    let hasQueued = false;
+    if (window.AshourDB && typeof AshourDB.getSyncQueue === 'function') {
+      try {
+        const q = await AshourDB.getSyncQueue();
+        hasQueued = Array.isArray(q) && q.length > 0;
+      } catch (_) {}
     }
+
     const dirty = this._pendingUploadCount() > 0;
-    if ((dirty || this._pendingSave) && this.currentUser && !this._quotaBlocked) {
+    if ((dirty || hasQueued || this._pendingSave) && this.currentUser && !this._quotaBlocked) {
       const p = this._pendingSave || state;
       this._pendingSave = null;
       this.saveToCloud(p);
@@ -353,14 +640,13 @@ const FireSync = {
   stopRealtimeListener() {
     this._unsubscribes.forEach((u) => { try { u(); } catch (e) {} });
     this._unsubscribes = [];
+    clearInterval(this._deltaPollTimer);
+    this._deltaPollTimer = null;
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} this._unsubscribeSettings = null; }
     if (this._unsubscribePrint) { try { this._unsubscribePrint(); } catch (e) {} this._unsubscribePrint = null; }
   },
 
-  _listenLooseLog() {
-    // سجل التدقيق وحركة المخزون لا يُقرآن من السحابة.
-    return;
-  },
+  _listenLooseLog() { return; },
 
   _capLog(key, cap, newestFirst) {
     if (!Array.isArray(state[key])) state[key] = [];
@@ -418,6 +704,7 @@ const FireSync = {
   _settingsRef(uid) {
     return window.firebaseDB.collection('users').doc(uid).collection('store').doc('settings');
   },
+
   _settingsView(src) {
     const s = src || (typeof state !== 'undefined' ? state : {});
     return {
@@ -434,9 +721,11 @@ const FireSync = {
       pinChangedByUser: !!s.pinChangedByUser
     };
   },
+
   _settingsFingerprint() {
     return JSON.stringify(this._settingsView(typeof state !== 'undefined' ? state : {}));
   },
+
   _payloadFromRemote(remote) {
     const r = remote || {};
     return {
@@ -453,6 +742,7 @@ const FireSync = {
       pinChangedByUser: !!r.pinChangedByUser
     };
   },
+
   _mergeAudit(a, b) {
     const map = new Map();
     [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].forEach((item) => {
@@ -462,6 +752,7 @@ const FireSync = {
     });
     return [...map.values()].sort((x, y) => (Number(y.ts) || 0) - (Number(x.ts) || 0)).slice(0, 500);
   },
+
   _mergeStock(a, b) {
     const map = new Map();
     [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].forEach((item) => {
@@ -469,17 +760,19 @@ const FireSync = {
       const k = item.id != null ? String(item.id) : [item.ts || 0, item.productId || '', item.type || ''].join('|');
       map.set(k, item);
     });
-    return [...map.values()].sort((x, y) => (Number(x.ts) || 0) - (Number(y.ts) || 0)).slice(-1000);
+    return [...map.values()].sort((x, y) => (Number(x.ts) || 0) - (Number(x.ts) || 0)).slice(-1000);
   },
+
   _startSettingsListener(uid) {
     if (!window.firebaseDB) return;
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} }
-    this._unsubscribeSettings = this._settingsRef(uid).onSnapshot((doc) => {
+    this._unsubscribeSettings = this._settingsRef(uid).onSnapshot({ includeMetadataChanges: true }, (doc) => {
       if (!this._settingsFirst) {
         this._settingsFirst = true;
         if (this._firstCols && this._firstCols.size >= this._syncCollections.length) this._finishFirstLoad();
       }
       if (!doc.exists || this._wiping || this._replacing || typeof state === 'undefined') return;
+      if (doc.metadata && doc.metadata.fromCache && this._loadedOnce) return;
       const remote = doc.data() || {};
       if (doc.metadata.hasPendingWrites && !remote.wipeLock) return;
       const remoteEpoch = Number(remote.cloudEpoch) || 0;
@@ -502,6 +795,7 @@ const FireSync = {
       this._stopForQuota(err);
     });
   },
+
   _resyncFromListeners(remoteEpoch) {
     if (typeof state === 'undefined' || !this.currentUser) return;
     this._syncCollections.forEach((key) => { state[key] = []; });
@@ -509,6 +803,8 @@ const FireSync = {
     state.cart = [];
     if (remoteEpoch) state.cloudEpoch = remoteEpoch;
     this._tombSet = new Set();
+    this._cloudDocMap.clear();
+    try { localStorage.removeItem(this._syncMapKey(this.currentUser.uid)); } catch (_) {}
     if (typeof _cloudFp !== 'undefined') _cloudFp = new Map();
     this._loadedOnce = false;
     this._listenUid = null;
@@ -516,6 +812,7 @@ const FireSync = {
     this.stopRealtimeListener();
     this.startRealtimeListener(this.currentUser.uid);
   },
+
   _enterRemoteWipe(remoteEpoch) {
     if (typeof state === 'undefined') return;
     this._wipingRemote = true;
@@ -527,11 +824,14 @@ const FireSync = {
     state.stockLog = [];
     if (remoteEpoch) state.cloudEpoch = remoteEpoch;
     this._tombSet = new Set();
+    this._cloudDocMap.clear();
     if (typeof _cloudFp !== 'undefined') _cloudFp = new Map();
+    if (window.AshourDB && typeof AshourDB.clearSyncQueue === 'function') AshourDB.clearSyncQueue();
     if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state);
     if (typeof renderAll === 'function') renderAll();
     if (typeof toast === 'function') toast('جاري تصفير البيانات على كل الأجهزة', 'warning');
   },
+
   _applyRemoteSettings(remote, fromLoad) {
     if (typeof state === 'undefined' || !remote) return false;
     const remoteEpoch = Number(remote.cloudEpoch) || 0;
@@ -554,7 +854,6 @@ const FireSync = {
     state.settingsUpdatedAt = remoteTs || state.settingsUpdatedAt || 0;
     if (typeof applyTheme === 'function') applyTheme(!!state.darkMode);
     if (typeof applyPrinterWidth === 'function') applyPrinterWidth(state.printerWidth);
-    // بصمة السحابة فقط. إذا بقي عندنا سجل محلي غير موجود هناك يُرفع في الدورة التالية.
     this._settingsFp = JSON.stringify(this._payloadFromRemote(remote));
     if (!fromLoad) {
       const a = document.activeElement;
@@ -563,6 +862,7 @@ const FireSync = {
     }
     return true;
   },
+
   async _syncSettings(data) {
     if (!this.currentUser || !window.firebaseDB || !data || !this._loadedOnce || this._wiping) return;
     const fp = this._settingsFingerprint();
@@ -584,16 +884,34 @@ const FireSync = {
       this._unsubscribePrint = null;
     }
 
+    this._claimingPrintIds = this._claimingPrintIds || new Set();
     const q = window.firebaseDB.collection('users').doc(uid).collection('print_queue').where('status', '==', 'pending');
     this._unsubscribePrint = q.onSnapshot((snap) => {
       snap.docChanges().forEach(async (change) => {
         if (change.type !== 'added') return;
+        const docId = change.doc.id;
+        if (this._claimingPrintIds.has(docId)) return;
         const job = change.doc.data() || {};
         if (typeof printInvoiceByRemoteJob !== 'function' || !job.invoiceData) return;
+        this._claimingPrintIds.add(docId);
         try {
-          await change.doc.ref.update({ status: 'printed', printedAt: Date.now() });
-        } catch (err) { console.error('print claim', err); return; }
-        printInvoiceByRemoteJob(job.invoiceData);
+          await change.doc.ref.update({ status: 'printing', claimedAt: Date.now() });
+        } catch (err) {
+          console.error('print claim', err);
+          this._claimingPrintIds.delete(docId);
+          return;
+        }
+        printInvoiceByRemoteJob(
+          job.invoiceData,
+          () => {
+            change.doc.ref.update({ status: 'printed', printedAt: Date.now() }).catch(() => {});
+            this._claimingPrintIds.delete(docId);
+          },
+          () => {
+            change.doc.ref.update({ status: 'failed' }).catch(() => {});
+            this._claimingPrintIds.delete(docId);
+          }
+        );
       });
     }, (err) => {
       console.error('print queue', err);
@@ -607,7 +925,6 @@ const FireSync = {
       const clean = JSON.parse(JSON.stringify(invoice));
       delete clean._isDirty;
       delete clean._mirroredAt;
-      // رقم الوثيقة = رقم الفاتورة حتى لا يتكرر أمر الطباعة لنفس الفاتورة
       const ref = window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').doc(String(invoice.id).replace(/\//g, '_'));
       await Promise.race([
         ref.set({ status: 'pending', invoiceData: clean, createdAt: Date.now() }),
@@ -666,46 +983,130 @@ const FireSync = {
     jobs.forEach(({ key, id }) => {
       const tid = key + '__' + String(id).replace(/\//g, '_');
       if (!data.tombstones.some((t) => t && String(t.id) === tid)) {
-        data.tombstones.push({ id: tid, col: key, itemId: String(id), ts: now, _isDirty: true, _localTs: now });
+        data.tombstones.push({ id: tid, col: key, itemId: String(id), ts: now, _isDirty: true, _localTs: now, updatedAt: now });
       }
     });
     this._applyTombstones();
+    const deleteBatches = [];
     for (let i = 0; i < jobs.length; i += 400) {
       if (this._wiping) return;
       const part = jobs.slice(i, i + 400);
       const batch = db.batch();
       part.forEach(({ key, id }) => batch.delete(db.collection('users').doc(uid).collection(key).doc(String(id))));
-      await batch.commit();
-      part.forEach(({ key, id }) => { try { _cloudFp.delete(key + ':' + id); } catch (_) {} });
+      deleteBatches.push(batch.commit().then(() => {
+        part.forEach(({ key, id }) => {
+          this._cloudDocMap.delete(key + ':' + id);
+          try { _cloudFp.delete(key + ':' + id); } catch (_) {}
+        });
+      }));
     }
+    await Promise.all(deleteBatches);
   },
 
+  // 2.7 تسجيل العناصر المتغيرة في طابور IndexedDB المضغوط
+  async _enqueueDirtyItems(data) {
+    if (!window.AshourDB || typeof AshourDB.enqueueSync !== 'function' || !data) return;
+    const ops = [];
+    this._syncCollections.forEach((col) => {
+      (Array.isArray(data[col]) ? data[col] : []).forEach((item) => {
+        if (!item || item.id == null) return;
+        if (col !== 'tombstones' && this._isTombstoned(col, item.id)) return;
+        if (item._mirroredAt && !item._isDirty && Number(item._mirroredAt) >= this._touched(item)) return;
+        ops.push(AshourDB.enqueueSync({
+          key: col + ':' + String(item.id),
+          col,
+          itemId: String(item.id),
+          action: 'upsert',
+          priority: this._priorityOf(col),
+          ts: this._touched(item) || Date.now(),
+          payload: this._cleanForCloud(item)
+        }));
+      });
+    });
+    if (ops.length) await Promise.all(ops);
+  },
+
+  // 2.13 حساب الحقول المعدلة فقط (Delta Upload)
+  _computeDeltaPayload(col, itemId, clean, FieldValue) {
+    const prev = this._cloudDocMap.get(col + ':' + String(itemId));
+    if (!prev || typeof prev !== 'object') return { isDelta: false, payload: clean };
+    const delta = {};
+    let changed = false;
+    Object.keys(clean).forEach((k) => {
+      if (k === 'updatedAt' || k === '_localTs') return;
+      if (JSON.stringify(clean[k]) !== JSON.stringify(prev[k])) {
+        delta[k] = clean[k];
+        changed = true;
+      }
+    });
+    if (FieldValue) {
+      Object.keys(prev).forEach((k) => {
+        if (!(k in clean) && k !== 'updatedAt' && k !== '_localTs') {
+          delta[k] = FieldValue.delete();
+          changed = true;
+        }
+      });
+    }
+    if (!changed) return { isDelta: true, empty: true, payload: {} };
+    delta.updatedAt = clean.updatedAt;
+    delta._localTs = clean._localTs;
+    return { isDelta: true, empty: false, payload: delta };
+  },
+
+  // 2.10 + 2.11 + 2.18 طابور أولويات + رفع متوازي (Promise.all)
   async _mirrorCollections(data) {
     if (!this.currentUser || !window.firebaseDB || !data || this._wiping || this._wipingRemote) return;
     const uid = this.currentUser.uid;
     const db = window.firebaseDB;
-    const clientsPending = [];
-    const pending = [];
+    const byPriority = { 1: [], 2: [], 3: [] };
+    const seenKeys = new Set();
 
-    const collect = (arr, col, out) => {
-      (Array.isArray(arr) ? arr : []).forEach((item) => {
+    this._syncCollections.forEach((col) => {
+      const p = this._priorityOf(col);
+      (Array.isArray(data[col]) ? data[col] : []).forEach((item) => {
         if (!item || item.id == null) return;
         if (col !== 'tombstones' && this._isTombstoned(col, item.id)) return;
         if (item._mirroredAt && !item._isDirty && Number(item._mirroredAt) >= this._touched(item)) return;
-        out.push({ col, item });
+        const k = col + ':' + String(item.id);
+        seenKeys.add(k);
+        byPriority[p].push({ col, item, queueKey: k });
       });
-    };
-    collect(data.clients, 'clients', clientsPending);
-    this._syncCollections.forEach((key) => { if (key !== 'clients') collect(data[key], key, pending); });
+    });
 
-    const uploadList = async (list) => {
+    // استرداد أي عمليات من طابور IndexedDB لم تعد موجودة في state._isDirty (مثلاً بعد إعادة تحميل الصفحة)
+    if (window.AshourDB && typeof AshourDB.getSyncQueue === 'function') {
+      try {
+        const queued = await AshourDB.getSyncQueue();
+        queued.forEach((q) => {
+          if (!q || !q.col || !q.itemId || seenKeys.has(q.key)) return;
+          if (!this._syncCollections.includes(q.col)) return;
+          const arr = Array.isArray(data[q.col]) ? data[q.col] : [];
+          const existing = arr.find((x) => x && String(x.id) === String(q.itemId));
+          const item = existing || q.payload;
+          if (item && item.id != null) {
+            seenKeys.add(q.key);
+            byPriority[this._priorityOf(q.col)].push({ col: q.col, item, queueKey: q.key });
+          }
+        });
+      } catch (_) {}
+    }
+
+    const uploadGroupParallel = async (list) => {
+      if (!list.length || this._wiping || this._wipingRemote) return;
+      const chunks = [];
       for (let i = 0; i < list.length; i += 200) {
-        if (this._wiping || this._wipingRemote) return;
-        await this._commitItemBatch(db, uid, list.slice(i, i + 200));
+        chunks.push(list.slice(i, i + 200));
       }
+      await Promise.all(chunks.map((chunk) => this._commitItemBatch(db, uid, chunk)));
     };
-    await uploadList(clientsPending);
-    await uploadList(pending);
+
+    // الأولوية 1 أولاً (الفواتير والدفعات والزبائن والشواهد)، ثم 2 و 3 بالتوازي
+    await uploadGroupParallel(byPriority[1]);
+    await Promise.all([
+      uploadGroupParallel(byPriority[2]),
+      uploadGroupParallel(byPriority[3])
+    ]);
+
     await this._pushLooseLogs(data);
     await this._syncSettings(data);
 
@@ -716,6 +1117,7 @@ const FireSync = {
 
   _productOnCloud(item) {
     if (!item || item.id == null) return false;
+    if (this._cloudDocMap.has('products:' + String(item.id))) return true;
     if (typeof _cloudFp !== 'undefined' && _cloudFp && _cloudFp.has('products:' + item.id)) return true;
     return !!item._mirroredAt;
   },
@@ -731,10 +1133,7 @@ const FireSync = {
     item._isDirty = true;
   },
 
-  async _pushLooseLogs() {
-    // لا يُرفع سجل التدقيق ولا حركة المخزون. يبقيان على الجهاز فقط.
-    return;
-  },
+  async _pushLooseLogs() { return; },
 
   async _commitItemBatch(db, uid, part) {
     if (!part.length || this._wiping || this._wipingRemote) return;
@@ -742,82 +1141,122 @@ const FireSync = {
       ? window.firebase.firestore.FieldValue
       : null;
 
+    const activeEntries = [];
+    const noopKeys = [];
+
     part.forEach((entry) => {
-      if (entry._prepared) return;
-      entry._prepared = true;
-      const clean = this._cleanForCloud(entry.item);
-      entry._sentDelta = 0;
-      entry._useIncrement = false;
-      entry._omitStock = false;
-      if (entry.col === 'products') {
-        const delta = this._round(entry.item._stockDelta);
-        const onCloud = this._productOnCloud(entry.item);
-        if (onCloud) {
-          delete clean.stock;
-          entry._omitStock = true;
-          if (delta && FieldValue) {
+      if (!entry._prepared) {
+        entry._prepared = true;
+        const clean = this._cleanForCloud(entry.item);
+        entry._clean = clean;
+        entry._sentDelta = 0;
+        entry._useIncrement = false;
+        entry._omitStock = false;
+        entry._useMerge = false;
+
+        if (entry.col === 'products') {
+          const delta = this._round(entry.item._stockDelta);
+          const onCloud = this._productOnCloud(entry.item);
+          if (onCloud) {
+            delete clean.stock;
+            entry._omitStock = true;
+            entry._useMerge = true;
+            if (delta && FieldValue) {
+              entry._sentDelta = delta;
+              entry._useIncrement = true;
+              const left = this._round((Number(entry.item._stockDelta) || 0) - delta);
+              if (left) entry.item._stockDelta = left;
+              else delete entry.item._stockDelta;
+            }
+          } else if (delta) {
             entry._sentDelta = delta;
-            entry._useIncrement = true;
-            const left = this._round((Number(entry.item._stockDelta) || 0) - delta);
-            if (left) entry.item._stockDelta = left;
-            else delete entry.item._stockDelta;
+            delete entry.item._stockDelta;
           }
-        } else if (delta) {
-          entry._sentDelta = delta;
-          delete entry.item._stockDelta;
+          entry._payload = clean;
+        } else {
+          const diff = this._computeDeltaPayload(entry.col, entry.item.id, clean, FieldValue);
+          if (diff.isDelta && diff.empty) {
+            noopKeys.push(entry);
+            return;
+          }
+          entry._useMerge = diff.isDelta;
+          entry._payload = diff.payload;
         }
       }
-      entry._payload = clean;
-      entry.sent = JSON.stringify(clean);
+      activeEntries.push(entry);
     });
 
+    if (noopKeys.length) {
+      const doneNoop = [];
+      noopKeys.forEach((entry) => {
+        if (entry.item) {
+          entry.item._mirroredAt = Date.now();
+          delete entry.item._isDirty;
+        }
+        if (entry.queueKey) doneNoop.push(entry.queueKey);
+      });
+      if (doneNoop.length && window.AshourDB && typeof AshourDB.removeSyncOps === 'function') {
+        AshourDB.removeSyncOps(doneNoop).catch(() => {});
+      }
+    }
+
+    if (!activeEntries.length) return;
+
     const batch = db.batch();
-    part.forEach((entry) => {
+    activeEntries.forEach((entry) => {
       const ref = db.collection('users').doc(uid).collection(entry.col).doc(String(entry.item.id));
       if (entry._useIncrement && FieldValue) {
         batch.set(ref, { ...entry._payload, stock: FieldValue.increment(entry._sentDelta) }, { merge: true });
-      } else if (entry._omitStock) {
+      } else if (entry._useMerge || entry._omitStock) {
         batch.set(ref, entry._payload, { merge: true });
       } else {
         batch.set(ref, entry._payload);
       }
     });
+
     try {
       await Promise.race([
         batch.commit(),
         new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة رفع الدفعة')), 45000))
       ]);
     } catch (e) {
-      if (part.length === 1) {
-        this._restoreParkedDelta(part[0]);
-        part[0].item._cloudFail = (Number(part[0].item._cloudFail) || 0) + 1;
-        if (part[0].item._cloudFail >= 3) delete part[0].item._isDirty;
-        console.error('تخطّي وثيقة لم تُرفع', part[0].col, part[0].item && part[0].item.id, e);
-        this._lastError = 'تعذر رفع بعض السجلات';
+      if (activeEntries.length === 1) {
+        this._restoreParkedDelta(activeEntries[0]);
+        activeEntries[0].item._cloudFail = (Number(activeEntries[0].item._cloudFail) || 0) + 1;
+        if (activeEntries[0].item._cloudFail >= 3) delete activeEntries[0].item._isDirty;
+        console.error('تخطّي وثيقة لم تُرفع', activeEntries[0].col, activeEntries[0].item && activeEntries[0].item.id, e);
+        this._lastError = 'تعذر رفع بعض السجلات: ' + ((e && (e.message || e.code)) || '');
         return;
       }
-      const mid = Math.ceil(part.length / 2);
-      await this._commitItemBatch(db, uid, part.slice(0, mid));
-      await this._commitItemBatch(db, uid, part.slice(mid));
+      const mid = Math.ceil(activeEntries.length / 2);
+      await this._commitItemBatch(db, uid, activeEntries.slice(0, mid));
+      await this._commitItemBatch(db, uid, activeEntries.slice(mid));
       return;
     }
+
     const now = Date.now();
-    part.forEach((entry) => {
+    const committedKeys = [];
+    activeEntries.forEach((entry) => {
       if (entry.item && entry.item._stockDelta) {
         entry.item._isDirty = true;
       } else if (entry.item) {
         entry.item._mirroredAt = now;
         delete entry.item._isDirty;
         delete entry.item._cloudFail;
+        if (entry.queueKey) committedKeys.push(entry.queueKey);
       }
-      if (typeof _cloudFp !== 'undefined' && typeof itemCloudFingerprint === 'function' && entry.item && entry.item.id != null) {
-        _cloudFp.set(entry.col + ':' + entry.item.id, itemCloudFingerprint(entry.item));
-      }
+      if (entry.item) this._rememberCloudDoc(entry.col, entry._clean || entry.item);
     });
-    this._uploadDone = (this._uploadDone || 0) + part.length;
+
+    if (committedKeys.length && window.AshourDB && typeof AshourDB.removeSyncOps === 'function') {
+      AshourDB.removeSyncOps(committedKeys).catch(() => {});
+    }
+
+    this._uploadDone = (this._uploadDone || 0) + activeEntries.length;
     this._updateLoginUI(this.currentUser);
   },
 
+  // 2.8 Exponential Backoff: 4s -> 8s -> 16s -> 32s -> 60s
   _scheduleRetry() {
     if (this._wiping) return;
     clearTimeout(this._retryTimer);
@@ -828,16 +1267,38 @@ const FireSync = {
     }, d);
   },
 
+  // 2.16 زر "إعادة المحاولة الآن"
+  async retryNow() {
+    if (!this.currentUser) {
+      if (typeof toast === 'function') toast('يرجى تسجيل الدخول أولاً', 'warning');
+      return false;
+    }
+    if (!navigator.onLine) {
+      if (typeof toast === 'function') toast('لا يوجد اتصال بالإنترنت حالياً', 'warning');
+      return false;
+    }
+    this._quotaBlocked = false;
+    this._lastError = '';
+    this._retryDelay = 4000;
+    clearTimeout(this._retryTimer);
+    this._updateLoginUI(this.currentUser);
+    if (!this._unsubscribes.length) this.startRealtimeListener(this.currentUser.uid);
+    await this._pullDeltaCollections(this.currentUser.uid, false);
+    const ok = (typeof state !== 'undefined') ? await this.saveToCloud(state) : true;
+    if (typeof toast === 'function') toast(ok ? 'تمت المزامنة بنجاح' : 'تمت إعادة المحاولة، راجع حالة الاتصال', ok ? 'success' : 'info');
+    return ok;
+  },
+
   _pendingUploadCount() {
     if (typeof state === 'undefined' || !state) return 0;
     let n = 0;
-    const bump = (arr) => {
-      (Array.isArray(arr) ? arr : []).forEach((it) => { if (it && it._isDirty) n += 1; });
-    };
-    this._syncCollections.forEach((k) => bump(state[k]));
+    this._syncCollections.forEach((k) => {
+      (Array.isArray(state[k]) ? state[k] : []).forEach((it) => { if (it && it._isDirty) n += 1; });
+    });
     return n;
   },
 
+  // 2.16 عرض حالة المزامنة وسبب الفشل بوضوح مع زر إعادة المحاولة
   _updateLoginUI(user) {
     const isOnline = navigator.onLine;
     const btn = document.getElementById('settingsGoogleBtn');
@@ -845,10 +1306,26 @@ const FireSync = {
     const statusEl = document.getElementById('settingsSyncStatus');
     const emailEl = document.getElementById('settingsSyncEmail');
     const headerStatus = document.getElementById('syncStatus');
-    const err = this._lastError ? String(this._lastError).slice(0, 140) : '';
+    const retryBtn = document.getElementById('settingsRetrySyncBtn');
+    const errDetailEl = document.getElementById('settingsSyncErrorDetail');
+    const err = this._lastError ? String(this._lastError).slice(0, 180) : '';
     const pendingCount = this._pendingUploadCount();
     const syncAge = this._syncStartedAt ? Date.now() - this._syncStartedAt : 0;
     const spinning = this._isSyncing && syncAge < 20000;
+
+    if (errDetailEl) {
+      if (err && user) {
+        errDetailEl.textContent = err;
+        errDetailEl.classList.remove('hidden');
+      } else {
+        errDetailEl.textContent = '';
+        errDetailEl.classList.add('hidden');
+      }
+    }
+    if (retryBtn) {
+      if (user && (err || pendingCount > 0 || this._quotaBlocked)) retryBtn.classList.remove('hidden');
+      else retryBtn.classList.add('hidden');
+    }
 
     if (!isOnline) {
       if (headerStatus) headerStatus.innerHTML = `<i class="fa-solid fa-wifi-slash text-amber-300"></i> أوفلاين${pendingCount ? ` (${pendingCount} معلق)` : ''}`;
@@ -861,18 +1338,19 @@ const FireSync = {
         btn.classList.add('bg-rose-50', 'text-rose-700', 'border-rose-300', 'hover:bg-rose-100');
       }
       if (statusEl) {
-        if (!isOnline) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-cloud-slash"></i> غير متصل</span>`;
+        if (!isOnline) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-cloud-slash"></i> غير متصل (${pendingCount} في الطابور)</span>`;
         else if (spinning) statusEl.innerHTML = `<span class="text-blue-600 font-bold"><i class="fa-solid fa-rotate fa-spin"></i> جاري المزامنة...</span>`;
         else if (this._isSyncing) statusEl.innerHTML = `<span class="text-sky-700 font-bold"><i class="fa-solid fa-cloud-arrow-up"></i> محفوظ، والرفع يكمل بالخلفية</span>`;
+        else if (err) statusEl.innerHTML = `<span class="text-rose-600 font-bold"><i class="fa-solid fa-triangle-exclamation"></i> تعثرت المزامنة</span>`;
         else if (pendingCount > 0) statusEl.innerHTML = `<span class="text-amber-600 font-bold"><i class="fa-solid fa-clock"></i> محفوظ محلياً · ${pendingCount} بانتظار السحابة</span>`;
-        else if (err) statusEl.innerHTML = `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-cloud"></i> محفوظ على الجهاز</span>`;
         else statusEl.innerHTML = `<span class="text-emerald-600 font-bold"><i class="fa-solid fa-cloud"></i> متزامن</span>`;
       }
       if (emailEl) emailEl.textContent = user.email || '';
       if (headerStatus && isOnline) {
         if (spinning) headerStatus.innerHTML = `<i class="fa-solid fa-cloud-arrow-up text-sky-300"></i> جاري الرفع${pendingCount ? ` (${pendingCount})` : ''}`;
         else if (this._isSyncing) headerStatus.innerHTML = `<i class="fa-solid fa-cloud text-sky-300"></i> محفوظ · الرفع بالخلفية`;
-        else if (pendingCount > 0) headerStatus.innerHTML = `<i class="fa-solid fa-hard-drive text-emerald-300"></i> محفوظ محلياً`;
+        else if (err) headerStatus.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-rose-300"></i> خطأ مزامنة`;
+        else if (pendingCount > 0) headerStatus.innerHTML = `<i class="fa-solid fa-hard-drive text-emerald-300"></i> محفوظ محلياً (${pendingCount})`;
         else headerStatus.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-300"></i> محفوظ ومتزامن`;
       }
     } else {
@@ -924,7 +1402,7 @@ const FireSync = {
   },
 
   saveToCloud(data) {
-    const job = this._tail.then(() => this._saveToCloudNow(data)).catch((e) => {
+    const job = this._tail.then(() => this._withMutex(() => this._saveToCloudNow(data))).catch((e) => {
       console.error(e);
       return false;
     });
@@ -935,6 +1413,8 @@ const FireSync = {
   async _saveToCloudNow(data) {
     if (this._wiping || this._wipingRemote) return false;
     if (!this.currentUser || !window.firebaseDB) return false;
+    await this._enqueueDirtyItems(data);
+
     if (this._loadInflight) {
       try { await this._loadInflight; } catch (_) {}
     }
@@ -1005,15 +1485,12 @@ const FireSync = {
     return true;
   },
 
-  async _loadFromCloudNow() {
-    // أُلغي التحميل بـ get() لكل المجموعات. المستمعات هي القراءة الوحيدة.
-    return false;
-  },
+  async _loadFromCloudNow() { return false; },
 
   async pushFullReplace(data) {
     if (!this.currentUser || !window.firebaseDB) return false;
     if (!navigator.onLine) throw new Error('لا يوجد اتصال بالسحابة');
-    const job = this._tail.then(async () => {
+    const job = this._tail.then(() => this._withMutex(async () => {
       if (this._wiping || this._wipingRemote) return false;
       this._replacing = true;
       this.stopRealtimeListener();
@@ -1023,8 +1500,10 @@ const FireSync = {
         data.cloudEpoch = epoch;
         await this._settingsRef(uid).set({ ...this._settingsView(data), cloudEpoch: epoch, wipeLock: true, updatedAt: Date.now() });
         await new Promise((r) => setTimeout(r, 1200));
-        for (const key of this._syncCollections) await this._deleteCollection(uid, key);
+        await Promise.all(this._syncCollections.map((key) => this._deleteCollection(uid, key)));
         if (typeof _cloudFp !== 'undefined') _cloudFp = new Map();
+        this._cloudDocMap.clear();
+        if (window.AshourDB && typeof AshourDB.clearSyncQueue === 'function') await AshourDB.clearSyncQueue();
         data.tombstones = [];
         this._tombSet = new Set();
         const now = Date.now();
@@ -1034,6 +1513,7 @@ const FireSync = {
             if (!item || item.id == null) return;
             item._isDirty = true;
             item._localTs = now;
+            item.updatedAt = now;
             delete item._mirroredAt;
           });
         });
@@ -1044,7 +1524,7 @@ const FireSync = {
         this._replacing = false;
         if (this.currentUser && !this._wiping) this.startRealtimeListener(this.currentUser.uid);
       }
-    }).catch((e) => {
+    })).catch((e) => {
       console.error(e);
       return false;
     });
@@ -1063,6 +1543,12 @@ const FireSync = {
     if (this._tail) { try { await this._tail; } catch (_) {} }
 
     const uid = this.currentUser.uid;
+    try { localStorage.removeItem(this._syncMapKey(uid)); } catch (_) {}
+    try { localStorage.removeItem('ashour_archive_cursor_' + uid); } catch (_) {}
+    try { localStorage.removeItem('ashour_bundle_loaded_' + uid); } catch (_) {}
+    this._cloudDocMap.clear();
+    if (window.AshourDB && typeof AshourDB.clearSyncQueue === 'function') await AshourDB.clearSyncQueue();
+
     let epoch = 1;
     try {
       const prev = await this._settingsRef(uid).get();
@@ -1086,23 +1572,12 @@ const FireSync = {
       auditLog: [],
       stockLog: []
     };
-    // أقفل الأجهزة الأخرى أولاً حتى لا تعيد رفع البيانات أثناء الحذف
     await this._settingsRef(uid).set(blank);
     await new Promise((r) => setTimeout(r, 1500));
 
     const cols = [...this._syncCollections, 'print_queue'];
     const purge = async () => {
-      for (const name of cols) {
-        const col = window.firebaseDB.collection('users').doc(uid).collection(name);
-        while (true) {
-          const snap = await col.limit(400).get();
-          if (snap.empty) break;
-          const batch = window.firebaseDB.batch();
-          snap.docs.forEach((d) => batch.delete(d.ref));
-          await batch.commit();
-          if (snap.size < 400) break;
-        }
-      }
+      await Promise.all(cols.map((name) => this._deleteCollection(uid, name)));
     };
     await purge();
     await new Promise((r) => setTimeout(r, 800));
@@ -1136,3 +1611,4 @@ window.handleGoogleLoginClick = function () {
 window.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => FireSync.init(), 500);
 });
+```
