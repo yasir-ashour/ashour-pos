@@ -1,12 +1,17 @@
-/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة */
-const CACHE_NAME = 'ashour-pos-v58'; // 👈 غيّر هذا الرقم في كل تحديث
-const V = '?v=79'; // يجب أن يطابق ?v= في index.html
+```javascript
+/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (المرحلة 4) */
+const CACHE_NAME = 'ashour-pos-v59';
+const V = '?v=80';
 const FB = 'https://www.gstatic.com/firebasejs/8.10.1/firebase-';
 
 const ASSETS = [
-  './index.html', './manifest.json', './logo.png', './icon-192.png',
+  './index.html', './manifest.json', './logo.png', './icon-192.png', './icon-512.png',
   './tailwind.js', './sweetalert2.js', './fontawesome.css',
   './firebase-sync.js' + V, './db.js' + V, './app.js' + V, './updates.js' + V, './upgrade.js' + V,
+  './vendor/html5-qrcode.min.js',
+  './vendor/html2canvas.min.js',
+  './vendor/qrcode.min.js',
+  './vendor/jspdf.umd.min.js',
   FB + 'app.js', FB + 'auth.js', FB + 'firestore.js',
   'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js',
   'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
@@ -21,8 +26,8 @@ self.addEventListener('install', e => {
     caches.open(CACHE_NAME).then(cache => {
       return Promise.all(
         ASSETS.map(url => {
-          return cache.add(new Request(url, { cache: 'reload' })).catch(err => {
-            console.warn('فشل تحميل ملف في الكاش:', url);
+          return cache.add(new Request(url, { cache: 'reload' })).catch(() => {
+            console.warn('تخطي ملف غير متوفر في الكاش:', url);
           });
         })
       );
@@ -61,3 +66,4 @@ self.addEventListener('fetch', e => {
     }
   })());
 });
+```
