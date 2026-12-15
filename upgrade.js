@@ -63,6 +63,8 @@ main,.tab-view,.pos-v2-layout>*,.pos-v2-products,.pos-v2-products>*{min-width:0!
 .ab-new{outline:2px solid #10b981;box-shadow:0 0 0 4px rgba(16,185,129,.18)}
 
 .abm{display:none;position:fixed;inset:0;z-index:8000;background:rgba(2,6,23,.62);backdrop-filter:blur(3px);align-items:flex-end;justify-content:center}
+.swal2-container{z-index:20000!important}
+#barcodeScannerModal{z-index:15000!important}
 .abm.show{display:flex;animation:abFade .18s ease}
 .abm-card{background:#fff;color:#0f172a;width:100%;max-width:480px;border-radius:26px 26px 0 0;padding:18px 16px calc(16px + env(safe-area-inset-bottom,0px));box-shadow:0 -16px 48px rgba(0,0,0,.35);max-height:94dvh;overflow:auto;animation:abUp .28s cubic-bezier(.2,.9,.3,1.1)}
 @media (min-width:640px){.abm{align-items:center;padding:16px}.abm-card{border-radius:26px}}
@@ -693,10 +695,10 @@ header .theme-toggle{width:46px;height:46px}
     });
     return Array.from(map.values()).map((l) => {
       const same = (r) => String(r.productId) === String(l.productId) && (Math.abs(n0(r.unitPrice) - l.price) < 0.005 || Math.abs(n0(r.unitPrice) - l.netPrice) < 0.005);
-      const here = sumList(state.returns.filter((r) => r.invoiceId === inv.id && same(r)), (r) => r.qty);
+      const here = sumList(state.returns.filter((r) => !r.isDeleted && r.invoiceId === inv.id && same(r)), (r) => r.qty);
       const soldAll = sumList(state.invoices.filter((i) => !i.isDeleted && i.status === 'active' && i.clientId === inv.clientId), (i) =>
         sumList((i.items || []).filter((it) => String(it.productId) === String(l.productId) && Math.abs(n0(it.price) - l.price) < 0.005), (it) => it.qty));
-      const retAll = sumList(state.returns.filter((r) => r.clientId === inv.clientId && same(r)), (r) => r.qty);
+      const retAll = sumList(state.returns.filter((r) => !r.isDeleted && r.clientId === inv.clientId && same(r)), (r) => r.qty);
       return Object.assign(l, { returned: here, avail: Math.max(0, Math.min(roundMoney(l.sold - here), roundMoney(soldAll - retAll))), take: 0 });
     });
   }
@@ -731,7 +733,7 @@ header .theme-toggle{width:46px;height:46px}
       return '<button type="button" class="rt-card' + (n ? '' : ' dis') + '" ' + (n ? 'onclick="openReturnCart(\'' + esc(clientId) + '\',\'' + esc(inv.id) + '\')"' : 'disabled') + '><div class="t"><span>' + esc(inv.id) + '</span><span>' + fmtCur(inv.total) + '</span></div><div class="m">' + esc(inv.date || '') + ' • ' + its.length + ' صنف</div><div class="m2">' + names + '</div><div class="b">' + (n ? 'قابل للإرجاع: ' + n + ' صنف ‹' : 'لا يوجد ما يُرجَع') + '</div></button>';
     }).join('') || '<div class="text-center py-6 text-slate-400 text-sm font-bold">' + (q ? 'لا توجد فاتورة مطابقة للبحث' : 'لا توجد فواتير لهذا الزبون') + '</div>';
     if (hist) {
-      const rs = state.returns.filter((r) => r.clientId === clientId).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+      const rs = state.returns.filter((r) => !r.isDeleted && r.clientId === clientId).sort((a, b) => (b.ts || 0) - (a.ts || 0));
       hist.innerHTML = rs.length ? rs.map((r) => '<div class="flex justify-between items-center gap-2 border-b border-slate-200/70 pb-1.5"><span>' + esc(r.date) + ' — <b>' + esc(r.productName) + '</b> (' + fmt(r.qty) + ')' + (r.invoiceId ? ' • ' + esc(r.invoiceId) : '') + '</span><span class="flex items-center gap-2"><b class="text-emerald-700">-' + fmtCur(r.amount) + '</b><button type="button" onclick="printReturnReceipt(\'' + esc(r.id) + '\')" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-2 py-1 rounded text-[11px] font-bold"><i class="fa-solid fa-print"></i> إيصال</button></span></div>').join('') : '<div class="text-slate-400 text-xs">لا توجد مرتجعات</div>';
     }
   };
@@ -786,9 +788,14 @@ header .theme-toggle{width:46px;height:46px}
       return { id: 'ret_' + ts + '_' + i, ts, date: nowStr(), clientId: c.id, clientName: c.name, invoiceId: ret.invId, productId: l.productId, productName: l.name, qty: l.take, unitPrice: l.price, netUnitPrice: l.netPrice, discountRatio: l.ratio, unitCost: l.cost, amount: amt, total: amt, profit: roundMoney(amt - calcLineTotal(l.cost, l.take)), exchangeRate: getRate(), _isDirty: true, _localTs: ts };
     });
     added.forEach((x) => state.returns.push(x));
+    if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(c.id);
     logAudit('مرتجع زبون', c.name + ' — فاتورة ' + ret.invId + ': ' + added.map((x) => fmt(x.qty) + '×' + x.productName).join('، ') + ' بقيمة ' + fmtCur(sum));
     const ok = await saveToStorage();
-    if (!ok) { added.forEach((x) => { const i = state.returns.indexOf(x); if (i > -1) state.returns.splice(i, 1); }); return; }
+    if (!ok) {
+      added.forEach((x) => { const i = state.returns.indexOf(x); if (i > -1) state.returns.splice(i, 1); });
+      if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(c.id);
+      return;
+    }
     const cid = c.id; $id('abRet').classList.remove('show'); ret = null;
     g.renderClientReturnsTab(cid); renderClientLedger(cid); renderClientsGrid(); renderAll(); playSound('success');
     Swal.fire({
@@ -824,14 +831,21 @@ header .theme-toggle{width:46px;height:46px}
   g.deleteInvoice = async function (invId) {
     if (state.settings && state.settings.role === 'cashier') return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
     const inv = state.invoices.find((x) => String(x.id) === String(invId)); if (!inv || inv.isDeleted) return;
-    const ok = await typedConfirm('حذف الفاتورة', '<div style="font-weight:800;line-height:1.9">فاتورة <b>' + esc(inv.id) + '</b><br>الزبون: ' + esc(inv.clientName) + '<br>المبلغ: <b>' + fmtCur(inv.total) + '</b></div><small>تُؤرشف وتبقى محفوظة في السجل والسحابة ولا تُحسب في الأرقام.</small>');
+    const ok = await typedConfirm('حذف الفاتورة', '<div style="font-weight:800;line-height:1.9">فاتورة <b>' + esc(inv.id) + '</b><br>الزبون: ' + esc(inv.clientName) + '<br>المبلغ: <b>' + fmtCur(inv.total) + '</b></div><small>تُؤرشف وتبقى محفوظة في السجل والسحابة ولا تُحسب في الأرقام. وتُؤرشف مرتجعاتها المرتبطة تلقائياً.</small>');
     if (!ok) return;
     const touches = restoreInvoiceStock(inv);
+    const returnChanges = typeof g.archiveReturnsForInvoice === 'function' ? g.archiveReturnsForInvoice(inv, 'invoice_archived') : [];
     inv.isDeleted = true; inv.deletedAt = Date.now(); inv._localTs = Date.now(); inv._isDirty = true;
     if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(inv.clientId);
     logAudit('أرشفة فاتورة', inv.id + ' (' + fmtCur(inv.total) + ')');
     const saved = await saveToStorage();
-    if (!saved) { delete inv.isDeleted; delete inv.deletedAt; delete inv._stockRestored; undoProductStockTouches(touches); return; }
+    if (!saved) {
+      delete inv.isDeleted; delete inv.deletedAt; delete inv._stockRestored;
+      if (typeof g.restoreArchivedReturns === 'function') g.restoreArchivedReturns(returnChanges);
+      if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(inv.clientId);
+      undoProductStockTouches(touches);
+      return;
+    }
     renderAll(); Swal.fire('تم', 'تم حذف الفاتورة (أُرشفت)', 'success');
   };
   const origRCG = g.renderClientsGrid;
@@ -878,9 +892,9 @@ header .theme-toggle{width:46px;height:46px}
       const isC = inv.status === 'cancelled';
       if (sf === 'cancelled' && !isC) return false;
       if (sf !== 'cancelled' && isC) return false;
-      if (sf === 'cash' && n0(inv.remaining) > 0) return false;
-      if (sf === 'debt' && !(n0(inv.remaining) > 0 && n0(inv.paid) <= 0)) return false;
-      if (sf === 'partial' && !(n0(inv.remaining) > 0 && n0(inv.paid) > 0)) return false;
+      if (sf === 'cash' && invOutstanding(inv) > 0) return false;
+      if (sf === 'debt' && !(invOutstanding(inv) > 0 && n0(inv.paid) <= 0)) return false;
+      if (sf === 'partial' && !(invOutstanding(inv) > 0 && n0(inv.paid) > 0)) return false;
       if ((inv.ts || 0) < f || (inv.ts || 0) > t) return false;
       if (q && !(normalizeArabic(inv.id).includes(q) || normalizeArabic(inv.clientName).includes(q))) return false;
       return true;
