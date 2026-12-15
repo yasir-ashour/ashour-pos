@@ -1,5 +1,5 @@
 /* ==========================================================================
-   auth-login.js — تسجيل الدخول بحساب Google (v90)
+   auth-login.js — تسجيل الدخول بحساب Google (v91)
    يستبدل window.firebaseSignIn المعرّفة في index.html.
 
    طرق الدخول:
@@ -15,6 +15,7 @@
   if (!window.firebase || !firebase.auth) return;
 
   var CLIENT_ID = '619934148936-c3sovf2ab81ku9mer5ecv9i7vhov2kta.apps.googleusercontent.com';
+  var ALLOWED_EMAIL = 'ashour.ashour101010@gmail.com'; /* الحساب الوحيد المسموح له (نفس قواعد Firestore) */
   var LS_LOG = 'ashour_auth_log';
   var LS_PENDING = 'ashour_login_pending';
   var LS_OIDC = 'ashour_oidc_req';
@@ -83,10 +84,25 @@
   }
   function redirectUri() { return location.origin + location.pathname.replace(/index\.html$/i, ''); }
 
+  /* إن دخل المستخدم بحساب غير المسموح، نُظهر رسالة واضحة بدل فشل المزامنة بصمت */
+  function guardAccount(res, via) {
+    var u = res && res.user;
+    var mail = String((u && u.email) || '').toLowerCase();
+    if (!u || mail === ALLOWED_EMAIL) return res;
+    log(via + ': حساب غير مسموح ' + mail + ' — تسجيل خروج');
+    return firebase.auth().signOut().then(function () {
+      var e = new Error('الحساب ' + mail + ' غير مسموح له. سجّل الدخول بالحساب ' + ALLOWED_EMAIL);
+      e.code = 'auth/wrong-account';
+      throw e;
+    });
+  }
+
   function signInWithIdToken(idToken, via) {
     log(via + ': signInWithCredential ...');
     var cred = firebase.auth.GoogleAuthProvider.credential(idToken);
     return firebase.auth().signInWithCredential(cred).then(function (res) {
+      return guardAccount(res, via);
+    }).then(function (res) {
       log(via + ': نجح الدخول ' + (res && res.user ? res.user.email : ''));
       return res;
     }, function (err) {
@@ -107,7 +123,7 @@
     setPending(false);
     var q = [
       ['client_id', CLIENT_ID], ['redirect_uri', uri], ['response_type', 'id_token'],
-      ['scope', 'openid email profile'], ['nonce', nonce], ['state', state], ['prompt', 'select_account']
+      ['scope', 'openid email profile'], ['nonce', nonce], ['state', state], ['login_hint', ALLOWED_EMAIL]
     ].map(function (kv) { return kv[0] + '=' + encodeURIComponent(kv[1]); }).join('&');
     log('redirect: الذهاب إلى Google، رابط الرجوع ' + uri);
     window.location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
@@ -290,8 +306,10 @@
           var pb = document.getElementById('g_popup_fallback_btn');
           if (pb) pb.onclick = function () {
             log('popup: بدء signInWithPopup');
-            try { window.googleProvider.setCustomParameters({ prompt: 'select_account' }); } catch (e) {}
+            try { window.googleProvider.setCustomParameters({ login_hint: ALLOWED_EMAIL }); } catch (e) {}
             firebase.auth().signInWithPopup(window.googleProvider).then(function (res) {
+              return guardAccount(res, 'popup');
+            }).then(function (res) {
               log('popup: نجح'); ok(res);
             }, function (err) {
               log('popup: فشل ' + (err && err.code));
