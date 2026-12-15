@@ -1446,11 +1446,14 @@ const FireSync = {
     } catch (error) {
       console.error('Login failed:', error);
       if (typeof Swal === 'undefined') return;
+      if (error && (error.code === 'auth/cancelled-popup-request' || error.code === 'auth/popup-closed-by-user')) return;
       let msg = 'فشل تسجيل الدخول.';
-      if (error.code === 'auth/popup-blocked') msg = 'المتصفح منع النافذة المنبثقة.';
-      else if (error.code === 'auth/unauthorized-domain') msg = 'النطاق غير مصرّح به في Firebase.';
-      else if (error.code === 'auth/cancelled-popup-request' || error.code === 'auth/popup-closed-by-user') return;
-      Swal.fire('خطأ', msg, 'error');
+      if (error && error.code === 'auth/popup-blocked') msg = 'المتصفح منع النافذة المنبثقة.';
+      else if (error && error.code === 'auth/unauthorized-domain') msg = 'النطاق غير مصرّح به في Firebase.';
+      else if (error && error.code === 'auth/operation-not-allowed') msg = 'تسجيل الدخول بـ Google غير مفعّل في Firebase Authentication.';
+      else if (error && error.code === 'auth/invalid-credential') msg = 'بيانات اعتماد Google غير صالحة أو منتهية.';
+      else if (error && error.message) msg = error.message + (error.code ? ' (' + error.code + ')' : '');
+      Swal.fire('خطأ في تسجيل الدخول', msg, 'error');
     }
   },
 
