@@ -1442,6 +1442,7 @@ tailwind.config = {
 <datalist id="categoryList"></datalist>
 
 <!-- مكتبات Firebase v8 -->
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
@@ -1468,7 +1469,94 @@ tailwind.config = {
   window.firebaseDB.enablePersistence({ synchronizeTabs: true }).catch(e => console.warn('persistence', e.code));
   window.googleProvider = new firebase.auth.GoogleAuthProvider();
   firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
-  window.firebaseSignIn = (provider) => firebase.auth().signInWithPopup(provider || window.googleProvider);
+  window.firebaseSignIn = function () {
+    var CLIENT_ID = '619934148936-c3sovf2ab81ku9mer5ecv9i7vhov2kta.apps.googleusercontent.com';
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      function doneOk(res) { if (!settled) { settled = true; resolve(res); } }
+      function doneErr(err) { if (!settled) { settled = true; reject(err); } }
+
+      if (typeof Swal === 'undefined') {
+        return firebase.auth().signInWithPopup(window.googleProvider).then(doneOk).catch(doneErr);
+      }
+
+      Swal.fire({
+        title: 'تسجيل الدخول بـ Google',
+        html: '<div id="g_signin_btn_wrap" style="display:flex;justify-content:center;min-height:48px;margin:12px 0;"></div>' +
+              '<div id="g_signin_status" style="font-size:12px;color:#64748b;margin-top:6px;">اختر حسابك للمتابعة مباشرة داخل التطبيق</div>' +
+              '<div style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:10px;">' +
+              '<button type="button" id="g_popup_fallback_btn" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;">أو جرّب النافذة التقليدية</button>' +
+              '</div>',
+        showConfirmButton: false,
+        showCancelButton: true,
+        cancelButtonText: 'إلغاء',
+        didOpen: function () {
+          var statusEl = document.getElementById('g_signin_status');
+          var wrap = document.getElementById('g_signin_btn_wrap');
+          var fallbackBtn = document.getElementById('g_popup_fallback_btn');
+
+          if (fallbackBtn) {
+            fallbackBtn.onclick = function () {
+              Swal.close();
+              firebase.auth().signInWithPopup(window.googleProvider).then(doneOk).catch(function (err) {
+                if (err && err.code === 'auth/popup-closed-by-user') {
+                  doneErr({ code: 'auth/cross-domain-blocked', message: 'أُغلقت نافذة الدخول دون نقل الجلسة (بسبب حظر الكوكيز/التخزين بين github.io و firebaseapp.com). استخدم زر Google الرسمي أعلى النافذة.' });
+                } else {
+                  doneErr(err);
+                }
+              });
+            };
+          }
+
+          var tries = 0;
+          var timer = setInterval(function () {
+            tries++;
+            if (window.google && google.accounts && google.accounts.id) {
+              clearInterval(timer);
+              try {
+                google.accounts.id.initialize({
+                  client_id: CLIENT_ID,
+                  use_fedcm_for_prompt: true,
+                  callback: function (response) {
+                    if (!response || !response.credential) {
+                      return doneErr({ code: 'auth/gis-no-credential', message: 'لم يصل رمز التحقق من Google.' });
+                    }
+                    if (statusEl) statusEl.textContent = 'جاري إتمام الدخول...';
+                    var cred = firebase.auth.GoogleAuthProvider.credential(response.credential);
+                    firebase.auth().signInWithCredential(cred).then(function (res) {
+                      Swal.close();
+                      doneOk(res);
+                    }).catch(function (err) {
+                      Swal.close();
+                      doneErr(err);
+                    });
+                  }
+                });
+                google.accounts.id.renderButton(wrap, {
+                  type: 'standard',
+                  theme: 'outline',
+                  size: 'large',
+                  text: 'signin_with',
+                  shape: 'rectangular',
+                  width: 260,
+                  locale: 'ar'
+                });
+              } catch (e) {
+                if (statusEl) statusEl.textContent = 'تعذر تهيئة زر Google: ' + (e && e.message ? e.message : e);
+              }
+            } else if (tries > 25) {
+              clearInterval(timer);
+              if (statusEl) statusEl.textContent = 'تعذر تحميل مكتبة Google Sign-In (تأكد من الاتصال أو VPN).';
+            }
+          }, 150);
+        }
+      }).then(function (result) {
+        if (!settled && result && result.isDismissed) {
+          doneErr({ code: 'auth/modal-cancelled' });
+        }
+      });
+    });
+  };
   window.firebaseSignOut = () => firebase.auth().signOut();
   window.firebaseOnAuthStateChanged = (cb) => firebase.auth().onAuthStateChanged(cb);
   window.firebaseDoc = (db, ...path) => db.doc(path.join('/'));
@@ -1479,11 +1567,11 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="firebase-sync.js?v=88"></script>
-<script src="db.js?v=88"></script>
-<script src="app.js?v=88"></script>
-<script src="updates.js?v=88"></script>
-<script src="upgrade.js?v=88"></script>
+<script src="firebase-sync.js?v=89"></script>
+<script src="db.js?v=89"></script>
+<script src="app.js?v=89"></script>
+<script src="updates.js?v=89"></script>
+<script src="upgrade.js?v=89"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
