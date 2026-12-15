@@ -1,7 +1,7 @@
 
 /* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (المرحلة 4) */
-const CACHE_NAME = 'ashour-pos-v69';
-const V = '?v=88';
+const CACHE_NAME = 'ashour-pos-v70';
+const V = '?v=89';
 const FB = 'https://www.gstatic.com/firebasejs/8.10.1/firebase-';
 
 const ASSETS = [
@@ -19,7 +19,7 @@ const ASSETS = [
   'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'
 ];
 
-const SKIP = /firestore\.googleapis|identitytoolkit|securetoken|firebaseinstallations|\/__\/auth/;
+const SKIP = /firestore\.googleapis|identitytoolkit|securetoken|firebaseinstallations|accounts\.google\.com|\/__\/auth/;
 
 self.addEventListener('install', e => {
   e.waitUntil(
