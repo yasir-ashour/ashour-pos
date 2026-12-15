@@ -201,10 +201,35 @@ const FireSync = {
         const unsent = Number(local._stockDelta) || 0;
         const localNewer = localTs > remoteTs;
         const merged = localNewer ? { ...local } : { ...remote };
-        if (local.isDeleted || remote.isDeleted) {
-          merged.isDeleted = true;
-          merged.deletedAt = remote.deletedAt || local.deletedAt || Date.now();
+        const localDeleted = !!local.isDeleted;
+        const remoteDeleted = !!remote.isDeleted;
+        let keepLocalDirty = false;
+
+        // الحذف الأحدث فقط هو الذي يفوز، سواء كان محلياً أو من جهاز آخر.
+        if (localDeleted || remoteDeleted) {
+          if (localDeleted && remoteDeleted) {
+            merged.isDeleted = true;
+            merged.deletedAt = remote.deletedAt || local.deletedAt || Date.now();
+          } else if (localDeleted) {
+            if (localNewer) {
+              merged.isDeleted = true;
+              merged.deletedAt = local.deletedAt || Date.now();
+              keepLocalDirty = true;
+            } else {
+              delete merged.isDeleted;
+              delete merged.deletedAt;
+            }
+          } else if (localNewer) {
+            // تعديل محلي أحدث من حذف جهاز آخر: يبقى المنتج ويُرفع مجدداً.
+            delete merged.isDeleted;
+            delete merged.deletedAt;
+            keepLocalDirty = true;
+          } else {
+            merged.isDeleted = true;
+            merged.deletedAt = remote.deletedAt || Date.now();
+          }
         }
+
         const remoteStock = Number(remote.stock);
         const base = Number.isFinite(remoteStock) ? remoteStock : (Number(local.stock) || 0);
         if (unsent) {
@@ -215,12 +240,12 @@ const FireSync = {
         } else {
           merged.stock = base;
           delete merged._stockDelta;
-          if (!(local.isDeleted && !remote.isDeleted)) {
+          if (!keepLocalDirty) {
             delete merged._isDirty;
             merged._mirroredAt = Math.max(Date.now(), this._touched(merged));
           }
         }
-        if (local.isDeleted && !remote.isDeleted) {
+        if (keepLocalDirty) {
           merged._isDirty = true;
           const now = Date.now();
           merged._localTs = now;
@@ -240,29 +265,29 @@ const FireSync = {
       }
 
       if (localTs > remoteTs) {
+        // التعديل المحلي أحدث: لا يجوز لحذف قديم من جهاز آخر أن يمحوه
         if (remote.isDeleted && !local.isDeleted) {
-          local.isDeleted = true;
-          local.deletedAt = remote.deletedAt || Date.now();
           local._isDirty = true;
+          const now = Date.now();
+          local._localTs = now;
+          local.updatedAt = now;
+          delete local._mirroredAt;
         }
         return;
       }
 
       const merged = { ...remote };
-      if (local.isDeleted || remote.isDeleted) {
+      if (remote.isDeleted) {
+        // الحذف الأحدث فقط هو الذي يفوز
         merged.isDeleted = true;
         merged.deletedAt = remote.deletedAt || local.deletedAt || Date.now();
-      }
-      if (local.isDeleted && !remote.isDeleted) {
-        merged._isDirty = true;
-        const now = Date.now();
-        merged._localTs = now;
-        merged.updatedAt = now;
-        delete merged._mirroredAt;
       } else {
-        delete merged._isDirty;
-        merged._mirroredAt = Math.max(Date.now(), this._touched(merged));
+        // تعديل أحدث من الجهاز الآخر يعيد السجل حتى لو كان محلياً محذوفاً
+        delete merged.isDeleted;
+        delete merged.deletedAt;
       }
+      delete merged._isDirty;
+      merged._mirroredAt = Math.max(Date.now(), this._touched(merged));
       map.set(key, this._normalizeProductPrices(merged));
     });
     return Array.from(map.values());
@@ -462,7 +487,7 @@ const FireSync = {
         const cutoff = Date.now() - (45 * 86400000);
         queryRef = colRef.where('ts', '>=', cutoff);
         // جلب الفواتير المفتوحة/غير المسددة الأقدم من 45 يوماً حتى لا تضيع أرصدة الديون على جهاز جديد
-        colRef.where('debtClosed', '==', false).get().then((openSnap) => {
+        colRef.where('remaining', '>', 0).get().then((openSnap) => {
           if (this._wiping || typeof state === 'undefined' || !openSnap || openSnap.empty) return;
           const incoming = [];
           openSnap.forEach((d) => { const x = d.data(); if (x) incoming.push(x); });
@@ -535,7 +560,7 @@ const FireSync = {
       if (navigator.onLine && this.currentUser && !this._quotaBlocked && !this._wiping) {
         this._pullDeltaCollections(this.currentUser.uid, false).catch(() => {});
       }
-    }, 600000);
+    }, 180000);
   },
 
   async _pullDeltaCollections(uid, notifyFirst) {
