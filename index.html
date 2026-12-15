@@ -1441,6 +1441,7 @@ tailwind.config = {
 
 <datalist id="categoryList"></datalist>
 
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <!-- مكتبات Firebase v8 -->
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
@@ -1468,19 +1469,31 @@ tailwind.config = {
   window.firebaseDB.enablePersistence({ synchronizeTabs: true }).catch(e => console.warn('persistence', e.code));
   window.googleProvider = new firebase.auth.GoogleAuthProvider();
   firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
-  window.firebaseSignIn = (provider) => {
-    const p = provider || window.googleProvider;
-    const isStandalonePWA = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-    if (isStandalonePWA) {
-      try { sessionStorage.setItem('ashour_auth_redirecting', '1'); } catch (_) {}
-      return firebase.auth().signInWithRedirect(p);
-    }
-    return firebase.auth().signInWithPopup(p).catch(err => {
-      if (err && (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment')) {
-        try { sessionStorage.setItem('ashour_auth_redirecting', '1'); } catch (_) {}
-        return firebase.auth().signInWithRedirect(p);
+  window.firebaseSignIn = function () {
+    var CLIENT_ID = '619934148936-c3sovf2ab81ku9mer5ecv9i7vhov2kta.apps.googleusercontent.com';
+    return new Promise(function (resolve, reject) {
+      function run() {
+        var client = google.accounts.oauth2.initTokenClient({
+          client_id: CLIENT_ID,
+          scope: 'openid email profile',
+          callback: function (resp) {
+            if (!resp || resp.error) {
+              reject({ code: 'auth/popup-closed-by-user' });
+              return;
+            }
+            var cred = firebase.auth.GoogleAuthProvider.credential(null, resp.access_token);
+            firebase.auth().signInWithCredential(cred).then(resolve).catch(reject);
+          }
+        });
+        client.requestAccessToken({ prompt: 'select_account' });
       }
-      throw err;
+      if (window.google && google.accounts && google.accounts.oauth2) run();
+      else {
+        var n = 0, t = setInterval(function () {
+          if (window.google && google.accounts && google.accounts.oauth2) { clearInterval(t); run(); }
+          else if (++n > 40) { clearInterval(t); reject({ code: 'auth/internal-error' }); }
+        }, 150);
+      }
     });
   };
   window.firebaseSignOut = () => firebase.auth().signOut();
@@ -1493,11 +1506,11 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="firebase-sync.js?v=83"></script>
-<script src="db.js?v=83"></script>
-<script src="app.js?v=83"></script>
-<script src="updates.js?v=83"></script>
-<script src="upgrade.js?v=83"></script>
+<script src="firebase-sync.js?v=84"></script>
+<script src="db.js?v=84"></script>
+<script src="app.js?v=84"></script>
+<script src="updates.js?v=84"></script>
+<script src="upgrade.js?v=84"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
