@@ -1473,25 +1473,116 @@ tailwind.config = {
     var CLIENT_ID = '619934148936-c3sovf2ab81ku9mer5ecv9i7vhov2kta.apps.googleusercontent.com';
     return new Promise(function (resolve, reject) {
       function run() {
-        var client = google.accounts.oauth2.initTokenClient({
-          client_id: CLIENT_ID,
-          scope: 'openid email profile',
-          callback: function (resp) {
-            if (!resp || resp.error) {
-              reject({ code: 'auth/popup-closed-by-user' });
-              return;
-            }
-            var cred = firebase.auth.GoogleAuthProvider.credential(null, resp.access_token);
-            firebase.auth().signInWithCredential(cred).then(resolve).catch(reject);
+        var settled = false;
+        function doneOk(res) { if (!settled) { settled = true; resolve(res); } }
+        function doneErr(err) { if (!settled) { settled = true; reject(err); } }
+
+        function startTokenFallback() {
+          if (!window.google || !google.accounts || !google.accounts.oauth2) {
+            return doneErr({ code: 'auth/internal-error', message: 'تعذر تحميل مكتبة Google OAuth2.' });
           }
-        });
-        client.requestAccessToken({ prompt: 'select_account' });
+          try {
+            var client = google.accounts.oauth2.initTokenClient({
+              client_id: CLIENT_ID,
+              scope: 'openid email profile',
+              callback: function (resp) {
+                if (!resp) return doneErr({ code: 'auth/gis-error', message: 'لم تصل استجابة من Google.' });
+                if (resp.error) {
+                  if (resp.error === 'popup_closed' || resp.error === 'popup_closed_by_user') {
+                    return doneErr({ code: 'auth/popup-closed-by-user' });
+                  }
+                  return doneErr({
+                    code: 'auth/gis-error',
+                    message: 'خطأ Google (' + resp.error + ')' + (resp.error_description ? ': ' + resp.error_description : '')
+                  });
+                }
+                if (!resp.access_token) {
+                  return doneErr({ code: 'auth/gis-error', message: 'لم يتم استلام رمز الدخول (access_token) من Google.' });
+                }
+                var cred = firebase.auth.GoogleAuthProvider.credential(null, resp.access_token);
+                firebase.auth().signInWithCredential(cred).then(doneOk).catch(doneErr);
+              },
+              error_callback: function (err) {
+                var t = (err && err.type) ? err.type : 'unknown';
+                if (t === 'popup_closed') return doneErr({ code: 'auth/popup-closed-by-user' });
+                doneErr({ code: 'auth/gis-error', message: 'تعذر إكمال نافذة Google: ' + t });
+              }
+            });
+            client.requestAccessToken({ prompt: 'select_account' });
+          } catch (e) {
+            doneErr({ code: 'auth/gis-error', message: (e && e.message) ? e.message : 'خطأ غير متوقع في تسجيل الدخول.' });
+          }
+        }
+
+        function showInPageModal() {
+          if (typeof Swal === 'undefined' || !window.google || !google.accounts || !google.accounts.id) {
+            return startTokenFallback();
+          }
+          Swal.fire({
+            title: 'تسجيل الدخول بحساب Google',
+            html: '<div id="gisBtnHost" style="display:flex;justify-content:center;margin:14px 0 10px;min-height:44px;"></div>' +
+                  '<button type="button" id="gisAltBtn" style="margin-top:8px;padding:8px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-size:13px;font-weight:700;cursor:pointer;">أو الدخول عبر نافذة Google</button>',
+            showConfirmButton: false,
+            showCancelButton: true,
+            cancelButtonText: 'إلغاء',
+            didOpen: function () {
+              var host = document.getElementById('gisBtnHost');
+              if (host) {
+                try {
+                  google.accounts.id.renderButton(host, {
+                    theme: 'outline',
+                    size: 'large',
+                    width: 260,
+                    text: 'signin_with',
+                    locale: 'ar'
+                  });
+                } catch (_) {}
+              }
+              var alt = document.getElementById('gisAltBtn');
+              if (alt) {
+                alt.onclick = function () {
+                  Swal.close();
+                  startTokenFallback();
+                };
+              }
+            }
+          }).then(function (r) {
+            if (r && r.dismiss && !settled) {
+              doneErr({ code: 'auth/popup-closed-by-user' });
+            }
+          });
+        }
+
+        if (window.google && google.accounts && google.accounts.id) {
+          try {
+            google.accounts.id.initialize({
+              client_id: CLIENT_ID,
+              use_fedcm_for_prompt: true,
+              callback: function (resp) {
+                if (!resp || !resp.credential) {
+                  return doneErr({ code: 'auth/gis-error', message: 'لم يرسل Google رمز الهوية (credential).' });
+                }
+                if (typeof Swal !== 'undefined' && Swal.isVisible()) {
+                  try { Swal.close(); } catch (_) {}
+                }
+                var cred = firebase.auth.GoogleAuthProvider.credential(resp.credential);
+                firebase.auth().signInWithCredential(cred).then(doneOk).catch(doneErr);
+              }
+            });
+            showInPageModal();
+          } catch (e) {
+            startTokenFallback();
+          }
+        } else {
+          startTokenFallback();
+        }
       }
-      if (window.google && google.accounts && google.accounts.oauth2) run();
+
+      if (window.google && google.accounts && (google.accounts.id || google.accounts.oauth2)) run();
       else {
         var n = 0, t = setInterval(function () {
-          if (window.google && google.accounts && google.accounts.oauth2) { clearInterval(t); run(); }
-          else if (++n > 40) { clearInterval(t); reject({ code: 'auth/internal-error' }); }
+          if (window.google && google.accounts && (google.accounts.id || google.accounts.oauth2)) { clearInterval(t); run(); }
+          else if (++n > 40) { clearInterval(t); reject({ code: 'auth/internal-error', message: 'تعذر تحميل خدمة Google Sign-In. تأكد من الاتصال بالإنترنت.' }); }
         }, 150);
       }
     });
@@ -1506,11 +1597,11 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="firebase-sync.js?v=84"></script>
-<script src="db.js?v=84"></script>
-<script src="app.js?v=84"></script>
-<script src="updates.js?v=84"></script>
-<script src="upgrade.js?v=84"></script>
+<script src="firebase-sync.js?v=85"></script>
+<script src="db.js?v=85"></script>
+<script src="app.js?v=85"></script>
+<script src="updates.js?v=85"></script>
+<script src="upgrade.js?v=85"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
