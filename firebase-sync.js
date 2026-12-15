@@ -306,7 +306,12 @@ const FireSync = {
   _ensurePersistence() {
     if (window._firestorePersistenceReady || !window.firebaseDB || typeof window.firebaseDB.enablePersistence !== 'function') return;
     window._firestorePersistenceReady = true;
-    window.firebaseDB.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+    /* index.html يفعّلها مسبقاً. في Firebase 8 الاستدعاء الثاني يرمي استثناءً متزامناً
+       (failed-precondition) كان يوقف init() قبل ربط حالة الحساب، فلا يعرف التطبيق أنك سجّلت الدخول. */
+    try {
+      const p = window.firebaseDB.enablePersistence({ synchronizeTabs: true });
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_) {}
   },
 
   init() {
