@@ -1446,7 +1446,7 @@ const FireSync = {
     } catch (error) {
       console.error('Login failed:', error);
       if (typeof Swal === 'undefined') return;
-      if (error && (error.code === 'auth/cancelled-popup-request' || error.code === 'auth/popup-closed-by-user')) return;
+      if (error && (error.code === 'auth/cancelled-popup-request' || error.code === 'auth/popup-closed-by-user' || error.code === 'auth/modal-cancelled')) return;
       let msg = 'فشل تسجيل الدخول.';
       if (error && error.code === 'auth/popup-blocked') msg = 'المتصفح منع النافذة المنبثقة.';
       else if (error && error.code === 'auth/unauthorized-domain') msg = 'النطاق غير مصرّح به في Firebase.';
