@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v79';
-  const g = window, BUILD = 'v79';
+  window.__ashourUpgradeLock = 'v87';
+  const g = window, BUILD = 'v87';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -359,7 +359,7 @@ header .theme-toggle{width:46px;height:46px}
   };
 
   /* ====================== الشريط السفلي + التحديث ====================== */
-  const NAV_MORE = ['orders', 'purchases', 'companies', 'company-detail', 'debts', 'expenses', 'reports', 'settings'];
+  const NAV_MORE = ['orders', 'purchases', 'companies', 'company-detail', 'debts', 'reports', 'settings'];
   function setNavActive(tab) {
     const t = tab === 'client-detail' ? 'clients' : (NAV_MORE.indexOf(tab) > -1 ? 'more' : tab);
     $$('#abNav [data-t]').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
