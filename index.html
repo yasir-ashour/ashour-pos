@@ -17,7 +17,7 @@
 <script src="./sweetalert2.js"></script>
 <script src="./vendor/html5-qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';document.head.appendChild(s);"></script>
 <script src="./vendor/html2canvas.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';document.head.appendChild(s);"></script>
-<script src="./vendor/qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js';document.head.appendChild(s);"></script>
+<script src="./vendor/qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/qrcode@1.2.2/build/qrcode.min.js';document.head.appendChild(s);"></script>
 <script src="./vendor/jspdf.umd.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';document.head.appendChild(s);"></script>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@500;600;700&family=Cairo:wght@600;800&family=Montserrat:wght@700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./fontawesome.css">
@@ -1366,6 +1366,7 @@ tailwind.config = {
         <p class="font-bold">شكراً لتعاملكم معنا</p>
         <p id="recFooterTagline" class="text-[9px] mt-0.5"></p>
         <p id="recTimestamp" class="text-[9px] mt-0.5"></p>
+        <div id="recQrWrap" class="flex justify-center mt-1.5 hidden"><canvas id="recQrCanvas"></canvas></div>
       </div>
     </div>
 
