@@ -887,7 +887,6 @@ header .theme-toggle{width:46px;height:46px}
     state.clients = real.filter((c) => !c.isDeleted);
     try { return fn.apply(this, arguments); } finally { state.clients = real; }
   };
-  if (g.openDirectSaleModal) g.openDirectSaleModal = hideDeleted(g.openDirectSaleModal);
   if (g.addCartToOrdersAndPrint) g.addCartToOrdersAndPrint = hideDeleted(g.addCartToOrdersAndPrint);
 
   /* ====================== بطاقات الفواتير للجوال ====================== */
