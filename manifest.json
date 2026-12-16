@@ -1,7 +1,7 @@
 {
   "name": "مركز عاشور - نقاط البيع",
   "short_name": "عاشور POS",
-  "description": "نظام إدارة المبيعات والمخزون",
+  "description": "نظام إدارة المبيعات والحسابات",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#ffffff",
