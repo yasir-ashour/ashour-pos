@@ -1144,8 +1144,8 @@ tailwind.config = {
       <div><label class="block mb-1 text-indigo-700">اسم المنتج:</label><input type="text" id="prodNameInput" class="w-full bg-indigo-50 border border-indigo-300 text-indigo-900 rounded-xl p-2.5"></div>
       <div><label class="block mb-1">الفئة:</label><input type="text" id="prodCatInput" list="categoryList" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
       <div class="hidden" aria-hidden="true">
-        <label class="block mb-1 text-ashour">المخزون:</label><input type="number" step="any" id="prodStockInput" value="0" class="w-full bg-emerald-50 border border-emerald-300 rounded-xl p-2.5">
-        <label class="block mb-1 text-amber-700">حد التنبيه:</label><input type="number" min="0" id="prodThresholdInput" value="10" class="w-full bg-amber-50 border border-amber-300 rounded-xl p-2.5">
+        <!-- تم حذف حقل المخزون نهائياً -->
+        <!-- تم حذف حقل حد التنبيه نهائياً -->
       </div>
       <div><label class="block mb-1">سعر الشراء <span class="prod-cur-unit text-amber-700">(ل.س.ج)</span>:</label><input type="number" step="any" id="prodCostInput" placeholder="0" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
       <div class="grid grid-cols-2 gap-2 bg-amber-50 p-2 rounded-xl border border-amber-200">
@@ -1354,6 +1354,7 @@ tailwind.config = {
         <div id="recDiscountRow" class="flex justify-between gap-2 hidden"><span>الخصم:</span><span id="recDiscount">0</span></div>
         <div class="flex justify-between gap-2 font-bold"><span>الصافي:</span><span id="recTotal">0</span></div>
         <div class="flex justify-between gap-2"><span>المدفوع:</span><span id="recPaid">0</span></div>
+        <div id="recDebtPaidRow" class="flex justify-between gap-2 hidden"><span>سداد دين سابق:</span><span id="recDebtPaid">0</span></div>
         <div class="flex justify-between gap-2"><span>الباقي:</span><span id="recRemaining">0</span></div>
         <div class="flex justify-between gap-2 border-t border-black pt-0.5 mt-0.5"><span>الرصيد الحالي:</span><span id="recCurrentBalance">0</span></div>
       </div>
@@ -1567,12 +1568,12 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=90"></script>
-<script src="firebase-sync.js?v=90"></script>
-<script src="db.js?v=90"></script>
-<script src="app.js?v=90"></script>
-<script src="updates.js?v=90"></script>
-<script src="upgrade.js?v=90"></script>
+<script src="auth-login.js?v=95"></script>
+<script src="firebase-sync.js?v=95"></script>
+<script src="db.js?v=95"></script>
+<script src="app.js?v=95"></script>
+<script src="updates.js?v=95"></script>
+<script src="upgrade.js?v=95"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
