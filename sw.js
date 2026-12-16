@@ -1,6 +1,6 @@
-/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (v95) */
-const CACHE_NAME = 'ashour-pos-v95';
-const V = '?v=95';
+/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (v96) */
+const CACHE_NAME = 'ashour-pos-v96';
+const V = '?v=96';
 const FB = 'https://www.gstatic.com/firebasejs/8.10.1/firebase-';
 
 const ASSETS = [
@@ -11,12 +11,10 @@ const ASSETS = [
   './vendor/html5-qrcode.min.js',
   './vendor/html2canvas.min.js',
   './vendor/qrcode.min.js',
-  './vendor/jspdf.umd.min.js',
   FB + 'app.js', FB + 'auth.js', FB + 'firestore.js',
   'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js',
   'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
-  'https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js',
-  'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'
+  'https://cdn.jsdelivr.net/npm/qrcode@1.2.2/build/qrcode.min.js'
 ];
 
 const SKIP = /firestore\.googleapis|identitytoolkit|securetoken|firebaseinstallations|accounts\.google\.com|\/__\/auth/;
