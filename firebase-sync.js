@@ -197,65 +197,6 @@ const FireSync = {
       const localTs = this._touched(local);
       const remoteTs = this._touched(remote);
 
-      if (collectionName === 'products' && local && typeof local === 'object') {
-        const unsent = Number(local._stockDelta) || 0;
-        const localNewer = localTs > remoteTs;
-        const merged = localNewer ? { ...local } : { ...remote };
-        const localDeleted = !!local.isDeleted;
-        const remoteDeleted = !!remote.isDeleted;
-        let keepLocalDirty = false;
-
-        // الحذف الأحدث فقط هو الذي يفوز، سواء كان محلياً أو من جهاز آخر.
-        if (localDeleted || remoteDeleted) {
-          if (localDeleted && remoteDeleted) {
-            merged.isDeleted = true;
-            merged.deletedAt = remote.deletedAt || local.deletedAt || Date.now();
-          } else if (localDeleted) {
-            if (localNewer) {
-              merged.isDeleted = true;
-              merged.deletedAt = local.deletedAt || Date.now();
-              keepLocalDirty = true;
-            } else {
-              delete merged.isDeleted;
-              delete merged.deletedAt;
-            }
-          } else if (localNewer) {
-            // تعديل محلي أحدث من حذف جهاز آخر: يبقى المنتج ويُرفع مجدداً.
-            delete merged.isDeleted;
-            delete merged.deletedAt;
-            keepLocalDirty = true;
-          } else {
-            merged.isDeleted = true;
-            merged.deletedAt = remote.deletedAt || Date.now();
-          }
-        }
-
-        const remoteStock = Number(remote.stock);
-        const base = Number.isFinite(remoteStock) ? remoteStock : (Number(local.stock) || 0);
-        if (unsent) {
-          merged.stock = this._round(base + unsent);
-          merged._stockDelta = unsent;
-          merged._isDirty = true;
-          delete merged._mirroredAt;
-        } else {
-          merged.stock = base;
-          delete merged._stockDelta;
-          if (!keepLocalDirty) {
-            delete merged._isDirty;
-            merged._mirroredAt = Math.max(Date.now(), this._touched(merged));
-          }
-        }
-        if (keepLocalDirty) {
-          merged._isDirty = true;
-          const now = Date.now();
-          merged._localTs = now;
-          merged.updatedAt = now;
-          delete merged._mirroredAt;
-        }
-        map.set(key, this._normalizeProductPrices(merged));
-        return;
-      }
-
       if (!local || typeof local !== 'object') {
         const fresh = this._normalizeProductPrices({ ...remote });
         delete fresh._isDirty;
@@ -404,6 +345,25 @@ const FireSync = {
     window.addEventListener('offline', () => {
       this._updateLoginUI(this.currentUser);
       if (typeof toast === 'function') toast('وضع عدم الاتصال: العمل مستمر محلياً 100%', 'info');
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (!this.currentUser || typeof state === 'undefined' || this._quotaBlocked || !navigator.onLine) return;
+      if (document.visibilityState === 'hidden') {
+        this.saveToCloud(state).catch(() => {});
+      } else if (document.visibilityState === 'visible') {
+        if (!this._unsubscribes.length) {
+          this.startRealtimeListener(this.currentUser.uid);
+        } else if (this._loadedOnce) {
+          this._pullDeltaCollections(this.currentUser.uid, false).catch(() => {});
+          this.saveToCloud(state).catch(() => {});
+        }
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      if (!this.currentUser || typeof state === 'undefined' || this._quotaBlocked || !navigator.onLine) return;
+      this.saveToCloud(state).catch(() => {});
     });
   },
 
@@ -1218,17 +1178,6 @@ const FireSync = {
     return !!item._mirroredAt;
   },
 
-  _restoreParkedDelta(entry) {
-    if (!entry || !entry._sentDelta || entry._deltaRestored) return;
-    entry._deltaRestored = true;
-    const item = entry.item;
-    if (!item) return;
-    const back = this._round((Number(item._stockDelta) || 0) + entry._sentDelta);
-    if (back) item._stockDelta = back;
-    else delete item._stockDelta;
-    item._isDirty = true;
-  },
-
   async _pushLooseLogs() { return; },
 
   async _commitItemBatch(db, uid, part) {
@@ -1245,39 +1194,13 @@ const FireSync = {
         entry._prepared = true;
         const clean = this._cleanForCloud(entry.item);
         entry._clean = clean;
-        entry._sentDelta = 0;
-        entry._useIncrement = false;
-        entry._omitStock = false;
-        entry._useMerge = false;
-
-        if (entry.col === 'products') {
-          const delta = this._round(entry.item._stockDelta);
-          const onCloud = this._productOnCloud(entry.item);
-          if (onCloud) {
-            delete clean.stock;
-            entry._omitStock = true;
-            entry._useMerge = true;
-            if (delta && FieldValue) {
-              entry._sentDelta = delta;
-              entry._useIncrement = true;
-              const left = this._round((Number(entry.item._stockDelta) || 0) - delta);
-              if (left) entry.item._stockDelta = left;
-              else delete entry.item._stockDelta;
-            }
-          } else if (delta) {
-            entry._sentDelta = delta;
-            delete entry.item._stockDelta;
-          }
-          entry._payload = clean;
-        } else {
-          const diff = this._computeDeltaPayload(entry.col, entry.item.id, clean, FieldValue);
-          if (diff.isDelta && diff.empty) {
-            noopKeys.push(entry);
-            return;
-          }
-          entry._useMerge = diff.isDelta;
-          entry._payload = diff.payload;
+        const diff = this._computeDeltaPayload(entry.col, entry.item.id, clean, FieldValue);
+        if (diff.isDelta && diff.empty) {
+          noopKeys.push(entry);
+          return;
         }
+        entry._useMerge = diff.isDelta;
+        entry._payload = diff.payload;
       }
       activeEntries.push(entry);
     });
@@ -1302,9 +1225,7 @@ const FireSync = {
     activeEntries.forEach((entry) => {
       const ref = db.collection('users').doc(uid).collection(entry.col).doc(String(entry.item.id));
       const payload = FieldValue ? { ...entry._payload, _serverTs: FieldValue.serverTimestamp() } : entry._payload;
-      if (entry._useIncrement && FieldValue) {
-        batch.set(ref, { ...payload, stock: FieldValue.increment(entry._sentDelta) }, { merge: true });
-      } else if (entry._useMerge || entry._omitStock) {
+      if (entry._useMerge) {
         batch.set(ref, payload, { merge: true });
       } else {
         batch.set(ref, payload);
@@ -1318,7 +1239,6 @@ const FireSync = {
       ]);
     } catch (e) {
       if (activeEntries.length === 1) {
-        this._restoreParkedDelta(activeEntries[0]);
         activeEntries[0].item._cloudFail = (Number(activeEntries[0].item._cloudFail) || 0) + 1;
         // إبقاء _isDirty حتى يُرفع لاحقاً أو يُعاد عبر زر إعادة المحاولة
         console.error('تخطّي وثيقة لم تُرفع', activeEntries[0].col, activeEntries[0].item && activeEntries[0].item.id, e);
@@ -1334,15 +1254,13 @@ const FireSync = {
     const now = Date.now();
     const committedKeys = [];
     activeEntries.forEach((entry) => {
-      if (entry.item && entry.item._stockDelta) {
-        entry.item._isDirty = true;
-      } else if (entry.item) {
+      if (entry.item) {
         entry.item._mirroredAt = now;
         delete entry.item._isDirty;
         delete entry.item._cloudFail;
         if (entry.queueKey) committedKeys.push(entry.queueKey);
+        this._rememberCloudDoc(entry.col, entry._clean || entry.item);
       }
-      if (entry.item) this._rememberCloudDoc(entry.col, entry._clean || entry.item);
     });
 
     if (committedKeys.length && window.AshourDB && typeof AshourDB.removeSyncOps === 'function') {
