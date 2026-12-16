@@ -1,12 +1,12 @@
-/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (المرحلة 4) */
-const CACHE_NAME = 'ashour-pos-v94';
-const V = '?v=91';
+/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (v95) */
+const CACHE_NAME = 'ashour-pos-v95';
+const V = '?v=95';
 const FB = 'https://www.gstatic.com/firebasejs/8.10.1/firebase-';
 
 const ASSETS = [
   './index.html', './manifest.json', './logo.png', './icon-192.png', './icon-512.png',
   './tailwind.js', './sweetalert2.js', './fontawesome.css',
-  './auth-login.js?v=91',
+  './auth-login.js' + V,
   './firebase-sync.js' + V, './db.js' + V, './app.js' + V, './updates.js' + V, './upgrade.js' + V,
   './vendor/html5-qrcode.min.js',
   './vendor/html2canvas.min.js',
