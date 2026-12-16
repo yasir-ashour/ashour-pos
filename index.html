@@ -39,13 +39,22 @@ tailwind.config = {
   .num-tabular { font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif; font-variant-numeric: tabular-nums; }
 
   input[type="date"], input[type="datetime-local"], input[type="time"], input[type="month"], input[type="week"] {
-    background-color: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 0.75rem;
-    padding: 0.5rem 0.75rem; font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif;
-    font-weight: 700; color: #0F172A;
+    direction: ltr; text-align: center; min-width: 140px;
+    background-color: #FFFFFF; border: 1.5px solid #CBD5E1; border-radius: 0.75rem;
+    padding: 0.45rem 0.65rem; font-family: 'Inter', sans-serif; font-variant-numeric: tabular-nums;
+    font-size: 13px; font-weight: 700; color: #0F172A;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); transition: border-color .2s, box-shadow .2s;
+  }
+  input[type="date"]:focus {
+    outline: none; border-color: #0F5C4E; box-shadow: 0 0 0 3px rgba(15, 92, 78, 0.14);
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer; opacity: 0.75; filter: invert(22%) sepia(40%) saturate(900%) hue-rotate(130deg);
   }
   html.dark input[type="date"], html.dark input[type="datetime-local"], html.dark input[type="time"], html.dark input[type="month"], html.dark input[type="week"] {
     background-color: #0f172a !important; border-color: #334155 !important; color: #e2e8f0 !important;
   }
+  html.dark input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(1); }
   select {
     background-color: #F8FAFC;
     background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230F5C4E' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
@@ -483,7 +492,6 @@ tailwind.config = {
               <input type="text" id="posSearch" oninput="debouncedRenderPosProducts()" placeholder="بحث بالاسم أو الكود..." class="w-full bg-slate-50 border border-slate-300 rounded-xl pr-8 pl-2 py-2 text-sm font-semibold focus:outline-none focus:border-ashour">
               <i class="fa-solid fa-magnifying-glass absolute right-2.5 top-2.5 text-slate-400 text-sm"></i>
             </div>
-            <button onclick="openDirectSaleModal()" title="بيع سريع (F9)" class="bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap"><i class="fa-solid fa-bag-shopping"></i> بيع سريع</button>
             <button onclick="openQuickProductModal()" title="منتج سريع (F4)" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap"><i class="fa-solid fa-bolt"></i> منتج سريع</button>
           </div>
 
@@ -639,8 +647,8 @@ tailwind.config = {
           <select id="invoiceStatusFilter" onchange="renderInvoicesTable()" class="bg-slate-50 border rounded-xl px-3 py-2 text-sm font-bold">
             <option value="all">كل الحالات</option><option value="cash">مدفوع</option><option value="partial">جزئي</option><option value="debt">آجل</option><option value="cancelled">ملغاة</option>
           </select>
-          <input type="date" id="invoiceFromDate" onchange="renderInvoicesTable()">
-          <input type="date" id="invoiceToDate" onchange="renderInvoicesTable()">
+          <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-600"><span>من</span><input type="date" dir="ltr" id="invoiceFromDate" onchange="renderInvoicesTable()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
+          <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-600"><span>إلى</span><input type="date" dir="ltr" id="invoiceToDate" onchange="renderInvoicesTable()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
           <button type="button" onclick="FireSync && FireSync.fetchOlderArchiveUI && FireSync.fetchOlderArchiveUI()" class="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap"><i class="fa-solid fa-cloud-arrow-down"></i> جلب الأرشيف الأقدم</button>
         </div>
       </div>
@@ -662,8 +670,8 @@ tailwind.config = {
         <div><h2 class="text-xl font-bold text-ashour"><i class="fa-solid fa-cart-flatbed text-ashour-gold"></i> سجل المشتريات</h2><p class="text-xs text-slate-500">فواتير الشراء وربط المتبقي بدين الشركة</p></div>
         <div class="flex flex-wrap gap-2 w-full md:w-auto">
           <select id="purchaseCompanyFilter" onchange="renderPurchases()" class="bg-slate-50 border rounded-xl px-3 py-2 text-sm font-bold"><option value="">كل الشركات</option></select>
-          <input type="date" id="purchaseFromDate" onchange="renderPurchases()">
-          <input type="date" id="purchaseToDate" onchange="renderPurchases()">
+          <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-600"><span>من</span><input type="date" dir="ltr" id="purchaseFromDate" onchange="renderPurchases()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
+          <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-600"><span>إلى</span><input type="date" dir="ltr" id="purchaseToDate" onchange="renderPurchases()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
           <button onclick="openPurchaseModal()" class="bg-ashour hover:bg-ashour-dark text-white font-bold text-sm px-4 py-2 rounded-xl transition whitespace-nowrap"><i class="fa-solid fa-plus"></i> تسجيل فاتورة شراء</button>
         </div>
       </div>
@@ -781,8 +789,8 @@ tailwind.config = {
     </div>
     <div id="ledgerFilterBar" class="hidden bg-white rounded-2xl border shadow-sm p-2.5 flex flex-wrap items-center gap-2 text-xs font-bold num-tabular">
       <input type="text" id="ledgerSearchInput" oninput="renderClientLedger(state.currentLedgerClientId)" placeholder="بحث برقم الفاتورة أو الصنف أو الملاحظة..." class="flex-1 min-w-[160px] bg-slate-50 border rounded-xl px-3 py-2 text-xs font-semibold">
-      <label class="flex items-center gap-1 text-slate-600">من <input type="date" id="ledgerFromDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="bg-slate-50 border rounded-lg px-2 py-1.5"></label>
-      <label class="flex items-center gap-1 text-slate-600">إلى <input type="date" id="ledgerToDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="bg-slate-50 border rounded-lg px-2 py-1.5"></label>
+      <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-slate-700"><span>من</span><input type="date" dir="ltr" id="ledgerFromDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
+      <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-slate-700"><span>إلى</span><input type="date" dir="ltr" id="ledgerToDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
       <input type="number" step="any" id="ledgerMinAmt" oninput="renderClientLedger(state.currentLedgerClientId)" placeholder="الحد الأدنى للمبلغ" class="w-28 bg-slate-50 border rounded-xl px-2.5 py-1.5">
       <select id="ledgerStatusFilter" onchange="renderClientLedger(state.currentLedgerClientId)" class="bg-slate-50 border rounded-xl px-2.5 py-1.5">
         <option value="all">كل الحالات</option>
@@ -896,8 +904,8 @@ tailwind.config = {
         <button type="button" onclick="setQuickReportRange('yesterday')" class="bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg">أمس</button>
         <button type="button" onclick="setQuickReportRange('week')" class="bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg">هذا الأسبوع</button>
         <button type="button" onclick="setQuickReportRange('month')" class="bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg">هذا الشهر</button>
-        <label>من <input type="date" id="repFrom" onchange="renderReports()"></label>
-        <label>إلى <input type="date" id="repTo" onchange="renderReports()"></label>
+        <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-slate-700"><span>من</span><input type="date" dir="ltr" id="repFrom" onchange="renderReports()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
+        <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-slate-700"><span>إلى</span><input type="date" dir="ltr" id="repTo" onchange="renderReports()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
         <button type="button" onclick="exportReportCSV()" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg"><i class="fa-solid fa-file-csv"></i> CSV</button>
         <button type="button" onclick="openDailyCloseModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg"><i class="fa-solid fa-cash-register"></i> إغلاق الصندوق</button>
       </div>
@@ -1282,13 +1290,6 @@ tailwind.config = {
   </div>
 </div>
 
-<div class="flex gap-2 pt-2">
-      <button onclick="saveExpense()" class="flex-1 bg-purple-600 text-white py-2.5 rounded-xl font-bold text-sm">حفظ</button>
-      <button onclick="closeModal('expenseModal')" class="bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl font-bold text-sm">إلغاء</button>
-    </div>
-  </div>
-</div>
-
 <!-- زبون -->
 <div id="clientModal" onclick="if(event.target===this)closeModal('clientModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
   <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto modal-anim">
@@ -1372,7 +1373,6 @@ tailwind.config = {
       <button onclick="saveReceiptAsImage()" class="bg-emerald-600 text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1"><i class="fa-solid fa-image"></i> صورة</button>
       <button onclick="shareReceiptImage()" class="bg-indigo-600 text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1"><i class="fa-solid fa-share-nodes"></i> مشاركة</button>
       <button onclick="shareReceiptWhatsApp()" class="bg-green-600 text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> واتساب</button>
-      <button onclick="printA4Invoice()" class="bg-rose-600 text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 col-span-2 sm:col-span-1"><i class="fa-solid fa-file-pdf"></i> A4 / PDF</button>
       <button onclick="printThermal()" class="bg-ashour text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 col-span-2"><i class="fa-solid fa-print"></i> طباعة حرارية</button>
       <button onclick="returnInvoiceToCart(state.currentReceiptInv && state.currentReceiptInv.id)" class="bg-amber-600 hover:bg-amber-700 text-white py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 col-span-2 sm:col-span-3"><i class="fa-solid fa-pen-to-square"></i> تعديل هذه الفاتورة</button>
     </div>
