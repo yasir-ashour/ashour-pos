@@ -628,10 +628,26 @@ header .theme-toggle{width:46px;height:46px}
       return '<div class="cf-it"><div class="cf-n">' + esc(i.name) + '</div><div class="cf-q">' + fmt(item.qty) + ' × ' + fmtCur(i.unitPrice) + '</div><div class="cf-t">' + fmtCur(calcLineTotal(i.unitPrice, item.qty)) + '</div></div>';
     }).join('');
     $id('cfSum').innerHTML = '<div><span>المجموع</span><span>' + fmtCur(t.subtotal) + '</span></div>' + (t.discount > 0 ? '<div style="color:#be123c"><span>الخصم</span><span>- ' + fmtCur(t.discount) + '</span></div>' : '') + '<div class="big"><span>الإجمالي</span><span>' + fmtCur(t.total) + '</span></div>';
-    const paid = parseEnteredSyp($id('posPaidAmount').value, t.total), rem = roundMoney(Math.max(0, t.total - paid)), chg = paid > t.total ? roundMoney(paid - t.total) : 0;
-    const res = $id('cfRes'); res.className = 'cf-res' + (rem > 0 ? ' debt' : (chg > 0 ? ' chg' : ''));
-    let txt = rem > 0 ? 'المتبقي (دين): ' + fmtCur(rem) : (chg > 0 ? 'الباقي للزبون: ' + fmtCur(chg) : 'مدفوعة بالكامل');
-    if (rem > 0 && String(client.id) !== 'c1') { const bal = getClientRawBalance(client.id); txt += '<div style="font-size:13px;font-weight:700;margin-top:4px">رصيد الزبون: ' + fmtCur(bal) + ' ← ' + fmtCur(roundMoney(bal + rem)) + '</div>'; }
+    const paid = parseEnteredSyp($id('posPaidAmount').value, t.total);
+    const rem = roundMoney(Math.max(0, t.total - paid));
+    const isReg = String(client.id) !== 'c1';
+    const prevDebt = isReg ? getClientDebt(client.id) : 0;
+    const excess = paid > t.total ? roundMoney(paid - t.total) : 0;
+    const debtPay = (isReg && prevDebt > 0 && excess > 0) ? roundMoney(Math.min(excess, prevDebt)) : 0;
+    const chg = roundMoney(Math.max(0, excess - debtPay));
+    const res = $id('cfRes'); res.className = 'cf-res' + (rem > 0 ? ' debt' : (chg > 0 || debtPay > 0 ? ' chg' : ''));
+    let txt = rem > 0
+      ? 'المتبقي (دين): ' + fmtCur(rem)
+      : (debtPay > 0 && chg > 0
+          ? 'سداد دين سابق: ' + fmtCur(debtPay) + ' • الباقي للزبون: ' + fmtCur(chg)
+          : (debtPay > 0
+              ? 'مدفوعة بالكامل • سداد دين سابق: ' + fmtCur(debtPay)
+              : (chg > 0 ? 'الباقي للزبون: ' + fmtCur(chg) : 'مدفوعة بالكامل')));
+    if (isReg && (rem > 0 || debtPay > 0)) {
+      const bal = getClientRawBalance(client.id);
+      const newBal = roundMoney(bal + rem - debtPay);
+      txt += '<div style="font-size:13px;font-weight:700;margin-top:4px">رصيد الزبون: ' + fmtCur(bal) + ' ← ' + fmtCur(newBal) + '</div>';
+    }
     res.innerHTML = txt;
     const pct = n0(t.discountPct), highDisc = t.discount > 0 && pct >= 20, cashDebt = rem > 0 && String(client.id) === 'c1', overDisc = t.manualDiscount > t.subtotal;
     const was = !!($id('cfDiscOk') && $id('cfDiscOk').checked);
@@ -648,6 +664,7 @@ header .theme-toggle{width:46px;height:46px}
     return new Promise((resolve) => {
       cfRes = resolve; g.__abCfRes = resolve; $id('cfPaid').value = $id('posPaidAmount').value || '';
       renderConfirm(); $id('abCf').classList.add('show');
+      if (typeof g.pushNavStep === 'function') g.pushNavStep('abCf');
     });
   }
   async function runOriginal(shouldPrint) {
@@ -833,17 +850,15 @@ header .theme-toggle{width:46px;height:46px}
     const inv = state.invoices.find((x) => String(x.id) === String(invId)); if (!inv || inv.isDeleted) return;
     const ok = await typedConfirm('حذف الفاتورة', '<div style="font-weight:800;line-height:1.9">فاتورة <b>' + esc(inv.id) + '</b><br>الزبون: ' + esc(inv.clientName) + '<br>المبلغ: <b>' + fmtCur(inv.total) + '</b></div><small>تُؤرشف وتبقى محفوظة في السجل والسحابة ولا تُحسب في الأرقام. وتُؤرشف مرتجعاتها المرتبطة تلقائياً.</small>');
     if (!ok) return;
-    const touches = restoreInvoiceStock(inv);
     const returnChanges = typeof g.archiveReturnsForInvoice === 'function' ? g.archiveReturnsForInvoice(inv, 'invoice_archived') : [];
     inv.isDeleted = true; inv.deletedAt = Date.now(); inv._localTs = Date.now(); inv._isDirty = true;
     if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(inv.clientId);
     logAudit('أرشفة فاتورة', inv.id + ' (' + fmtCur(inv.total) + ')');
     const saved = await saveToStorage();
     if (!saved) {
-      delete inv.isDeleted; delete inv.deletedAt; delete inv._stockRestored;
+      delete inv.isDeleted; delete inv.deletedAt;
       if (typeof g.restoreArchivedReturns === 'function') g.restoreArchivedReturns(returnChanges);
       if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(inv.clientId);
-      undoProductStockTouches(touches);
       return;
     }
     renderAll(); Swal.fire('تم', 'تم حذف الفاتورة (أُرشفت)', 'success');
