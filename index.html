@@ -18,7 +18,6 @@
 <script src="./vendor/html5-qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';document.head.appendChild(s);"></script>
 <script src="./vendor/html2canvas.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';document.head.appendChild(s);"></script>
 <script src="./vendor/qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/qrcode@1.2.2/build/qrcode.min.js';document.head.appendChild(s);"></script>
-<script src="./vendor/jspdf.umd.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';document.head.appendChild(s);"></script>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@500;600;700&family=Cairo:wght@600;800&family=Montserrat:wght@700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./fontawesome.css">
 <script>
@@ -1114,27 +1113,6 @@ tailwind.config = {
   </div>
 </div>
 
-<!-- بيع سريع -->
-<div id="directSaleModal" onclick="if(event.target===this)closeModal('directSaleModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
-  <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4 modal-anim">
-    <h3 class="text-lg font-bold text-amber-700"><i class="fa-solid fa-bag-shopping"></i> بيع سريع</h3>
-    <div class="space-y-3 text-sm font-bold num-tabular">
-      <div><label class="block mb-1">الصنف:</label><input type="text" id="dsName" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
-      <div class="grid grid-cols-2 gap-2">
-        <div><label class="block mb-1">الكمية:</label><input type="number" id="dsQty" value="1" min="1" oninput="updateDirectSaleCalc()" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
-        <div><label class="block mb-1">السعر:</label><input type="number" step="any" id="dsPrice" oninput="updateDirectSaleCalc()" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
-      </div>
-      <div><label class="block mb-1">الزبون:</label><select id="dsClientSelect" class="w-full bg-slate-50 border rounded-xl p-2.5 font-bold"></select></div>
-      <div><label class="block mb-1">المدفوع:</label><input type="number" step="any" id="dsPaid" oninput="updateDirectSaleCalc()" placeholder="دفع نقدي كامل تلقائياً" class="w-full bg-emerald-50 border border-emerald-300 rounded-xl p-2.5"></div>
-      <div id="dsSummaryText" class="text-xs bg-slate-50 border rounded-xl p-2.5 text-slate-700">الإجمالي: 0 ل.س.ج</div>
-    </div>
-    <div class="flex gap-2 pt-2">
-      <button onclick="saveDirectSale()" class="flex-1 bg-amber-600 text-white py-2.5 rounded-xl font-bold text-sm">تسجيل فوري</button>
-      <button onclick="closeModal('directSaleModal')" class="bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl font-bold text-sm">إلغاء</button>
-    </div>
-  </div>
-</div>
-
 <!-- منتج -->
 <div id="productModal" onclick="if(event.target===this)closeModal('productModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
   <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto modal-anim">
@@ -1569,12 +1547,12 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=95"></script>
-<script src="firebase-sync.js?v=95"></script>
-<script src="db.js?v=95"></script>
-<script src="app.js?v=95"></script>
-<script src="updates.js?v=95"></script>
-<script src="upgrade.js?v=95"></script>
+<script src="auth-login.js?v=96"></script>
+<script src="firebase-sync.js?v=96"></script>
+<script src="db.js?v=96"></script>
+<script src="app.js?v=96"></script>
+<script src="updates.js?v=96"></script>
+<script src="upgrade.js?v=96"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
