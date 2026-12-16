@@ -4023,6 +4023,17 @@ function showReceiptModal(inv) {
   if ($('recRemaining')) $('recRemaining').textContent = fmtCurAt(rem, invRate);
   if ($('recCurrentBalance')) $('recCurrentBalance').textContent = fmtCurAt(currBal, invRate);
 
+  const qrWrap = $('recQrWrap'), qrCanvas = $('recQrCanvas');
+  if (qrWrap && qrCanvas && window.QRCode && typeof window.QRCode.toCanvas === 'function') {
+    const qrText = `فاتورة: ${inv.id || ''} | ${info.name || 'مركز عاشور'} | الزبون: ${inv.clientName || ''} | الصافي: ${fmtCurAt(tot, invRate)} | ${dateText}`;
+    qrWrap.classList.remove('hidden');
+    window.QRCode.toCanvas(qrCanvas, qrText, { width: 88, margin: 1 }, (err) => {
+      if (err) qrWrap.classList.add('hidden');
+    });
+  } else if (qrWrap) {
+    qrWrap.classList.add('hidden');
+  }
+
   applyPrinterWidth(state.printerWidth || 80);
   openModal('receiptModal');
 }
