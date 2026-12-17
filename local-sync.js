@@ -1,0 +1,388 @@
+/* local-sync.js — طبقة المزامنة والطباعة المحلية بدون إنترنت (Ashour POS LAN Hub) */
+(function () {
+  'use strict';
+
+  const KEY_ENABLED = 'ashour_lan_enabled';
+  const KEY_URL = 'ashour_lan_url';
+  const KEY_LAST_SYNC = 'ashour_lan_last_sync';
+  const COLLECTIONS = [
+    'products', 'clients', 'companies', 'orders',
+    'payments', 'purchases', 'personDebts', 'expenses',
+    'returns', 'companyPayments'
+  ];
+
+  const LocalSync = {
+    ws: null,
+    connected: false,
+    _reconnectTimer: null,
+    _retryDelay: 2000,
+    _pushTimer: null,
+    _applyingRemote: false,
+    _uiInjected: false,
+
+    isEnabled() {
+      try { return localStorage.getItem(KEY_ENABLED) === '1'; } catch (_) { return false; }
+    },
+
+    getUrl() {
+      try {
+        return String(localStorage.getItem(KEY_URL) || 'https://192.168.1.50:8443').trim().replace(/\/+$/, '');
+      } catch (_) {
+        return 'https://192.168.1.50:8443';
+      }
+    },
+
+    setConfig(enabled, url) {
+      const cleanUrl = String(url || '').trim().replace(/\/+$/, '');
+      try {
+        localStorage.setItem(KEY_ENABLED, enabled ? '1' : '0');
+        if (cleanUrl) localStorage.setItem(KEY_URL, cleanUrl);
+      } catch (_) {}
+      this.disconnect();
+      if (enabled && cleanUrl) this.connect();
+      this._updateStatusUI();
+    },
+
+    _wsUrl() {
+      const base = this.getUrl();
+      if (!base) return '';
+      if (/^wss?:\/\//i.test(base)) return base + '/ws';
+      if (/^https:\/\//i.test(base)) return base.replace(/^https:\/\//i, 'wss://') + '/ws';
+      if (/^http:\/\//i.test(base)) return base.replace(/^http:\/\//i, 'ws://') + '/ws';
+      const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      return proto + base + '/ws';
+    },
+
+    _deviceId() {
+      try {
+        if (typeof getDeviceCode === 'function') return getDeviceCode();
+        if (window.state && window.state.deviceCode) return String(window.state.deviceCode);
+      } catch (_) {}
+      return localStorage.getItem('ashour_device_code') || 'DEV';
+    },
+
+    _touched(item) {
+      if (!item || typeof item !== 'object') return 0;
+      return Math.max(
+        Number(item.updatedAt) || 0,
+        Number(item._localTs) || 0,
+        Number(item.deletedAt) || 0,
+        Number(item.ts) || 0
+      );
+    },
+
+    _cleanItem(item) {
+      const c = JSON.parse(JSON.stringify(item));
+      delete c._isDirty;
+      delete c._cloudFail;
+      const ts = this._touched(item) || Date.now();
+      c.updatedAt = Number(c.updatedAt) || ts;
+      c._localTs = Number(c._localTs) || c.updatedAt;
+      return c;
+    },
+
+    _mergeCollection(localArr, remoteArr) {
+      const map = new Map();
+      (Array.isArray(localArr) ? localArr : []).forEach((it) => {
+        if (it && it.id != null) map.set(String(it.id), it);
+      });
+      let changed = false;
+      (Array.isArray(remoteArr) ? remoteArr : []).forEach((rem) => {
+        if (!rem || rem.id == null) return;
+        const key = String(rem.id);
+        const loc = map.get(key);
+        if (!loc) {
+          map.set(key, rem);
+          changed = true;
+          return;
+        }
+        const lt = this._touched(loc);
+        const rt = this._touched(rem);
+        if (rt > lt) {
+          map.set(key, rem);
+          changed = true;
+        }
+      });
+      return { list: Array.from(map.values()), changed };
+    },
+
+    connect() {
+      if (!this.isEnabled()) return;
+      const wsUrl = this._wsUrl();
+      if (!wsUrl) return;
+      if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
+
+      clearTimeout(this._reconnectTimer);
+      try {
+        const ws = new WebSocket(wsUrl);
+        this.ws = ws;
+
+        ws.onopen = () => {
+          this.connected = true;
+          this._retryDelay = 2000;
+          this._updateStatusUI();
+          this._send({
+            type: 'hello',
+            deviceId: this._deviceId(),
+            since: Number(localStorage.getItem(KEY_LAST_SYNC) || 0)
+          });
+          this.pushNow();
+        };
+
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            this._handleMessage(msg);
+          } catch (_) {}
+        };
+
+        ws.onclose = () => {
+          this.connected = false;
+          this.ws = null;
+          this._updateStatusUI();
+          this._scheduleReconnect();
+        };
+
+        ws.onerror = () => {
+          try { ws.close(); } catch (_) {}
+        };
+      } catch (_) {
+        this.connected = false;
+        this._updateStatusUI();
+        this._scheduleReconnect();
+      }
+    },
+
+    disconnect() {
+      clearTimeout(this._reconnectTimer);
+      clearTimeout(this._pushTimer);
+      if (this.ws) {
+        try { this.ws.close(); } catch (_) {}
+        this.ws = null;
+      }
+      this.connected = false;
+      this._updateStatusUI();
+    },
+
+    _scheduleReconnect() {
+      if (!this.isEnabled()) return;
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = setTimeout(() => {
+        this.connect();
+      }, this._retryDelay);
+      this._retryDelay = Math.min(this._retryDelay * 1.5, 20000);
+    },
+
+    _send(payload) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+      try {
+        this.ws.send(JSON.stringify(payload));
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+
+    schedulePush() {
+      if (!this.isEnabled() || this._applyingRemote) return;
+      clearTimeout(this._pushTimer);
+      this._pushTimer = setTimeout(() => this.pushNow(), 350);
+    },
+
+    pushNow() {
+      if (!this.isEnabled() || !this.connected || typeof state === 'undefined') return false;
+      const snapshot = {};
+      let count = 0;
+      COLLECTIONS.forEach((col) => {
+        if (!Array.isArray(state[col])) return;
+        const items = state[col].filter((it) => it && it.id != null).map((it) => this._cleanItem(it));
+        if (items.length) {
+          snapshot[col] = items;
+          count += items.length;
+        }
+      });
+      if (!count) return false;
+      return this._send({
+        type: 'sync_push',
+        deviceId: this._deviceId(),
+        ts: Date.now(),
+        data: snapshot
+      });
+    },
+
+    sendPrintJob(inv) {
+      if (!inv || !this.isEnabled() || !this.connected) return false;
+      return this._send({
+        type: 'print_job',
+        deviceId: this._deviceId(),
+        ts: Date.now(),
+        invoice: this._cleanItem(inv)
+      });
+    },
+
+    async _handleMessage(msg) {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'sync_data' && msg.data && typeof state !== 'undefined') {
+        let anyChanged = false;
+        COLLECTIONS.forEach((col) => {
+          if (!Array.isArray(msg.data[col])) return;
+          const res = this._mergeCollection(state[col], msg.data[col]);
+          if (res.changed) {
+            state[col] = res.list;
+            anyChanged = true;
+          }
+        });
+        try { localStorage.setItem(KEY_LAST_SYNC, String(msg.ts || Date.now())); } catch (_) {}
+        if (anyChanged) {
+          this._applyingRemote = true;
+          try {
+            if (typeof window._origSaveToStorage === 'function') {
+              await window._origSaveToStorage({ touchTime: false });
+            }
+            if (typeof renderAll === 'function') renderAll();
+          } finally {
+            this._applyingRemote = false;
+          }
+        }
+      } else if (msg.type === 'print_job' && msg.invoice && typeof showReceiptModal === 'function') {
+        // يُنفّذ فقط على الجهاز المستقبل إذا فُعّل خيار الاستقبال للطباعة
+        if (localStorage.getItem('ashour_lan_print_host') === '1') {
+          showReceiptModal(msg.invoice);
+          if (typeof printThermal === 'function') {
+            setTimeout(() => printThermal(), 400);
+          }
+        }
+      }
+    },
+
+    async testConnection() {
+      const urlEl = document.getElementById('lanHubUrlInput');
+      const statusEl = document.getElementById('lanHubStatus');
+      const target = String((urlEl && urlEl.value) || this.getUrl()).trim().replace(/\/+$/, '');
+      if (statusEl) {
+        statusEl.textContent = 'جاري الفحص...';
+        statusEl.className = 'text-xs font-bold text-amber-600';
+      }
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 3500);
+        const res = await fetch(target + '/health', { signal: ctrl.signal });
+        clearTimeout(t);
+        if (res.ok) {
+          if (statusEl) {
+            statusEl.textContent = 'الخادم المحلي جاهز ومتاح ✓';
+            statusEl.className = 'text-xs font-bold text-emerald-600';
+          }
+          if (typeof toast === 'function') toast('تم الوصول إلى الخادم المحلي بنجاح', 'success');
+        } else {
+          throw new Error('HTTP ' + res.status);
+        }
+      } catch (_) {
+        if (statusEl) {
+          statusEl.textContent = 'لم يتم العثور على خادم محلي بعد (سيعمل بعد إعداد اللابتوب)';
+          statusEl.className = 'text-xs font-bold text-rose-600';
+        }
+      }
+    },
+
+    _updateStatusUI() {
+      const badge = document.getElementById('lanHubStatus');
+      if (!badge) return;
+      if (!this.isEnabled()) {
+        badge.textContent = 'معطّل حالياً (يعمل التطبيق عبر Firebase كالمعتاد)';
+        badge.className = 'text-xs font-bold text-slate-500';
+      } else if (this.connected) {
+        badge.textContent = 'متصل بالخادم المحلي (مزامنة لحظية بدون نت) ✓';
+        badge.className = 'text-xs font-bold text-emerald-600';
+      } else {
+        badge.textContent = 'مفعّل — بانتظار تشغيل الخادم المحلي على اللابتوب...';
+        badge.className = 'text-xs font-bold text-amber-600';
+      }
+    },
+
+    injectSettingsCard() {
+      if (this._uiInjected) return;
+      const host = document.getElementById('view-settings');
+      if (!host) return;
+      this._uiInjected = true;
+
+      const card = document.createElement('div');
+      card.className = 'bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3';
+      card.innerHTML = [
+        '<div class="flex items-center justify-between gap-2">',
+        '  <h3 class="font-bold text-sm text-ashour flex items-center gap-2"><i class="fa-solid fa-wifi text-sky-600"></i> المزامنة المحلية بدون إنترنت (لابتوب المحل)</h3>',
+        '  <label class="inline-flex items-center gap-1.5 cursor-pointer text-xs font-bold">',
+        '    <input type="checkbox" id="lanHubEnabledToggle" class="w-4 h-4 accent-sky-600">',
+        '    <span>تفعيل</span>',
+        '  </label>',
+        '</div>',
+        '<p class="text-[11px] text-slate-500 leading-relaxed">اتركه معطّلاً حتى نجهّز الخادم على اللابتوب. عند التفعيل يتزامن الهاتفان واللابتوب فورياً عبر راوتر المحل (D-Link) بدون إنترنت.</p>',
+        '<div class="flex flex-col sm:flex-row gap-2">',
+        '  <input type="url" id="lanHubUrlInput" dir="ltr" placeholder="https://192.168.1.50:8443" class="flex-1 bg-slate-50 border rounded-xl px-3 py-2 text-xs font-mono">',
+        '  <button type="button" id="lanHubSaveBtn" class="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-xl text-xs font-bold">حفظ</button>',
+        '  <button type="button" id="lanHubTestBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl text-xs font-bold">اختبار</button>',
+        '</div>',
+        '<div id="lanHubStatus" class="text-xs font-bold text-slate-500"></div>'
+      ].join('');
+
+      host.appendChild(card);
+
+      const toggle = document.getElementById('lanHubEnabledToggle');
+      const urlInput = document.getElementById('lanHubUrlInput');
+      const saveBtn = document.getElementById('lanHubSaveBtn');
+      const testBtn = document.getElementById('lanHubTestBtn');
+
+      if (toggle) toggle.checked = this.isEnabled();
+      if (urlInput) urlInput.value = this.getUrl();
+
+      if (saveBtn) {
+        saveBtn.addEventListener('click', () => {
+          this.setConfig(!!(toggle && toggle.checked), urlInput ? urlInput.value : '');
+          if (typeof toast === 'function') toast('تم حفظ إعدادات المزامنة المحلية', 'success');
+        });
+      }
+      if (toggle) {
+        toggle.addEventListener('change', () => {
+          this.setConfig(toggle.checked, urlInput ? urlInput.value : '');
+        });
+      }
+      if (testBtn) {
+        testBtn.addEventListener('click', () => this.testConnection());
+      }
+
+      this._updateStatusUI();
+    },
+
+    hookSave() {
+      if (typeof window.saveToStorage !== 'function' || window._lanSaveHooked) return;
+      window._lanSaveHooked = true;
+      window._origSaveToStorage = window.saveToStorage;
+      const orig = window.saveToStorage;
+      window.saveToStorage = async function (options) {
+        const res = await orig.apply(this, arguments);
+        LocalSync.schedulePush();
+        return res;
+      };
+    },
+
+    init() {
+      this.hookSave();
+      this.injectSettingsCard();
+      if (this.isEnabled()) this.connect();
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.isEnabled() && !this.connected) {
+          this.connect();
+        }
+      });
+    }
+  };
+
+  window.LocalSync = LocalSync;
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => LocalSync.init());
+  } else {
+    LocalSync.init();
+  }
+})();
