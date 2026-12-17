@@ -3940,7 +3940,7 @@ function showReceiptModal(inv) {
       debtPaid > 0 ? `سداد دين: ${fmtCurAt(debtPaid, invRate)}` : '',
       `الرصيد: ${fmtCurAt(currBal, invRate)}`
     ].filter(Boolean).join('\n');
-    const qrOpts = { width: 200, margin: 2, errorCorrectionLevel: 'L' };
+    const qrOpts = { width: 136, margin: 2, errorCorrectionLevel: 'L' };
     qrWrap.classList.remove('hidden');
     window.QRCode.toCanvas(qrCanvas, qrFullText, qrOpts, (err) => {
       if (err) {
