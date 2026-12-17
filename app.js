@@ -3909,10 +3909,45 @@ function showReceiptModal(inv) {
 
   const qrWrap = $('recQrWrap'), qrCanvas = $('recQrCanvas');
   if (qrWrap && qrCanvas && window.QRCode && typeof window.QRCode.toCanvas === 'function') {
-    const qrText = `فاتورة: ${inv.id || ''} | ${info.name || 'مركز عاشور'} | الزبون: ${inv.clientName || ''} | الصافي: ${fmtCurAt(tot, invRate)} | ${dateText}`;
+    const qrItems = (inv.items || []).map(it => {
+      const lt = it.total != null ? toNum(it.total) : calcLineTotal(it.price, it.qty);
+      return `- ${String(it.name || '').trim()}: ${fmt(it.qty)}×${fmt(it.price)}=${fmt(lt)}`;
+    }).join('\n');
+    const qrLines = [
+      `${info.name || 'مركز عاشور'}`,
+      `رقم: ${inv.id || ''}`,
+      `تاريخ: ${dateText || nowStr()}`,
+      `الاسم: ${inv.clientName || 'زبون نقدي'}`,
+      qrItems ? `المنتجات:\n${qrItems}` : '',
+      `المجموع: ${fmtCurAt(sub, invRate)}`,
+      disc > 0 ? `الخصم: ${fmtCurAt(disc, invRate)}` : '',
+      `الصافي: ${fmtCurAt(tot, invRate)}`,
+      `المدفوع: ${fmtCurAt(paid, invRate)}`,
+      debtPaid > 0 ? `سداد دين سابق: ${fmtCurAt(debtPaid, invRate)}` : '',
+      `الباقي: ${fmtCurAt(rem, invRate)}`,
+      `الدين السابق: ${fmtCurAt(prevBal, invRate)}`,
+      `الرصيد الحالي: ${fmtCurAt(currBal, invRate)}`
+    ].filter(Boolean);
+    const qrFullText = qrLines.join('\n');
+    const qrShortText = [
+      `${info.name || 'مركز عاشور'}`,
+      `رقم: ${inv.id || ''}`,
+      `تاريخ: ${dateText || nowStr()}`,
+      `الاسم: ${inv.clientName || 'زبون نقدي'}`,
+      `الأصناف: ${(inv.items || []).length}`,
+      `الصافي: ${fmtCurAt(tot, invRate)}`,
+      `المدفوع: ${fmtCurAt(paid, invRate)}`,
+      debtPaid > 0 ? `سداد دين: ${fmtCurAt(debtPaid, invRate)}` : '',
+      `الرصيد: ${fmtCurAt(currBal, invRate)}`
+    ].filter(Boolean).join('\n');
+    const qrOpts = { width: 200, margin: 2, errorCorrectionLevel: 'L' };
     qrWrap.classList.remove('hidden');
-    window.QRCode.toCanvas(qrCanvas, qrText, { width: 88, margin: 1 }, (err) => {
-      if (err) qrWrap.classList.add('hidden');
+    window.QRCode.toCanvas(qrCanvas, qrFullText, qrOpts, (err) => {
+      if (err) {
+        window.QRCode.toCanvas(qrCanvas, qrShortText, qrOpts, (err2) => {
+          if (err2) qrWrap.classList.add('hidden');
+        });
+      }
     });
   } else if (qrWrap) {
     qrWrap.classList.add('hidden');
