@@ -423,6 +423,7 @@ tailwind.config = {
     <nav class="hidden xl:flex items-center gap-1 overflow-x-auto py-1 text-sm font-semibold w-full xl:w-auto justify-start" style="scrollbar-width: none;">
       <button onclick="switchTab('pos')" id="tab-pos" class="tab-btn active bg-white/20 px-3 py-1.5 rounded-lg whitespace-nowrap"><i class="fa-solid fa-cash-register"></i> الكاشير</button>
       <button onclick="switchTab('orders')" id="tab-orders" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap relative"><i class="fa-solid fa-clipboard-list"></i> الطلبات<span id="ordersBadge" class="hidden absolute -top-1 -left-1 bg-amber-500 text-white text-[9px] rounded-full px-1.5 py-0.5 font-bold min-w-[18px] text-center">0</span></button>
+      <button onclick="switchTab('store-orders');if(window.StoreOrdersUI)window.StoreOrdersUI.render();" id="navStoreOrdersBtn" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap relative"><i class="fa-solid fa-store"></i> طلبات المتجر<span id="storeOrdersBadge" class="hidden absolute -top-1 -left-1 bg-amber-500 text-white text-[9px] rounded-full px-1.5 py-0.5 font-bold min-w-[18px] text-center">0</span></button>
       <button onclick="switchTab('invoices')" id="tab-invoices" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-file-invoice"></i> المبيعات</button>
       <button onclick="switchTab('purchases')" id="tab-purchases" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-cart-flatbed"></i> المشتريات</button>
       <button onclick="switchTab('products')" id="tab-products" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-box"></i> المنتجات</button>
@@ -634,6 +635,20 @@ tailwind.config = {
       </div>
     </div>
     <div id="ordersGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+  </div>
+
+  <!-- ================= المبيعات ================= -->
+  <div id="view-store-orders" class="tab-view hidden space-y-3">
+    <div class="bg-white dark:bg-slate-900 p-3 rounded-2xl border shadow-sm space-y-3">
+      <div class="flex flex-col md:flex-row justify-between items-center gap-3">
+        <div><h2 class="text-xl font-bold text-ashour"><i class="fa-solid fa-store text-ashour-gold"></i> طلبات المتجر</h2><p class="text-xs text-slate-500">الطلبات الواردة من تطبيق الكتالوج</p></div>
+        <div class="flex flex-wrap gap-2 w-full md:w-auto">
+          <input type="text" id="storeOrdersSearch" oninput="window.StoreOrdersUI && window.StoreOrdersUI.render()" placeholder="بحث..." class="bg-slate-50 dark:bg-slate-800 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold w-full sm:w-56">
+          <select id="storeOrdersFilter" onchange="window.StoreOrdersUI && window.StoreOrdersUI.render()" class="bg-slate-50 dark:bg-slate-800 border rounded-xl px-3 py-2 text-sm font-bold"><option value="all">كل الحالات</option><option value="new">جديد</option><option value="preparing">قيد التجهيز</option><option value="converted">تم التحويل</option><option value="cancelled">ملغي</option></select>
+        </div>
+      </div>
+    </div>
+    <div id="storeOrdersGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
   </div>
 
   <!-- ================= المبيعات ================= -->
@@ -1551,6 +1566,7 @@ tailwind.config = {
 <script src="firebase-sync.js?v=100"></script>
 <script src="db.js?v=100"></script>
 <script src="app.js?v=100"></script>
+<script src="./store-orders-sync.js" defer></script>
 <script src="updates.js?v=100"></script>
 <script src="upgrade.js?v=100"></script>
 <script src="local-sync.js?v=100"></script>
