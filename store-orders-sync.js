@@ -1,6 +1,6 @@
 /**
- * المزامنة المجانية المباشرة لطلبات المتجر (Ashour / ashour-e5e42) داخل ashour-pos
- * تعمل على خطة Firebase Spark المجانية بدون الحاجة إلى Cloud Functions
+ * المزامنة الآمنة والمجانية المباشرة لطلبات المتجر (ashour-e5e42) داخل ashour-pos
+ * تعمل على خطة Firebase Spark المجانية مع الحفاظ الكامل على قواعد أمان Firestore
  */
 (function () {
   const CATALOG_FIREBASE_CONFIG = {
@@ -16,9 +16,13 @@
   const LOCAL_STATUS_KEY = "ashour_catalog_order_statuses_v1";
   const KNOWN_IDS = new Set();
   let remoteOrders = [];
-  let listenerStarted = false;
+  let catApp = null;
+  let catAuth = null;
+  let catDb = null;
+  let unsubOrders = null;
   let initialLoadDone = false;
-  let catalogDb = null;
+  let authState = "checking"; // checking | signed_out | connected | denied | error
+  let authMessage = "";
 
   const STATUS_META = {
     new: { label: "جديد", cls: "bg-amber-100 text-amber-800 border-amber-200" },
@@ -52,14 +56,14 @@
     if (typeof ts === "number") return ts;
     if (typeof ts.toMillis === "function") return ts.toMillis();
     if (typeof ts.seconds === "number") return ts.seconds * 1000;
-    const parsed = Date.parse(String(ts));
-    return Number.isFinite(parsed) ? parsed : Date.now();
+    const p = Date.parse(String(ts));
+    return Number.isFinite(p) ? p : Date.now();
   }
 
   function normalizeRemoteDoc(doc) {
     const d = doc.data() || {};
     const statuses = loadLocalStatuses();
-    const customer = d.customer || {};
+    const c = d.customer || {};
     const rawItems = Array.isArray(d.items) ? d.items : (Array.isArray(d.cart) ? d.cart : []);
     const items = rawItems.map((i) => ({
       name: String(i.name || i.title || "منتج"),
@@ -69,7 +73,6 @@
       boxesPerCarton: Number(i.boxesPerCarton || 1),
       subtotal: Number(i.qty || i.quantity || 1) * Number(i.price || 0),
     }));
-    const computedTotal = items.reduce((acc, i) => acc + i.subtotal, 0);
     const id = String(doc.id);
     const createdAt = toMillis(d.createdAt || d.timestamp || d.date);
     return {
@@ -77,13 +80,13 @@
       orderCode: String(d.orderCode || d.code || id.slice(-4)),
       source: "catalog_app",
       storeStatus: statuses[id] || d.storeStatus || "new",
-      customerName: String(customer.name || d.customerName || d.name || "زبون المتجر"),
-      shopName: String(customer.shop || d.shopName || d.shop || ""),
-      phone: String(customer.phone || d.phone || ""),
-      address: String(customer.address || d.address || d.addr || ""),
-      notes: String(customer.notes || d.notes || ""),
+      customerName: String(c.name || d.customerName || d.name || "زبون المتجر"),
+      shopName: String(c.shop || d.shopName || d.shop || ""),
+      phone: String(c.phone || d.phone || ""),
+      address: String(c.address || d.address || d.addr || ""),
+      notes: String(c.notes || d.notes || ""),
       items,
-      total: Number(d.total || d.totalPrice || computedTotal),
+      total: Number(d.total || d.totalPrice || items.reduce((a, i) => a + i.subtotal, 0)),
       createdAt,
       dueTs: createdAt,
     };
@@ -95,24 +98,24 @@
       .filter((o) => !o.deleted && o.source === "catalog_app");
     localPos.forEach((o) => byId.set(String(o.id), o));
     remoteOrders.forEach((o) => {
-      const existing = byId.get(o.id);
-      byId.set(o.id, existing ? Object.assign({}, o, { storeStatus: existing.storeStatus || o.storeStatus }) : o);
+      const ex = byId.get(o.id);
+      byId.set(o.id, ex ? Object.assign({}, o, { storeStatus: ex.storeStatus || o.storeStatus }) : o);
     });
     return Array.from(byId.values()).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   }
 
   function setOrderStatus(id, nextStatus) {
     saveLocalStatus(id, nextStatus);
-    const targetRemote = remoteOrders.find((o) => String(o.id) === String(id));
-    if (targetRemote) targetRemote.storeStatus = nextStatus;
+    const r = remoteOrders.find((o) => String(o.id) === String(id));
+    if (r) r.storeStatus = nextStatus;
     if (window.state && Array.isArray(window.state.orders)) {
-      const targetLocal = window.state.orders.find((o) => String(o.id) === String(id));
-      if (targetLocal) {
-        targetLocal.storeStatus = nextStatus;
-        targetLocal.status = nextStatus === "converted" || nextStatus === "cancelled" ? nextStatus : "pending";
-        targetLocal.updatedAt = Date.now();
+      const l = window.state.orders.find((o) => String(o.id) === String(id));
+      if (l) {
+        l.storeStatus = nextStatus;
+        l.status = nextStatus === "converted" || nextStatus === "cancelled" ? nextStatus : "pending";
+        l.updatedAt = Date.now();
         if (typeof window.saveState === "function") window.saveState();
-        if (typeof window.syncCollectionDoc === "function") window.syncCollectionDoc("orders", targetLocal);
+        if (typeof window.syncCollectionDoc === "function") window.syncCollectionDoc("orders", l);
       }
     }
     if (typeof window.updateOrdersBadge === "function") window.updateOrdersBadge();
@@ -123,8 +126,7 @@
     const order = getMergedOrders().find((o) => String(o.id) === String(id));
     if (!order) return;
     if (window.state && Array.isArray(window.state.orders)) {
-      const exists = window.state.orders.find((o) => String(o.id) === String(id));
-      if (!exists) {
+      if (!window.state.orders.find((o) => String(o.id) === String(id))) {
         const posOrder = Object.assign({}, order, { status: "pending", storeStatus: "converted", updatedAt: Date.now(), deleted: false });
         window.state.orders.push(posOrder);
         if (typeof window.saveState === "function") window.saveState();
@@ -132,14 +134,69 @@
       }
     }
     setOrderStatus(id, "converted");
-    if (typeof window.loadOrderToPOS === "function") {
-      window.loadOrderToPOS(id);
-    } else if (window.Swal) {
-      window.Swal.fire("تم التحويل", "أُضيف الطلب إلى قائمة الطلبات في الكاشير.", "success");
+    if (typeof window.loadOrderToPOS === "function") window.loadOrderToPOS(id);
+  }
+
+  function signInCatalogAdmin() {
+    if (!catAuth || typeof window.firebase === "undefined") return;
+    const provider = new window.firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    catAuth.signInWithPopup(provider).catch((err) => {
+      authState = "error";
+      authMessage = err && err.message ? err.message : "تعذّر تسجيل الدخول";
+      render();
+    });
+  }
+
+  function signOutCatalogAdmin() {
+    if (unsubOrders) { unsubOrders(); unsubOrders = null; }
+    remoteOrders = [];
+    if (catAuth) catAuth.signOut().catch(() => {});
+  }
+
+  function attachOrdersListener() {
+    if (!catDb) return;
+    if (unsubOrders) unsubOrders();
+    unsubOrders = catDb.collection("orders").onSnapshot(
+      (snapshot) => {
+        authState = "connected";
+        authMessage = "";
+        remoteOrders = snapshot.docs.map(normalizeRemoteDoc);
+        render();
+        initialLoadDone = true;
+      },
+      (err) => {
+        authState = err && err.code === "permission-denied" ? "denied" : "error";
+        authMessage = authState === "denied"
+          ? "هذا الحساب ليس أدمن في مشروع Ashour. سجّل الدخول بحساب الأدمن الصحيح."
+          : (err && err.message ? err.message : "تعذّر جلب الطلبات");
+        render();
+      }
+    );
+  }
+
+  function renderAuthBanner() {
+    const view = document.getElementById("view-store-orders");
+    if (!view) return;
+    let banner = document.getElementById("storeOrdersAuthBanner");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "storeOrdersAuthBanner";
+      view.insertBefore(banner, view.children[1] || null);
+    }
+    if (authState === "connected") {
+      banner.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200"><span><i class="fa-solid fa-circle-check ml-1"></i> مزامنة المتجر متصلة وآمنة (${esc(catAuth?.currentUser?.email || "")})</span><button onclick="window.StoreOrdersUI.signOutCatalogAdmin()" class="underline font-semibold">تغيير الحساب</button></div>`;
+    } else if (authState === "denied" || authState === "error") {
+      banner.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl px-4 py-3 text-xs text-rose-800 dark:text-rose-200"><span><i class="fa-solid fa-shield-halved ml-1"></i> ${esc(authMessage)}</span><button onclick="window.StoreOrdersUI.signInCatalogAdmin()" class="bg-[#0F5C4E] text-white font-bold px-3 py-1.5 rounded-lg">تسجيل دخول بحساب الأدمن</button></div>`;
+    } else if (authState === "signed_out") {
+      banner.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-4 py-3 text-sm text-amber-900 dark:text-amber-100"><span><i class="fa-solid fa-lock ml-1"></i> لحماية بيانات الزبائن، فعّل مزامنة طلبات المتجر مرة واحدة بحساب الأدمن.</span><button onclick="window.StoreOrdersUI.signInCatalogAdmin()" class="bg-[#0F5C4E] hover:bg-[#0A3F35] text-white text-xs font-bold px-4 py-2 rounded-xl"><i class="fa-brands fa-google ml-1"></i> تفعيل المزامنة الآمنة</button></div>`;
+    } else {
+      banner.innerHTML = "";
     }
   }
 
   function render() {
+    renderAuthBanner();
     const orders = getMergedOrders();
     const badge = document.getElementById("storeOrdersBadge");
     if (badge) {
@@ -154,7 +211,6 @@
       }
     }
     orders.forEach((o) => KNOWN_IDS.add(o.id));
-    if (orders.length > 0 || listenerStarted) initialLoadDone = true;
 
     const grid = document.getElementById("storeOrdersGrid");
     if (!grid) return;
@@ -180,32 +236,38 @@
     }).join("");
   }
 
-  function startCatalogListener() {
-    if (listenerStarted || typeof window.firebase === "undefined") return;
+  function initCatalogApp() {
+    if (catApp || typeof window.firebase === "undefined") return;
     try {
       const apps = window.firebase.apps || [];
-      const catApp = apps.find((a) => a && a.name === "ashourCatalog") ||
+      catApp = apps.find((a) => a && a.name === "ashourCatalog") ||
         window.firebase.initializeApp(CATALOG_FIREBASE_CONFIG, "ashourCatalog");
-      catalogDb = catApp.firestore();
-      listenerStarted = true;
-      catalogDb.collection("orders").onSnapshot(
-        (snapshot) => {
-          remoteOrders = snapshot.docs.map(normalizeRemoteDoc);
+      catDb = catApp.firestore();
+      catAuth = catApp.auth();
+      catAuth.onAuthStateChanged((user) => {
+        if (user) {
+          attachOrdersListener();
+        } else {
+          if (unsubOrders) { unsubOrders(); unsubOrders = null; }
+          authState = "signed_out";
           render();
-        },
-        (err) => { console.warn("Catalog orders sync error:", err); }
-      );
-    } catch (e) { console.warn("Failed to initialize catalog listener:", e); }
+        }
+      });
+    } catch (e) {
+      authState = "error";
+      authMessage = e && e.message ? e.message : "خطأ في التهيئة";
+      render();
+    }
   }
 
-  window.StoreOrdersUI = { render, setOrderStatus, convertToPos, startCatalogListener };
+  window.StoreOrdersUI = { render, setOrderStatus, convertToPos, signInCatalogAdmin, signOutCatalogAdmin };
   if (typeof window.renderOrders === "function") {
     const orig = window.renderOrders;
     window.renderOrders = function () { const r = orig.apply(this, arguments); render(); return r; };
   }
   document.addEventListener("DOMContentLoaded", function () {
     render();
-    startCatalogListener();
-    setTimeout(startCatalogListener, 2500);
+    initCatalogApp();
+    setTimeout(initCatalogApp, 2000);
   });
 })();
