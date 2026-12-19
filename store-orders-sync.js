@@ -198,12 +198,12 @@
   function render() {
     renderAuthBanner();
     const orders = getMergedOrders();
-    const badge = document.getElementById("storeOrdersBadge");
+    ["storeOrdersBadge", "storeOrdersBadgeMobile"].forEach((id) => { const badge = document.getElementById(id);
     if (badge) {
       const c = orders.filter((o) => (o.storeStatus || "new") === "new").length;
       badge.textContent = String(c);
       badge.classList.toggle("hidden", c === 0);
-    }
+    }});
     if (initialLoadDone) {
       const incoming = orders.filter((o) => !KNOWN_IDS.has(o.id) && (o.storeStatus || "new") === "new");
       if (incoming.length && window.Swal) {
