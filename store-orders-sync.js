@@ -1,6 +1,6 @@
 /**
- * المزامنة الآمنة والمجانية المباشرة لطلبات المتجر (ashour-e5e42) داخل ashour-pos
- * تعمل على خطة Firebase Spark المجانية مع الحفاظ الكامل على قواعد أمان Firestore
+ * عرض طلبات متجر Ashour (ashour-e5e42) لحظياً داخل ashour-pos
+ * يقرأ البنية الحقيقية لحقول Firestore: userName, shopName, phone, address, notes, orderCode, createdAt, items{product: {flavor: qty}}
  */
 (function () {
   const CATALOG_FIREBASE_CONFIG = {
@@ -21,13 +21,13 @@
   let catDb = null;
   let unsubOrders = null;
   let initialLoadDone = false;
-  let authState = "checking"; // checking | signed_out | connected | denied | error
+  let authState = "checking";
   let authMessage = "";
 
   const STATUS_META = {
     new: { label: "جديد", cls: "bg-amber-100 text-amber-800 border-amber-200" },
     preparing: { label: "قيد التجهيز", cls: "bg-blue-100 text-blue-800 border-blue-200" },
-    converted: { label: "تم التحويل", cls: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+    done: { label: "تمت الإضافة", cls: "bg-emerald-100 text-emerald-800 border-emerald-200" },
     cancelled: { label: "ملغي", cls: "bg-rose-100 text-rose-800 border-rose-200" },
   };
 
@@ -50,7 +50,6 @@
   function esc(s) {
     return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
-  function fmt(n) { return Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 }); }
   function toMillis(ts) {
     if (!ts) return Date.now();
     if (typeof ts === "number") return ts;
@@ -59,82 +58,111 @@
     const p = Date.parse(String(ts));
     return Number.isFinite(p) ? p : Date.now();
   }
+  function formatDateAr(ms) {
+    try {
+      return new Date(ms).toLocaleString("ar-SY", {
+        year: "numeric", month: "numeric", day: "numeric",
+        hour: "2-digit", minute: "2-digit"
+      });
+    } catch (_) {
+      return "";
+    }
+  }
+
+  /**
+   * يحوّل حقل items من كائن Ashour المتداخل { "المنتج": { "النكهة": qty } }
+   * أو من مصفوفة (في حال جاء من تطبيق Kotlin) إلى قائمة موحدة للعرض
+   */
+  function parseItems(rawItems) {
+    const list = [];
+    if (Array.isArray(rawItems)) {
+      rawItems.forEach((i) => {
+        if (!i) return;
+        const qty = Number(i.qty || i.quantity || 1);
+        if (qty > 0) {
+          list.push({
+            name: String(i.name || i.title || "منتج"),
+            flavor: String(i.flavor || i.selectedFlavor || ""),
+            qty,
+            price: Number(i.price || 0),
+          });
+        }
+      });
+    } else if (rawItems && typeof rawItems === "object") {
+      Object.keys(rawItems).forEach((productName) => {
+        const val = rawItems[productName];
+        if (typeof val === "number" || typeof val === "string") {
+          const qty = Number(val);
+          if (Number.isFinite(qty) && qty > 0) {
+            list.push({ name: productName, flavor: "", qty, price: 0 });
+          }
+        } else if (val && typeof val === "object") {
+          Object.keys(val).forEach((flavorName) => {
+            const qty = Number(val[flavorName]);
+            if (Number.isFinite(qty) && qty > 0) {
+              const cleanFlavor = flavorName === "افتراضي" || flavorName === "default" ? "" : flavorName;
+              list.push({ name: productName, flavor: cleanFlavor, qty, price: 0 });
+            }
+          });
+        }
+      });
+    }
+    return list;
+  }
 
   function normalizeRemoteDoc(doc) {
     const d = doc.data() || {};
     const statuses = loadLocalStatuses();
-    const c = d.customer || {};
-    const rawItems = Array.isArray(d.items) ? d.items : (Array.isArray(d.cart) ? d.cart : []);
-    const items = rawItems.map((i) => ({
-      name: String(i.name || i.title || "منتج"),
-      flavor: String(i.flavor || i.selectedFlavor || ""),
-      qty: Number(i.qty || i.quantity || 1),
-      price: Number(i.price || 0),
-      boxesPerCarton: Number(i.boxesPerCarton || 1),
-      subtotal: Number(i.qty || i.quantity || 1) * Number(i.price || 0),
-    }));
     const id = String(doc.id);
     const createdAt = toMillis(d.createdAt || d.timestamp || d.date);
+    const items = parseItems(d.items || d.cart);
+    const totalQty = items.reduce((sum, i) => sum + Number(i.qty || 0), 0);
+    const savedStatus = statuses[id];
+    const mappedRemote = d.status === "تم" || d.status === "مكتمل" ? "done"
+      : d.status === "قيد التجهيز" ? "preparing"
+      : d.status === "ملغي" ? "cancelled" : "new";
+    const statusKey = savedStatus === "converted" ? "done" : (savedStatus || mappedRemote || "new");
+
     return {
       id,
       orderCode: String(d.orderCode || d.code || id.slice(-4)),
-      source: "catalog_app",
-      storeStatus: statuses[id] || d.storeStatus || "new",
-      customerName: String(c.name || d.customerName || d.name || "زبون المتجر"),
-      shopName: String(c.shop || d.shopName || d.shop || ""),
-      phone: String(c.phone || d.phone || ""),
-      address: String(c.address || d.address || d.addr || ""),
-      notes: String(c.notes || d.notes || ""),
+      storeStatus: statusKey,
+      customerName: String(d.userName || (d.customer && d.customer.name) || d.customerName || d.name || "زبون المتجر"),
+      shopName: String(d.shopName || (d.customer && d.customer.shop) || d.shop || ""),
+      phone: String(d.phone || (d.customer && d.customer.phone) || ""),
+      address: String(d.address || (d.customer && d.customer.address) || d.addr || ""),
+      notes: String(d.notes || (d.customer && d.customer.notes) || ""),
+      paymentMethod: String(d.paymentMethod || ""),
       items,
-      total: Number(d.total || d.totalPrice || items.reduce((a, i) => a + i.subtotal, 0)),
+      totalQty,
       createdAt,
-      dueTs: createdAt,
     };
-  }
-
-  function getMergedOrders() {
-    const byId = new Map();
-    const localPos = (window.state && Array.isArray(window.state.orders) ? window.state.orders : [])
-      .filter((o) => !o.deleted && o.source === "catalog_app");
-    localPos.forEach((o) => byId.set(String(o.id), o));
-    remoteOrders.forEach((o) => {
-      const ex = byId.get(o.id);
-      byId.set(o.id, ex ? Object.assign({}, o, { storeStatus: ex.storeStatus || o.storeStatus }) : o);
-    });
-    return Array.from(byId.values()).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   }
 
   function setOrderStatus(id, nextStatus) {
     saveLocalStatus(id, nextStatus);
     const r = remoteOrders.find((o) => String(o.id) === String(id));
     if (r) r.storeStatus = nextStatus;
-    if (window.state && Array.isArray(window.state.orders)) {
-      const l = window.state.orders.find((o) => String(o.id) === String(id));
-      if (l) {
-        l.storeStatus = nextStatus;
-        l.status = nextStatus === "converted" || nextStatus === "cancelled" ? nextStatus : "pending";
-        l.updatedAt = Date.now();
-        if (typeof window.saveState === "function") window.saveState();
-        if (typeof window.syncCollectionDoc === "function") window.syncCollectionDoc("orders", l);
-      }
-    }
-    if (typeof window.updateOrdersBadge === "function") window.updateOrdersBadge();
     render();
   }
 
-  function convertToPos(id) {
-    const order = getMergedOrders().find((o) => String(o.id) === String(id));
-    if (!order) return;
-    if (window.state && Array.isArray(window.state.orders)) {
-      if (!window.state.orders.find((o) => String(o.id) === String(id))) {
-        const posOrder = Object.assign({}, order, { status: "pending", storeStatus: "converted", updatedAt: Date.now(), deleted: false });
-        window.state.orders.push(posOrder);
-        if (typeof window.saveState === "function") window.saveState();
-        if (typeof window.syncCollectionDoc === "function") window.syncCollectionDoc("orders", posOrder);
-      }
+  function copyOrderItems(id) {
+    const o = remoteOrders.find((x) => String(x.id) === String(id));
+    if (!o) return;
+    const lines = [
+      `طلب #${o.orderCode} - ${o.customerName}${o.shopName ? " (" + o.shopName + ")" : ""}`,
+      ...o.items.map((i) => `- ${i.name}${i.flavor ? " (" + i.flavor + ")" : ""} × ${i.qty}`),
+      `إجمالي العدد: ${o.totalQty}`,
+    ];
+    if (o.notes) lines.push(`ملاحظة: ${o.notes}`);
+    const text = lines.join("\n");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        if (window.Swal) {
+          window.Swal.fire({ toast: true, position: "top-start", icon: "success", title: "تم نسخ تفاصيل الطلب", showConfirmButton: false, timer: 2000 });
+        }
+      }).catch(() => {});
     }
-    setOrderStatus(id, "converted");
-    if (typeof window.loadOrderToPOS === "function") window.loadOrderToPOS(id);
   }
 
   function signInCatalogAdmin() {
@@ -161,7 +189,9 @@
       (snapshot) => {
         authState = "connected";
         authMessage = "";
-        remoteOrders = snapshot.docs.map(normalizeRemoteDoc);
+        remoteOrders = snapshot.docs
+          .map(normalizeRemoteDoc)
+          .sort((a, b) => b.createdAt - a.createdAt);
         render();
         initialLoadDone = true;
       },
@@ -197,42 +227,104 @@
 
   function render() {
     renderAuthBanner();
-    const orders = getMergedOrders();
-    ["storeOrdersBadge", "storeOrdersBadgeMobile"].forEach((id) => { const badge = document.getElementById(id);
-    if (badge) {
-      const c = orders.filter((o) => (o.storeStatus || "new") === "new").length;
-      badge.textContent = String(c);
-      badge.classList.toggle("hidden", c === 0);
-    }});
+    const newCount = remoteOrders.filter((o) => o.storeStatus === "new").length;
+    ["storeOrdersBadge", "storeOrdersBadgeMobile"].forEach((bid) => {
+      const badge = document.getElementById(bid);
+      if (!badge) return;
+      badge.textContent = String(newCount);
+      badge.classList.toggle("hidden", newCount === 0);
+    });
+
     if (initialLoadDone) {
-      const incoming = orders.filter((o) => !KNOWN_IDS.has(o.id) && (o.storeStatus || "new") === "new");
+      const incoming = remoteOrders.filter((o) => !KNOWN_IDS.has(o.id) && o.storeStatus === "new");
       if (incoming.length && window.Swal) {
-        window.Swal.fire({ toast: true, position: "top-start", icon: "info", title: "وصل طلب جديد من المتجر (#" + (incoming[0].orderCode || "") + ")", showConfirmButton: false, timer: 4500 });
+        window.Swal.fire({ toast: true, position: "top-start", icon: "info", title: "وصل طلب جديد من المتجر (#" + incoming[0].orderCode + ")", showConfirmButton: false, timer: 4500 });
       }
     }
-    orders.forEach((o) => KNOWN_IDS.add(o.id));
+    remoteOrders.forEach((o) => KNOWN_IDS.add(o.id));
 
     const grid = document.getElementById("storeOrdersGrid");
     if (!grid) return;
-    const filter = (document.getElementById("storeOrdersFilter")?.value || "all").toLowerCase();
+    const rawFilter = (document.getElementById("storeOrdersFilter")?.value || "all").toLowerCase();
+    const filter = rawFilter === "converted" ? "done" : rawFilter;
     const q = normAr(document.getElementById("storeOrdersSearch")?.value || "");
-    const list = orders.filter((o) => {
-      const st = (o.storeStatus || "new").toLowerCase();
-      if (filter !== "all" && st !== filter) return false;
-      return !q || normAr(`${o.orderCode || ""} ${o.customerName || ""} ${o.shopName || ""} ${o.phone || ""} ${o.address || ""}`).includes(q);
+
+    const list = remoteOrders.filter((o) => {
+      if (filter !== "all" && o.storeStatus !== filter) return false;
+      if (!q) return true;
+      const itemsText = o.items.map((i) => `${i.name} ${i.flavor}`).join(" ");
+      return normAr(`${o.orderCode} ${o.customerName} ${o.shopName} ${o.phone} ${o.address} ${itemsText}`).includes(q);
     });
+
     if (!list.length) {
       grid.innerHTML = '<div class="col-span-full text-center py-12 bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-slate-500"><i class="fa-solid fa-box-open text-3xl mb-2 text-[#0F5C4E]/60"></i><p class="font-semibold">لا توجد طلبات متجر مطابقة حالياً</p></div>';
       return;
     }
+
     grid.innerHTML = list.map((o) => {
-      const m = STATUS_META[o.storeStatus || "new"] || STATUS_META.new;
-      const items = (Array.isArray(o.items) ? o.items : []).map((i) =>
-        `<li class="flex justify-between text-xs py-1 border-b border-slate-100 dark:border-slate-800 last:border-0"><span>${esc(i.name)}${i.flavor ? ` <span class="text-slate-400">(${esc(i.flavor)})</span>` : ""}</span><span class="font-semibold">${Number(i.qty || 1)} × ${fmt(i.price)}</span></li>`
-      ).join("");
+      const m = STATUS_META[o.storeStatus] || STATUS_META.new;
+      const itemsHtml = o.items.length
+        ? o.items.map((i) => `
+          <li class="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-slate-200/70 dark:border-slate-700/70 last:border-0">
+            <span class="font-semibold text-slate-800 dark:text-slate-100">
+              ${esc(i.name)}
+              ${i.flavor ? `<span class="text-[#0F5C4E] dark:text-[#D4AF37] font-normal"> — ${esc(i.flavor)}</span>` : ""}
+            </span>
+            <span class="shrink-0 bg-[#0F5C4E]/10 text-[#0F5C4E] dark:bg-emerald-900/50 dark:text-emerald-200 font-bold px-2 py-0.5 rounded-lg">
+              × ${Number(i.qty || 1)}
+            </span>
+          </li>`).join("")
+        : '<li class="text-xs text-slate-400 py-1 text-center">لا توجد أصناف مسجلة</li>';
+
       const waPhone = String(o.phone || "").replace(/\D/g, "");
-      const waLink = waPhone ? `https://wa.me/${waPhone}?text=${encodeURIComponent(`مرحباً ${o.customerName || ""}، تم استلام طلبكم رقم #${o.orderCode || ""} من مركز عاشور للتجارة.`)}` : "";
-      return `<article class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700 p-4 shadow-sm flex flex-col justify-between gap-3"><div class="space-y-2"><div class="flex items-center justify-between gap-2"><span class="font-bold text-sm text-[#0F5C4E] dark:text-emerald-300">طلب #${esc(o.orderCode || o.id)}</span><span class="text-[11px] px-2 py-0.5 rounded-full border font-semibold ${m.cls}">${m.label}</span></div><div class="text-xs text-slate-600 dark:text-slate-300 space-y-1"><p><strong>الزبون:</strong> ${esc(o.customerName || "—")}</p>${o.shopName ? `<p><strong>المحل:</strong> ${esc(o.shopName)}</p>` : ""}${o.phone ? `<p><strong>الهاتف:</strong> ${esc(o.phone)}</p>` : ""}${o.address ? `<p><strong>العنوان:</strong> ${esc(o.address)}</p>` : ""}${o.notes ? `<p class="text-amber-700 dark:text-amber-300"><strong>ملاحظة:</strong> ${esc(o.notes)}</p>` : ""}</div><ul class="bg-slate-50 dark:bg-slate-800/60 rounded-xl p-2.5 max-h-40 overflow-y-auto">${items}</ul></div><div class="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800"><div class="flex justify-between font-bold text-sm"><span class="text-slate-500">الإجمالي:</span><span class="text-[#0F5C4E] dark:text-[#D4AF37]">${fmt(o.total)}</span></div><div class="flex flex-wrap gap-2"><button onclick="window.StoreOrdersUI.convertToPos('${esc(o.id)}')" class="flex-1 bg-[#0F5C4E] hover:bg-[#0A3F35] text-white text-xs font-bold py-2 px-3 rounded-xl transition"><i class="fa-solid fa-cash-register ml-1"></i> تحويل إلى الكاشير</button><button onclick="window.StoreOrdersUI.setOrderStatus('${esc(o.id)}','preparing')" class="bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold py-2 px-2.5 rounded-xl transition" title="تجهيز"><i class="fa-solid fa-clock"></i></button>${waLink ? `<a href="${waLink}" target="_blank" rel="noopener" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold py-2 px-2.5 rounded-xl transition" title="واتساب"><i class="fa-brands fa-whatsapp"></i></a>` : ""}<button onclick="window.StoreOrdersUI.setOrderStatus('${esc(o.id)}','cancelled')" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold py-2 px-2.5 rounded-xl transition" title="إلغاء"><i class="fa-solid fa-xmark"></i></button></div></div></article>`;
+      const waLink = waPhone ? `https://wa.me/${waPhone}?text=${encodeURIComponent(`مرحباً ${o.customerName || ""}، تم استلام طلبكم رقم #${o.orderCode} من مركز عاشور للتجارة.`)}` : "";
+
+      return `
+      <article class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700 p-4 shadow-sm flex flex-col justify-between gap-3">
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <span class="font-bold text-sm text-[#0F5C4E] dark:text-emerald-300">طلب #${esc(o.orderCode)}</span>
+              <p class="text-[10px] text-slate-400">${esc(formatDateAr(o.createdAt))}</p>
+            </div>
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full border font-semibold ${m.cls}">${m.label}</span>
+          </div>
+
+          <div class="text-xs text-slate-600 dark:text-slate-300 space-y-1 bg-slate-50/70 dark:bg-slate-800/40 rounded-xl p-2.5">
+            <p><strong>الزبون:</strong> ${esc(o.customerName)}</p>
+            ${o.shopName ? `<p><strong>المحل:</strong> ${esc(o.shopName)}</p>` : ""}
+            ${o.phone ? `<p><strong>الهاتف:</strong> <a href="tel:${esc(o.phone)}" class="underline">${esc(o.phone)}</a></p>` : ""}
+            ${o.address ? `<p><strong>العنوان:</strong> ${esc(o.address)}</p>` : ""}
+            ${o.notes ? `<p class="text-amber-700 dark:text-amber-300 font-semibold"><strong>ملاحظة:</strong> ${esc(o.notes)}</p>` : ""}
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between text-[11px] font-bold text-slate-500 mb-1">
+              <span>الأصناف المطلوبة (${o.items.length})</span>
+              <span class="text-[#0F5C4E] dark:text-[#D4AF37]">إجمالي العدد: ${o.totalQty}</span>
+            </div>
+            <ul class="bg-slate-50 dark:bg-slate-800/60 rounded-xl px-3 py-1.5 max-h-56 overflow-y-auto">
+              ${itemsHtml}
+            </ul>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <button onclick="window.StoreOrdersUI.setOrderStatus('${esc(o.id)}','done')" class="flex-1 bg-[#0F5C4E] hover:bg-[#0A3F35] text-white text-xs font-bold py-2 px-3 rounded-xl transition">
+            <i class="fa-solid fa-check ml-1"></i> تمت الإضافة
+          </button>
+          <button onclick="window.StoreOrdersUI.copyOrderItems('${esc(o.id)}')" class="bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold py-2 px-2.5 rounded-xl transition" title="نسخ الأصناف">
+            <i class="fa-regular fa-copy"></i>
+          </button>
+          <button onclick="window.StoreOrdersUI.setOrderStatus('${esc(o.id)}','preparing')" class="bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold py-2 px-2.5 rounded-xl transition" title="قيد التجهيز">
+            <i class="fa-solid fa-clock"></i>
+          </button>
+          ${waLink ? `<a href="${waLink}" target="_blank" rel="noopener" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold py-2 px-2.5 rounded-xl transition" title="واتساب"><i class="fa-brands fa-whatsapp"></i></a>` : ""}
+          <button onclick="window.StoreOrdersUI.setOrderStatus('${esc(o.id)}','cancelled')" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold py-2 px-2.5 rounded-xl transition" title="إلغاء">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+      </article>`;
     }).join("");
   }
 
@@ -245,9 +337,8 @@
       catDb = catApp.firestore();
       catAuth = catApp.auth();
       catAuth.onAuthStateChanged((user) => {
-        if (user) {
-          attachOrdersListener();
-        } else {
+        if (user) attachOrdersListener();
+        else {
           if (unsubOrders) { unsubOrders(); unsubOrders = null; }
           authState = "signed_out";
           render();
@@ -260,11 +351,7 @@
     }
   }
 
-  window.StoreOrdersUI = { render, setOrderStatus, convertToPos, signInCatalogAdmin, signOutCatalogAdmin };
-  if (typeof window.renderOrders === "function") {
-    const orig = window.renderOrders;
-    window.renderOrders = function () { const r = orig.apply(this, arguments); render(); return r; };
-  }
+  window.StoreOrdersUI = { render, setOrderStatus, copyOrderItems, signInCatalogAdmin, signOutCatalogAdmin };
   document.addEventListener("DOMContentLoaded", function () {
     render();
     initCatalogApp();
