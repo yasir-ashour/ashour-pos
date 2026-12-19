@@ -453,6 +453,7 @@ tailwind.config = {
   <div class="flex-1 overflow-y-auto space-y-1">
     <button onclick="switchTab('pos');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-cash-register w-5 text-center"></i> الكاشير</button>
     <button onclick="switchTab('orders');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-clipboard-list w-5 text-center"></i> الطلبات</button>
+    <button onclick="switchTab('store-orders');if(window.StoreOrdersUI)window.StoreOrdersUI.render();closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-store w-5 text-center"></i> طلبات المتجر<span id="storeOrdersBadgeMobile" class="hidden mr-auto bg-amber-500 text-white text-[10px] rounded-full px-1.5 py-0.5 font-bold min-w-[18px] text-center">0</span></button>
     <button onclick="switchTab('invoices');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-file-invoice w-5 text-center"></i> المبيعات</button>
     <button onclick="switchTab('purchases');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-cart-flatbed w-5 text-center"></i> المشتريات</button>
     <button onclick="switchTab('products');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-box w-5 text-center"></i> المنتجات</button>
@@ -1562,14 +1563,14 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=103"></script>
-<script src="firebase-sync.js?v=103"></script>
-<script src="db.js?v=103"></script>
-<script src="app.js?v=103"></script>
-<script src="./store-orders-sync.js" defer></script>
-<script src="updates.js?v=103"></script>
-<script src="upgrade.js?v=103"></script>
-<script src="local-sync.js?v=103"></script>
+<script src="auth-login.js?v=104"></script>
+<script src="firebase-sync.js?v=104"></script>
+<script src="db.js?v=104"></script>
+<script src="app.js?v=104"></script>
+<script src="./store-orders-sync.js?v=104" defer></script>
+<script src="updates.js?v=104"></script>
+<script src="upgrade.js?v=104"></script>
+<script src="local-sync.js?v=104"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
