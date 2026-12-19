@@ -1,6 +1,6 @@
-/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (v100) */
-const CACHE_NAME = 'ashour-pos-v100';
-const V = '?v=100';
+/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (v101) */
+const CACHE_NAME = 'ashour-pos-v101';
+const V = '?v=101';
 const FB = 'https://www.gstatic.com/firebasejs/8.10.1/firebase-';
 
 const ASSETS = [
@@ -8,6 +8,7 @@ const ASSETS = [
   './tailwind.js', './sweetalert2.js', './fontawesome.css',
   './auth-login.js' + V,
   './firebase-sync.js' + V, './db.js' + V, './app.js' + V, './updates.js' + V, './upgrade.js' + V, './local-sync.js' + V,
+  './store-orders-sync.js',
   './vendor/html5-qrcode.min.js',
   './vendor/html2canvas.min.js',
   './vendor/qrcode.min.js',
