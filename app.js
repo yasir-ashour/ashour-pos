@@ -1,4 +1,3 @@
-
 /* ==========================================================================
    app.js — مركز عاشور — الجزء 1/2
    ========================================================================== */
@@ -2936,7 +2935,10 @@ function renderClientLedger(clientId) {
         <td class="p-2.5"><span class="bg-slate-100 px-2 py-0.5 rounded-md text-xs">${esc(p.method || 'نقدي')}</span></td>
         <td class="p-2.5 font-bold text-slate-700">${remAfter}</td>
         <td class="p-2.5 text-xs text-slate-600">${esc(p.notes || '-')}</td>
-        <td class="p-2.5 text-center"><button type="button" onclick="deletePayment('${esc(p.id)}')" class="bg-rose-50 text-rose-600 hover:bg-rose-100 px-2.5 py-1 rounded-lg text-xs font-bold"><i class="fa-solid fa-trash"></i></button></td>
+        <td class="p-2.5 text-center whitespace-nowrap">
+          <button type="button" onclick="reprintClientPaymentReceipt('${esc(p.id)}')" class="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-2.5 py-1 rounded-lg text-xs font-bold ml-1" title="طباعة وصل تسديد"><i class="fa-solid fa-print"></i> وصل</button>
+          <button type="button" onclick="deletePayment('${esc(p.id)}')" class="bg-rose-50 text-rose-600 hover:bg-rose-100 px-2.5 py-1 rounded-lg text-xs font-bold" title="أرشفة الدفعة"><i class="fa-solid fa-trash"></i></button>
+        </td>
       </tr>`;
     }).join('') || `<tr><td colspan="6" class="p-6 text-center text-slate-400">لا توجد دفعات مسجلة</td></tr>`;
   }
@@ -2976,7 +2978,7 @@ function renderClientLedger(clientId) {
     const action = isInvoice
       ? `<button type="button" onclick="returnInvoiceToCart('${esc(r.invoiceId)}')" class="bg-amber-100 text-amber-700 hover:bg-amber-200 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="تعديل هذه الفاتورة"><i class="fa-solid fa-pen-to-square"></i></button>`
       : (r.canDelete
-        ? `<button type="button" onclick="deletePayment('${esc(r.payId)}')" class="bg-rose-50 text-rose-600 hover:bg-rose-100 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="أرشفة الدفعة"><i class="fa-solid fa-trash"></i></button>`
+        ? `<div class="flex items-center gap-1.5"><button type="button" onclick="reprintClientPaymentReceipt('${esc(r.payId)}')" class="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="طباعة وصل تسديد"><i class="fa-solid fa-print"></i> وصل</button><button type="button" onclick="deletePayment('${esc(r.payId)}')" class="bg-rose-50 text-rose-600 hover:bg-rose-100 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="أرشفة الدفعة"><i class="fa-solid fa-trash"></i></button></div>`
         : '<span class="w-10"></span>');
     return `<tr class="border-b border-slate-100 hover:bg-slate-50">
       <td colspan="5" class="p-0">
@@ -3114,6 +3116,19 @@ async function recordDebtPayment() {
   if (!ok) { shiftAllocations(allocs, -1); state.payments.pop(); return; }
   $('payDebtAmount').value = '';
   renderClientLedger(clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); playSound('success'); toast('تم تسجيل التسديد');
+  showPaymentReceiptModal({
+    kind: 'client',
+    id: p.id,
+    date: p.date,
+    partyName: c ? c.name : '',
+    partyPhone: c ? (c.phone || '') : '',
+    method: p.method || 'نقدي',
+    prevBalance: curDebt,
+    paidAmount: amt,
+    remBalance: balAfter,
+    notes: p.notes || '',
+    exchangeRate: p.exchangeRate || getRate()
+  });
 }
 window.recordDebtPayment = recordDebtPayment;
 function deletePayment(payId) {
@@ -3371,78 +3386,501 @@ function openCompanyModal(compId = null) {
   openModal('companyModal');
 }
 window.openCompanyModal = openCompanyModal;
+function calcCompanyProductMetrics(p) {
+  const boxPrice = Math.max(0, toNum(p?.boxPrice));
+  const piecesPerBox = Math.max(1, parseInt(p?.piecesPerBox, 10) || 1);
+  const discountPct = Math.min(99.99, Math.max(0, toNum(p?.discountPct)));
+  const bonusBuy = Math.max(0, toNum(p?.bonusBuy));
+  const bonusFree = Math.max(0, toNum(p?.bonusFree));
+  const afterDiscount = boxPrice * (1 - discountPct / 100);
+  const hasBonus = bonusBuy > 0 && bonusFree > 0;
+  const afterBonus = hasBonus ? afterDiscount * (bonusBuy / (bonusBuy + bonusFree)) : afterDiscount;
+  const netPiecePrice = afterBonus / piecesPerBox;
+  return {
+    boxPrice: roundMoney(boxPrice),
+    piecesPerBox,
+    discountPct,
+    bonusBuy,
+    bonusFree,
+    hasBonus,
+    afterDiscount: roundMoney(afterDiscount),
+    afterBonus: roundMoney(afterBonus),
+    netPiecePrice: roundMoney(netPiecePrice)
+  };
+}
+
+function fmtUsdVal(sypAmount, rate) {
+  const r = toNum(rate) > 0 ? toNum(rate) : getRate();
+  if (!(r > 0)) return '$0.00';
+  return '$' + (toNum(sypAmount) / r).toFixed(2);
+}
+
+function fmtSypVal(sypAmount) {
+  const n = roundMoney(toNum(sypAmount));
+  return n.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ل.س.ج';
+}
+
+function setCompanyProductCurrency(cur) {
+  const c = cur === 'USD' ? 'USD' : 'SYP';
+  if ($('cpInputCurrency')) $('cpInputCurrency').value = c;
+  const btnS = $('cpCurBtnSYP'), btnU = $('cpCurBtnUSD');
+  if (btnS && btnU) {
+    if (c === 'USD') {
+      btnU.className = 'py-2 rounded-xl text-xs font-extrabold border-2 border-ashour bg-ashour text-white transition';
+      btnS.className = 'py-2 rounded-xl text-xs font-extrabold border border-slate-200 bg-slate-50 text-slate-700 transition';
+    } else {
+      btnS.className = 'py-2 rounded-xl text-xs font-extrabold border-2 border-ashour bg-ashour text-white transition';
+      btnU.className = 'py-2 rounded-xl text-xs font-extrabold border border-slate-200 bg-slate-50 text-slate-700 transition';
+    }
+  }
+  const lbl = c === 'USD' ? '$' : 'ل.س.ج';
+  if ($('cpCurLabel1')) $('cpCurLabel1').textContent = lbl;
+  if ($('cpCurLabel2')) $('cpCurLabel2').textContent = lbl;
+  updateCompanyProductCalcPreview();
+}
+window.setCompanyProductCurrency = setCompanyProductCurrency;
+
+function updateCompanyProductCalcPreview() {
+  const cur = $('cpInputCurrency')?.value === 'USD' ? 'USD' : 'SYP';
+  const rawBox = Math.max(0, toNum($('cpBoxPriceInput')?.value));
+  const rawCons = Math.max(0, toNum($('cpConsumerPriceInput')?.value));
+  const boxSyp = cur === 'USD' ? usdToSyp(rawBox) : roundMoney(rawBox);
+  const consSyp = cur === 'USD' ? usdToSyp(rawCons) : roundMoney(rawCons);
+  const m = calcCompanyProductMetrics({
+    boxPrice: boxSyp,
+    piecesPerBox: $('cpPiecesPerBoxInput')?.value,
+    discountPct: $('cpDiscountPctInput')?.value,
+    bonusBuy: $('cpBonusBuyInput')?.value,
+    bonusFree: $('cpBonusFreeInput')?.value
+  });
+  if ($('cpPiecePriceInput')) $('cpPiecePriceInput').value = m.netPiecePrice;
+  if ($('cpPrevAfterDisc')) $('cpPrevAfterDisc').textContent = `${fmtSypVal(m.afterDiscount)} (${fmtUsdVal(m.afterDiscount)})`;
+  if ($('cpPrevAfterBonus')) $('cpPrevAfterBonus').textContent = `${fmtSypVal(m.afterBonus)} (${fmtUsdVal(m.afterBonus)})`;
+  if ($('cpPrevNetUnitSyp')) $('cpPrevNetUnitSyp').textContent = fmtSypVal(m.netPiecePrice);
+  if ($('cpPrevNetUnitUsd')) $('cpPrevNetUnitUsd').textContent = fmtUsdVal(m.netPiecePrice);
+  const mRow = $('cpPrevMarginRow'), mVal = $('cpPrevMarginVal');
+  if (mRow && mVal) {
+    if (consSyp > 0 && m.netPiecePrice > 0) {
+      const diff = roundMoney(consSyp - m.netPiecePrice);
+      const pct = ((diff / m.netPiecePrice) * 100).toFixed(1);
+      mVal.textContent = `${diff >= 0 ? '+' : ''}${fmtSypVal(diff)} (${pct}%)`;
+      mVal.className = diff >= 0 ? 'font-bold text-emerald-300' : 'font-bold text-rose-300';
+      mRow.classList.remove('hidden');
+    } else {
+      mRow.classList.add('hidden');
+    }
+  }
+}
+window.updateCompanyProductCalcPreview = updateCompanyProductCalcPreview;
+
 async function saveCompany() {
   const editId = $('compEditId').value;
   const name = $('compNameInput').value.trim();
   if (!name) return warn('خطأ', 'أدخل اسم الشركة');
   const data = { name, phone: $('compPhoneInput').value.trim(), address: $('compAddressInput').value.trim(), distributorName: $('compDistributorInput').value.trim(), cycle: $('compCycleInput').value.trim() };
-  if (editId) { const c = state.companies.find(x => x.id === editId); if (!c) return; Object.assign(c, data); touchItem(c); logAudit('تعديل شركة', name); }
-  else { state.companies.push(touchItem({ id: 'comp_' + Date.now(), ...data, openingDebt: 0, products: [] })); logAudit('إضافة شركة', name); }
-  await saveToStorage(); closeModal('companyModal'); renderCompaniesGrid(); populatePurchaseCompanySelect(); playSound('success'); toast('تم الحفظ');
+  let newCompId = null;
+  if (editId) {
+    const c = state.companies.find(x => String(x.id) === String(editId));
+    if (!c) return;
+    Object.assign(c, data);
+    touchItem(c);
+    logAudit('تعديل شركة', name);
+  } else {
+    newCompId = 'comp_' + Date.now();
+    state.companies.push(touchItem({ id: newCompId, ...data, openingDebt: 0, products: [] }));
+    logAudit('إضافة شركة', name);
+  }
+  await saveToStorage();
+  closeModal('companyModal');
+  renderCompaniesGrid();
+  populatePurchaseCompanySelect();
+  playSound('success');
+  toast(editId ? 'تم حفظ التعديلات' : 'تمت إضافة الشركة');
+  if (newCompId) {
+    openCompanyDetail(newCompId);
+  } else if (state.activeCompanyId && String(state.activeCompanyId) === String(editId)) {
+    openCompanyDetail(editId);
+  }
 }
 window.saveCompany = saveCompany;
+
 function openCompanyDetail(compId) {
   state.activeCompanyId = compId;
   const c = state.companies.find(x => String(x.id) === String(compId)); if (!c) return;
+  const same = (id) => String(id) === String(c.id);
+  const compPurchases = (state.purchases || []).filter(p => !p.isDeleted && same(p.companyId));
+  const compPayments = (state.companyPayments || []).filter(cp => !cp.isDeleted && same(cp.companyId));
+  const totalPurchases = roundMoney(toNum(c.openingDebt) + sumList(compPurchases, p => p.total != null ? p.total : p.remaining));
+  const paidOnPurchases = sumList(compPurchases, p => p.paid || 0);
+  const totalPaid = roundMoney(paidOnPurchases + sumList(compPayments, cp => cp.amount));
+  const debt = getCompanyDebt(c.id);
+
   $('companyDetailName').textContent = c.name;
-  $('companyDetailInfo').textContent = `${c.phone||'-'} • ${c.address||'-'}`;
+  $('companyDetailInfo').textContent = `${c.phone || '-'} • ${c.address || '-'}`;
   $('compDetailDistributor').textContent = c.distributorName || '-';
   $('compDetailCycle').textContent = c.cycle || '-';
-  $('compDetailDebt').textContent = fmtCur(getCompanyDebt(c.id));
-  renderCompanyProducts(c); switchTab('company-detail');
+  if ($('compDetailTotalPurchases')) $('compDetailTotalPurchases').textContent = fmtCur(totalPurchases);
+  if ($('compDetailTotalPaid')) $('compDetailTotalPaid').textContent = fmtCur(totalPaid);
+  if ($('compDetailDebt')) $('compDetailDebt').textContent = fmtCur(debt);
+  if ($('compDetailProductsCount')) $('compDetailProductsCount').textContent = String((c.products || []).length);
+  if ($('companyProductSearch')) $('companyProductSearch').value = '';
+  renderCompanyProducts(c);
+  switchTab('company-detail');
 }
 window.openCompanyDetail = openCompanyDetail;
-function renderCompanyProducts(c) {
-  const prods = c.products || [];
-  $('companyProductsGrid').innerHTML = prods.map((p, idx) => `<div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col justify-between">
-    <div><h5 class="font-bold text-sm text-slate-800">${esc(p.name)}</h5><div class="mt-2 space-y-1 text-xs font-semibold text-slate-600"><div class="flex justify-between"><span>الطرد:</span><span class="font-bold">${fmtCur(p.boxPrice)} (${p.piecesPerBox||1})</span></div><div class="flex justify-between"><span>العلبة:</span><span class="font-bold">${fmtCur(p.piecePrice)}</span></div><div class="flex justify-between"><span>المستهلك:</span><span class="font-bold text-emerald-700">${fmtCur(p.consumerPrice)}</span></div></div></div>
-    <div class="mt-3 pt-2 border-t border-slate-200 flex justify-end gap-1.5"><button onclick="openCompanyProductModal(${idx})" class="bg-indigo-100 text-indigo-700 hover:bg-indigo-600 hover:text-white px-2.5 py-1 rounded text-xs font-bold"><i class="fa-solid fa-pen"></i></button><button onclick="deleteCompanyProduct(${idx})" class="bg-rose-100 text-rose-700 hover:bg-rose-600 hover:text-white px-2.5 py-1 rounded text-xs font-bold"><i class="fa-solid fa-trash"></i></button></div>
-  </div>`).join('') || `<div class="col-span-full text-center py-6 text-slate-400 text-sm">لا توجد منتجات</div>`;
+
+function renderCompanyProducts(compArg) {
+  const c = compArg || state.companies.find(x => String(x.id) === String(state.activeCompanyId));
+  const grid = $('companyProductsGrid');
+  if (!c || !grid) return;
+  const allProds = Array.isArray(c.products) ? c.products : [];
+  if ($('compDetailProductsCount')) $('compDetailProductsCount').textContent = String(allProds.length);
+  const q = normalizeArabic(($('companyProductSearch')?.value || '').trim());
+  const rows = allProds
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p }) => !q || normalizeArabic(p.name || '').includes(q));
+
+  if (!rows.length) {
+    grid.innerHTML = `<div class="col-span-full text-center py-10 text-slate-400 text-sm font-bold"><i class="fa-solid fa-box-open text-3xl mb-2 block opacity-40"></i>${allProds.length ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد منتجات مسجّلة لهذه الشركة بعد — اضغط «إضافة منتج» للبدء'}</div>`;
+    return;
+  }
+
+  grid.innerHTML = rows.map(({ p, idx }) => {
+    const m = calcCompanyProductMetrics(p);
+    const netUnit = m.netPiecePrice > 0 ? m.netPiecePrice : roundMoney(toNum(p.piecePrice));
+    const normName = normalizeArabic(p.name || '');
+    const storeMatch = normName ? (state.products || []).find(sp => !sp.isDeleted && normalizeArabic(sp.name || '') === normName) : null;
+    const sellPrice = storeMatch ? toNum(storeMatch.price || storeMatch.retailPrice) : 0;
+    const marginHtml = sellPrice > 0 && netUnit > 0
+      ? (() => {
+          const diff = roundMoney(sellPrice - netUnit);
+          const pct = ((diff / netUnit) * 100).toFixed(1);
+          return `<div class="flex justify-between text-[11px] pt-1 border-t border-dashed border-slate-200">
+            <span class="text-slate-500">سعر البيع بالمتجر: <b>${fmtCur(sellPrice)}</b></span>
+            <span class="font-extrabold ${diff >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${diff >= 0 ? '+' : ''}${pct}%</span>
+          </div>`;
+        })()
+      : '';
+    const badges = [];
+    if (m.discountPct > 0) badges.push(`<span class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full text-[11px] font-extrabold">حسم ${m.discountPct}%</span>`);
+    if (m.hasBonus) badges.push(`<span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full text-[11px] font-extrabold">عرض: ${m.bonusBuy} + ${m.bonusFree} مجاناً</span>`);
+    const updDate = p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+
+    return `<div class="bg-white border border-slate-200 hover:border-ashour/40 rounded-2xl p-3.5 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-2.5">
+      <div>
+        <div class="flex items-start justify-between gap-2">
+          <h5 class="font-extrabold text-sm text-slate-800 leading-snug">${esc(p.name)}</h5>
+          ${updDate ? `<span class="text-[10px] text-slate-400 font-semibold whitespace-nowrap shrink-0">${esc(updDate)}</span>` : ''}
+        </div>
+        ${badges.length ? `<div class="flex flex-wrap gap-1.5 mt-1.5">${badges.join('')}</div>` : ''}
+        <div class="mt-2.5 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between">
+          <span class="text-xs font-extrabold text-emerald-800">صافي سعر العلبة</span>
+          <div class="text-left">
+            <div class="font-extrabold text-emerald-700 text-sm leading-tight">${fmtSypVal(netUnit)}</div>
+            <div class="text-[11px] font-bold text-emerald-600/80">${fmtUsdVal(netUnit)}</div>
+          </div>
+        </div>
+        <div class="mt-2 space-y-1 text-xs font-semibold text-slate-600">
+          <div class="flex justify-between"><span>سعر الطرد (${m.piecesPerBox} علبة):</span><span class="font-bold text-slate-800">${fmtCur(m.boxPrice)}</span></div>
+          ${(m.discountPct > 0 || m.hasBonus) ? `<div class="flex justify-between"><span>الطرد الفعلي بعد الخصم/العرض:</span><span class="font-bold text-amber-700">${fmtCur(m.afterBonus)}</span></div>` : ''}
+          ${toNum(p.consumerPrice) > 0 ? `<div class="flex justify-between"><span>سعر المستهلك المقترح:</span><span class="font-bold text-emerald-700">${fmtCur(p.consumerPrice)}</span></div>` : ''}
+          ${marginHtml}
+        </div>
+      </div>
+      <div class="pt-2.5 border-t border-slate-100 flex items-center gap-2">
+        <button type="button" onclick="openCompanyProductModal(${idx})" class="flex-1 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 py-1.5 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"><i class="fa-solid fa-pen"></i> تعديل</button>
+        <button type="button" onclick="deleteCompanyProduct(${idx})" class="flex-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 py-1.5 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"><i class="fa-solid fa-trash"></i> حذف</button>
+      </div>
+    </div>`;
+  }).join('');
 }
+window.renderCompanyProducts = renderCompanyProducts;
+
 function addProductDirectlyToCompany() {
-  const c = state.companies.find(x => x.id === state.activeCompanyId); if (!c) return;
-  $('cpEditIdx').value = ''; $('cpNameInput').value = ''; $('cpBoxPriceInput').value = ''; $('cpPiecesPerBoxInput').value = '1'; $('cpPiecePriceInput').value = ''; $('cpConsumerPriceInput').value = '';
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c) return;
+  if ($('cpModalTitle')) $('cpModalTitle').innerHTML = '<i class="fa-solid fa-plus-circle text-ashour-gold"></i> إضافة منتج للشركة';
+  $('cpEditIdx').value = '';
+  $('cpNameInput').value = '';
+  $('cpBoxPriceInput').value = '';
+  $('cpPiecesPerBoxInput').value = '12';
+  if ($('cpDiscountPctInput')) $('cpDiscountPctInput').value = '0';
+  if ($('cpBonusBuyInput')) $('cpBonusBuyInput').value = '0';
+  if ($('cpBonusFreeInput')) $('cpBonusFreeInput').value = '0';
+  $('cpPiecePriceInput').value = '';
+  $('cpConsumerPriceInput').value = '';
+  setCompanyProductCurrency(state.displayCurrency === 'USD' ? 'USD' : 'SYP');
   openModal('companyProductModal');
 }
 window.addProductDirectlyToCompany = addProductDirectlyToCompany;
+
 function openCompanyProductModal(idx) {
-  const c = state.companies.find(x => x.id === state.activeCompanyId); if (!c || !c.products?.[idx]) return;
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c || !c.products?.[idx]) return;
   const p = c.products[idx];
-  $('cpEditIdx').value = idx; $('cpNameInput').value = p.name || ''; $('cpBoxPriceInput').value = toNum(p.boxPrice) || ''; $('cpPiecesPerBoxInput').value = toNum(p.piecesPerBox) || 1; $('cpPiecePriceInput').value = toNum(p.piecePrice) || ''; $('cpConsumerPriceInput').value = toNum(p.consumerPrice) || '';
+  const cur = p.inputCurrency === 'USD' ? 'USD' : (state.displayCurrency === 'USD' ? 'USD' : 'SYP');
+  const rate = getRate();
+  if ($('cpModalTitle')) $('cpModalTitle').innerHTML = '<i class="fa-solid fa-pen text-ashour-gold"></i> تعديل منتج الشركة';
+  $('cpEditIdx').value = idx;
+  $('cpNameInput').value = p.name || '';
+  $('cpBoxPriceInput').value = toNum(p.boxPrice) ? (cur === 'USD' && rate > 0 ? (toNum(p.boxPrice) / rate).toFixed(2) : roundMoney(toNum(p.boxPrice))) : '';
+  $('cpPiecesPerBoxInput').value = Math.max(1, parseInt(p.piecesPerBox, 10) || 1);
+  if ($('cpDiscountPctInput')) $('cpDiscountPctInput').value = toNum(p.discountPct) || 0;
+  if ($('cpBonusBuyInput')) $('cpBonusBuyInput').value = toNum(p.bonusBuy) || 0;
+  if ($('cpBonusFreeInput')) $('cpBonusFreeInput').value = toNum(p.bonusFree) || 0;
+  $('cpConsumerPriceInput').value = toNum(p.consumerPrice) ? (cur === 'USD' && rate > 0 ? (toNum(p.consumerPrice) / rate).toFixed(2) : roundMoney(toNum(p.consumerPrice))) : '';
+  setCompanyProductCurrency(cur);
   openModal('companyProductModal');
 }
 window.openCompanyProductModal = openCompanyProductModal;
+
 async function saveCompanyProductEdit() {
-  const c = state.companies.find(x => x.id === state.activeCompanyId); if (!c) return;
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c) return;
   const idxVal = $('cpEditIdx').value, name = $('cpNameInput').value.trim();
   if (!name) return warn('خطأ', 'أدخل اسم المنتج');
+  const cur = $('cpInputCurrency')?.value === 'USD' ? 'USD' : 'SYP';
+  const rawBox = Math.max(0, toNum($('cpBoxPriceInput').value));
+  const rawCons = Math.max(0, toNum($('cpConsumerPriceInput').value));
+  const boxSyp = cur === 'USD' ? usdToSyp(rawBox) : roundMoney(rawBox);
+  const consSyp = cur === 'USD' ? usdToSyp(rawCons) : roundMoney(rawCons);
+  const piecesPerBox = Math.max(1, parseInt($('cpPiecesPerBoxInput').value, 10) || 1);
+  const discountPct = Math.min(99.99, Math.max(0, toNum($('cpDiscountPctInput')?.value)));
+  const bonusBuy = Math.max(0, toNum($('cpBonusBuyInput')?.value));
+  const bonusFree = Math.max(0, toNum($('cpBonusFreeInput')?.value));
+  const m = calcCompanyProductMetrics({ boxPrice: boxSyp, piecesPerBox, discountPct, bonusBuy, bonusFree });
+
   if (!Array.isArray(c.products)) c.products = [];
-  const item = { name, boxPrice: roundMoney(toNum($('cpBoxPriceInput').value)), piecesPerBox: Math.max(1, parseInt($('cpPiecesPerBoxInput').value, 10) || 1), piecePrice: roundMoney(toNum($('cpPiecePriceInput').value)), consumerPrice: roundMoney(toNum($('cpConsumerPriceInput').value)) };
-  if (idxVal !== '') c.products[parseInt(idxVal, 10)] = item; else c.products.push(item);
-  await saveToStorage(); closeModal('companyProductModal'); renderCompanyProducts(c); renderCompaniesGrid(); playSound('success'); toast('تم الحفظ');
+  const item = {
+    name,
+    boxPrice: m.boxPrice,
+    piecesPerBox: m.piecesPerBox,
+    discountPct: m.discountPct,
+    bonusBuy: m.bonusBuy,
+    bonusFree: m.bonusFree,
+    effectiveBoxPrice: m.afterBonus,
+    piecePrice: m.netPiecePrice,
+    consumerPrice: consSyp,
+    inputCurrency: cur,
+    updatedAt: Date.now()
+  };
+  if (idxVal !== '') c.products[parseInt(idxVal, 10)] = item;
+  else c.products.push(item);
+  touchItem(c);
+  await saveToStorage();
+  closeModal('companyProductModal');
+  renderCompanyProducts(c);
+  renderCompaniesGrid();
+  playSound('success');
+  toast(idxVal !== '' ? 'تم تعديل المنتج' : 'تمت إضافة المنتج');
 }
 window.saveCompanyProductEdit = saveCompanyProductEdit;
+
 async function deleteCompanyProduct(idx) {
-  const c = state.companies.find(x => x.id === state.activeCompanyId); if (!c || !c.products?.[idx]) return;
-  c.products.splice(idx, 1); await saveToStorage(); renderCompanyProducts(c); renderCompaniesGrid(); toast('تم الحذف');
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c || !c.products?.[idx]) return;
+  const prodName = c.products[idx].name || 'هذا المنتج';
+  const r = await Swal.fire({
+    title: 'حذف المنتج؟',
+    text: `هل أنت متأكد من حذف «${prodName}» من منتجات الشركة؟`,
+    icon: 'warning',
+    showCancelButton: true,
+    confirmButtonColor: '#dc2626',
+    cancelButtonColor: '#64748b',
+    confirmButtonText: 'نعم، حذف',
+    cancelButtonText: 'إلغاء'
+  });
+  if (!r.isConfirmed) return;
+  c.products.splice(idx, 1);
+  touchItem(c);
+  await saveToStorage();
+  renderCompanyProducts(c);
+  renderCompaniesGrid();
+  toast('تم حذف المنتج');
 }
 window.deleteCompanyProduct = deleteCompanyProduct;
 
-function openCompanyPaymentModal() { $('payCompanyAmount').value = ''; $('payCompanyNotes').value = ''; openModal('companyPaymentModal'); }
+function openCompanyPaymentModal() {
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c) return;
+  const debt = getCompanyDebt(c.id);
+  if ($('payCompanyNameLabel')) $('payCompanyNameLabel').textContent = c.name;
+  if ($('payCompanyCurrentDebt')) $('payCompanyCurrentDebt').textContent = fmtCur(debt);
+  if ($('payCompanyCurrencyLabel')) $('payCompanyCurrencyLabel').textContent = state.displayCurrency === 'USD' ? '$' : 'ل.س.ج';
+  if ($('payCompanyAmount')) $('payCompanyAmount').value = '';
+  if ($('payCompanyNotes')) $('payCompanyNotes').value = '';
+  if ($('payCompanyMethod')) $('payCompanyMethod').value = 'نقدي';
+  updateCompanyPaymentPreview();
+  openModal('companyPaymentModal');
+}
 window.openCompanyPaymentModal = openCompanyPaymentModal;
+
+function fillCompanyPaymentAmount(fraction) {
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c) return;
+  const debtSyp = getCompanyDebt(c.id) * Math.max(0, toNum(fraction));
+  const rate = getRate();
+  const val = state.displayCurrency === 'USD' && rate > 0 ? Number((debtSyp / rate).toFixed(2)) : roundMoney(debtSyp);
+  if ($('payCompanyAmount')) $('payCompanyAmount').value = val > 0 ? val : '';
+  updateCompanyPaymentPreview();
+}
+window.fillCompanyPaymentAmount = fillCompanyPaymentAmount;
+
+function updateCompanyPaymentPreview() {
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId));
+  const debt = c ? getCompanyDebt(c.id) : 0;
+  const raw = Math.max(0, toNum($('payCompanyAmount')?.value));
+  const amtSyp = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
+  const rem = Math.max(0, roundMoney(debt - amtSyp));
+  const el = $('payCompanyAfterVal');
+  if (el) {
+    el.textContent = fmtCur(rem);
+    el.className = rem > 0 ? 'font-extrabold text-rose-600 text-sm' : 'font-extrabold text-emerald-700 text-sm';
+  }
+}
+window.updateCompanyPaymentPreview = updateCompanyPaymentPreview;
+
 async function recordCompanyPayment() {
   const compId = state.activeCompanyId; const c = state.companies.find(x => String(x.id) === String(compId)); if (!c) return;
   const raw = toNum($('payCompanyAmount').value);
   const amt = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
-  if (!(amt > 0)) return warn('خطأ', 'أدخل مبلغاً');
-  const cp = { id: 'cp_' + Date.now(), ts: Date.now(), date: nowStr(), companyId: compId, companyName: c.name, amount: amt, notes: $('payCompanyNotes').value.trim() || 'تسديد للشركة', exchangeRate: getRate() };
+  if (!(amt > 0)) return warn('خطأ', 'أدخل مبلغاً صحيحاً');
+  const prevDebt = getCompanyDebt(compId);
+  const balAfter = Math.max(0, roundMoney(prevDebt - amt));
+  const payMethod = $('payCompanyMethod')?.value || 'نقدي';
+  const notes = ($('payCompanyNotes')?.value || '').trim() || 'تسديد للشركة';
+  const rate = getRate();
+  const cp = {
+    id: 'cp_' + Date.now(),
+    ts: Date.now(),
+    date: nowStr(),
+    companyId: compId,
+    companyName: c.name,
+    amount: amt,
+    method: payMethod,
+    balanceBefore: prevDebt,
+    balanceAfter: balAfter,
+    notes,
+    exchangeRate: rate
+  };
   state.companyPayments.push(cp);
   logAudit('تسديد شركة', `${c.name}: ${fmtCur(amt)}`);
   const ok = await saveToStorage();
   if (!ok) { state.companyPayments.pop(); return; }
-  closeModal('companyPaymentModal'); openCompanyDetail(compId); renderCompaniesGrid(); playSound('success'); toast('تم التسديد');
+  closeModal('companyPaymentModal');
+  openCompanyDetail(compId);
+  renderCompaniesGrid();
+  playSound('success');
+  toast('تم تسجيل التسديد بنجاح');
+  showPaymentReceiptModal({
+    kind: 'company',
+    id: cp.id,
+    date: cp.date,
+    partyName: c.name,
+    partyPhone: c.phone || '',
+    method: payMethod,
+    prevBalance: prevDebt,
+    paidAmount: amt,
+    remBalance: balAfter,
+    notes,
+    exchangeRate: rate
+  });
 }
 window.recordCompanyPayment = recordCompanyPayment;
+
+// ==================== وصل التسديد الحراري المشترك (شركات + زبائن) ====================
+function showPaymentReceiptModal(data) {
+  if (!data) return;
+  state.currentPaymentReceipt = data;
+  const info = state.storeInfo || {};
+  const rate = toNum(data.exchangeRate) > 0 ? toNum(data.exchangeRate) : getRate();
+  const isCompany = data.kind === 'company';
+
+  if ($('prStoreName')) $('prStoreName').textContent = info.name || 'مركز عاشور';
+  if ($('prStorePhone')) $('prStorePhone').textContent = info.phone ? `هاتف: ${info.phone}` : '';
+  if ($('prStoreAddress')) $('prStoreAddress').textContent = info.address || '';
+  if ($('prTitle')) $('prTitle').textContent = isCompany ? 'وصل تسديد دفعة — شركة' : 'وصل تسديد دفعة — زبون';
+  if ($('prNum')) $('prNum').textContent = String(data.id || '').slice(-8);
+  if ($('prDate')) $('prDate').textContent = data.date || nowStr();
+  if ($('prPartyLabel')) $('prPartyLabel').textContent = isCompany ? 'الشركة:' : 'الزبون:';
+  if ($('prPartyName')) $('prPartyName').textContent = data.partyName || '-';
+  if ($('prMethod')) $('prMethod').textContent = data.method || 'نقدي';
+  if ($('prPrevBalance')) $('prPrevBalance').textContent = fmtSypVal(data.prevBalance || 0);
+  if ($('prPaidAmount')) $('prPaidAmount').textContent = fmtSypVal(data.paidAmount || 0);
+  if ($('prPaidUsd')) $('prPaidUsd').textContent = fmtUsdVal(data.paidAmount || 0, rate);
+  if ($('prRemBalance')) $('prRemBalance').textContent = fmtSypVal(data.remBalance || 0);
+  if ($('prRemUsd')) $('prRemUsd').textContent = fmtUsdVal(data.remBalance || 0, rate);
+  if ($('prRate')) $('prRate').textContent = `1$ = ${rate} ل.س.ج`;
+  if ($('prFooterMsg')) $('prFooterMsg').textContent = info.footerMsg || 'شكراً لتعاملكم معنا';
+  if ($('prNotesRow') && $('prNotes')) {
+    if (data.notes) {
+      $('prNotes').textContent = data.notes;
+      $('prNotesRow').classList.remove('hidden');
+    } else {
+      $('prNotesRow').classList.add('hidden');
+    }
+  }
+  openModal('paymentReceiptModal');
+}
+window.showPaymentReceiptModal = showPaymentReceiptModal;
+
+function reprintClientPaymentReceipt(payId) {
+  const p = (state.payments || []).find(x => String(x.id) === String(payId) && !x.isDeleted);
+  if (!p) return warn('تنبيه', 'لم يتم العثور على الدفعة');
+  const c = (state.clients || []).find(x => String(x.id) === String(p.clientId));
+  const rem = p.balanceAfter != null ? toNum(p.balanceAfter) : getClientDebt(p.clientId);
+  const prev = p.balanceBefore != null ? toNum(p.balanceBefore) : roundMoney(rem + toNum(p.amount));
+  showPaymentReceiptModal({
+    kind: 'client',
+    id: p.id,
+    date: p.date || '',
+    partyName: p.clientName || (c ? c.name : ''),
+    partyPhone: c ? (c.phone || '') : '',
+    method: p.method || 'نقدي',
+    prevBalance: prev,
+    paidAmount: toNum(p.amount),
+    remBalance: rem,
+    notes: p.notes || '',
+    exchangeRate: toNum(p.exchangeRate) || getRate()
+  });
+}
+window.reprintClientPaymentReceipt = reprintClientPaymentReceipt;
+
+function printPaymentReceiptThermal() {
+  if (_isPrinting) return;
+  _isPrinting = true;
+  document.body.classList.add('printing-payment-receipt');
+  const cleanup = () => {
+    document.body.classList.remove('printing-payment-receipt');
+    _isPrinting = false;
+  };
+  window.addEventListener('afterprint', cleanup, { once: true });
+  setTimeout(() => {
+    try { window.print(); } catch (_) { cleanup(); }
+    setTimeout(cleanup, 1200);
+  }, 80);
+}
+window.printPaymentReceiptThermal = printPaymentReceiptThermal;
+
+function sharePaymentReceiptWhatsApp() {
+  const d = state.currentPaymentReceipt;
+  if (!d) return;
+  const info = state.storeInfo || {};
+  const rate = toNum(d.exchangeRate) > 0 ? toNum(d.exchangeRate) : getRate();
+  const lines = [
+    `*${info.name || 'مركز عاشور'}*`,
+    d.kind === 'company' ? '📄 *وصل تسديد دفعة — شركة*' : '📄 *وصل تسديد دفعة — زبون*',
+    `رقم الوصل: ${String(d.id || '').slice(-8)}`,
+    `التاريخ: ${d.date || ''}`,
+    `${d.kind === 'company' ? 'الشركة' : 'الزبون'}: ${d.partyName || '-'}`,
+    `طريقة الدفع: ${d.method || 'نقدي'}`,
+    '------------------',
+    `الرصيد السابق: ${fmtSypVal(d.prevBalance || 0)}`,
+    `✅ *المبلغ المدفوع: ${fmtSypVal(d.paidAmount || 0)}* (${fmtUsdVal(d.paidAmount || 0, rate)})`,
+    `المتبقي: ${fmtSypVal(d.remBalance || 0)} (${fmtUsdVal(d.remBalance || 0, rate)})`,
+    d.notes ? `ملاحظات: ${d.notes}` : '',
+    '------------------',
+    `سعر الصرف: 1$ = ${rate} ل.س.ج`
+  ].filter(Boolean).join('\n');
+  const phone = String(d.partyPhone || '').replace(/[^0-9]/g, '');
+  const url = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(lines)}` : `https://wa.me/?text=${encodeURIComponent(lines)}`;
+  window.open(url, '_blank');
+}
+window.sharePaymentReceiptWhatsApp = sharePaymentReceiptWhatsApp;
 
 /* ---------- المشتريات ---------- */
 function populatePurchaseCompanySelect() {
