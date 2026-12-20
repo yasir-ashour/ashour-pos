@@ -7,7 +7,7 @@
   'use strict';
   if (window.__ashourUpgradeLock) return;
   window.__ashourUpgradeLock = 'v105';
-  const g = window, BUILD = 'v105';
+  const g = window, BUILD = 'v106';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
