@@ -1,4 +1,4 @@
-/* local-sync.js — طبقة المزامنة والطباعة المحلية بدون إنترنت (Ashour POS LAN Hub) */
+/* local-sync.js — مزامنة وطباعة محلية فورية بدون إنترنت (Ashour POS LAN Hub) */
 (function () {
   'use strict';
 
@@ -6,19 +6,22 @@
   const KEY_URL = 'ashour_lan_url';
   const KEY_LAST_SYNC = 'ashour_lan_last_sync';
   const COLLECTIONS = [
-    'products', 'clients', 'companies', 'orders',
-    'payments', 'purchases', 'personDebts', 'expenses',
-    'returns', 'companyPayments'
+    'clients', 'products', 'invoices', 'payments', 'returns',
+    'purchases', 'companyPayments', 'orders',
+    'personDebts', 'companies', 'directSales',
+    'noInvoiceItems', 'heldInvoices', 'refunds', 'dailyCloses',
+    'tombstones'
   ];
 
   const LocalSync = {
     ws: null,
     connected: false,
     _reconnectTimer: null,
-    _retryDelay: 2000,
+    _retryDelay: 1500,
     _pushTimer: null,
     _applyingRemote: false,
     _uiInjected: false,
+    _sentFp: new Map(),
 
     isEnabled() {
       try { return localStorage.getItem(KEY_ENABLED) === '1'; } catch (_) { return false; }
@@ -81,6 +84,10 @@
       return c;
     },
 
+    _fp(clean) {
+      return (clean.updatedAt || 0) + '|' + (clean.deletedAt || 0) + '|' + JSON.stringify(clean).length + '|' + (clean.total ?? clean.amount ?? clean.price ?? '');
+    },
+
     _mergeCollection(localArr, remoteArr) {
       const map = new Map();
       (Array.isArray(localArr) ? localArr : []).forEach((it) => {
@@ -119,14 +126,15 @@
 
         ws.onopen = () => {
           this.connected = true;
-          this._retryDelay = 2000;
+          this._retryDelay = 1500;
+          this._sentFp.clear();
           this._updateStatusUI();
           this._send({
             type: 'hello',
             deviceId: this._deviceId(),
             since: Number(localStorage.getItem(KEY_LAST_SYNC) || 0)
           });
-          this.pushNow();
+          this.pushNow(true);
         };
 
         ws.onmessage = (ev) => {
@@ -170,7 +178,7 @@
       this._reconnectTimer = setTimeout(() => {
         this.connect();
       }, this._retryDelay);
-      this._retryDelay = Math.min(this._retryDelay * 1.5, 20000);
+      this._retryDelay = Math.min(this._retryDelay * 1.4, 10000);
     },
 
     _send(payload) {
@@ -186,19 +194,29 @@
     schedulePush() {
       if (!this.isEnabled() || this._applyingRemote) return;
       clearTimeout(this._pushTimer);
-      this._pushTimer = setTimeout(() => this.pushNow(), 350);
+      this._pushTimer = setTimeout(() => this.pushNow(false), 50);
     },
 
-    pushNow() {
+    pushNow(forceAll) {
       if (!this.isEnabled() || !this.connected || typeof state === 'undefined') return false;
-      const snapshot = {};
+      const delta = {};
       let count = 0;
       COLLECTIONS.forEach((col) => {
         if (!Array.isArray(state[col])) return;
-        const items = state[col].filter((it) => it && it.id != null).map((it) => this._cleanItem(it));
-        if (items.length) {
-          snapshot[col] = items;
-          count += items.length;
+        const changed = [];
+        state[col].forEach((it) => {
+          if (!it || it.id == null) return;
+          const clean = this._cleanItem(it);
+          const k = col + ':' + String(clean.id);
+          const fp = this._fp(clean);
+          if (forceAll || this._sentFp.get(k) !== fp) {
+            changed.push(clean);
+            this._sentFp.set(k, fp);
+          }
+        });
+        if (changed.length) {
+          delta[col] = changed;
+          count += changed.length;
         }
       });
       if (!count) return false;
@@ -206,7 +224,7 @@
         type: 'sync_push',
         deviceId: this._deviceId(),
         ts: Date.now(),
-        data: snapshot
+        data: delta
       });
     },
 
@@ -226,6 +244,11 @@
         let anyChanged = false;
         COLLECTIONS.forEach((col) => {
           if (!Array.isArray(msg.data[col])) return;
+          msg.data[col].forEach((rem) => {
+            if (rem && rem.id != null) {
+              this._sentFp.set(col + ':' + String(rem.id), this._fp(rem));
+            }
+          });
           const res = this._mergeCollection(state[col], msg.data[col]);
           if (res.changed) {
             state[col] = res.list;
@@ -244,12 +267,14 @@
             this._applyingRemote = false;
           }
         }
-      } else if (msg.type === 'print_job' && msg.invoice && typeof showReceiptModal === 'function') {
-        // يُنفّذ فقط على الجهاز المستقبل إذا فُعّل خيار الاستقبال للطباعة
-        if (localStorage.getItem('ashour_lan_print_host') === '1') {
-          showReceiptModal(msg.invoice);
-          if (typeof printThermal === 'function') {
-            setTimeout(() => printThermal(), 400);
+      } else if (msg.type === 'print_job' && msg.invoice) {
+        const isDesktop = !window.matchMedia('(max-width: 1024px)').matches;
+        if (isDesktop || localStorage.getItem('ashour_lan_print_host') === '1') {
+          if (typeof printInvoiceByRemoteJob === 'function') {
+            printInvoiceByRemoteJob(msg.invoice);
+          } else if (typeof showReceiptModal === 'function') {
+            showReceiptModal(msg.invoice);
+            if (typeof printThermal === 'function') setTimeout(() => printThermal(), 300);
           }
         }
       }
@@ -269,8 +294,9 @@
         const res = await fetch(target + '/health', { signal: ctrl.signal });
         clearTimeout(t);
         if (res.ok) {
+          const info = await res.json().catch(() => ({}));
           if (statusEl) {
-            statusEl.textContent = 'الخادم المحلي جاهز ومتاح ✓';
+            statusEl.textContent = 'متصل بالخادم المحلي جاهز ✓ (الأجهزة: ' + (info.clients ?? '?') + ')';
             statusEl.className = 'text-xs font-bold text-emerald-600';
           }
           if (typeof toast === 'function') toast('تم الوصول إلى الخادم المحلي بنجاح', 'success');
@@ -278,10 +304,7 @@
           throw new Error('HTTP ' + res.status);
         }
       } catch (_) {
-        if (statusEl) {
-          statusEl.textContent = 'لم يتم العثور على خادم محلي بعد (سيعمل بعد إعداد اللابتوب)';
-          statusEl.className = 'text-xs font-bold text-rose-600';
-        }
+        this._updateStatusUI();
       }
     },
 
@@ -292,10 +315,10 @@
         badge.textContent = 'معطّل حالياً (يعمل التطبيق عبر Firebase كالمعتاد)';
         badge.className = 'text-xs font-bold text-slate-500';
       } else if (this.connected) {
-        badge.textContent = 'متصل بالخادم المحلي (مزامنة لحظية بدون نت) ✓';
+        badge.textContent = 'متصل بالخادم المحلي (مزامنة وطباعة لحظية بدون نت) ✓';
         badge.className = 'text-xs font-bold text-emerald-600';
       } else {
-        badge.textContent = 'مفعّل — بانتظار تشغيل الخادم المحلي على اللابتوب...';
+        badge.textContent = 'مفعّل — بانتظار الاتصال بالخادم المحلي على اللابتوب...';
         badge.className = 'text-xs font-bold text-amber-600';
       }
     },
@@ -316,7 +339,7 @@
         '    <span>تفعيل</span>',
         '  </label>',
         '</div>',
-        '<p class="text-[11px] text-slate-500 leading-relaxed">اتركه معطّلاً حتى نجهّز الخادم على اللابتوب. عند التفعيل يتزامن الهاتفان واللابتوب فورياً عبر راوتر المحل (D-Link) بدون إنترنت.</p>',
+        '<p class="text-[11px] text-slate-500 leading-relaxed">يتزامن الهاتفان واللابتوب فورياً عبر راوتر المحل (D-Link) بدون إنترنت مع إرسال طلبات الطباعة مباشرةً للابتوب.</p>',
         '<div class="flex flex-col sm:flex-row gap-2">',
         '  <input type="url" id="lanHubUrlInput" dir="ltr" placeholder="https://192.168.1.50:8443" class="flex-1 bg-slate-50 border rounded-xl px-3 py-2 text-xs font-mono">',
         '  <button type="button" id="lanHubSaveBtn" class="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-xl text-xs font-bold">حفظ</button>',
