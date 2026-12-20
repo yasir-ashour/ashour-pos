@@ -1375,7 +1375,10 @@ async function dispatchPrintJob(inv) {
   logPrintJob(inv, 'out', 'queued');
   let ok = false;
   try {
-    if (navigator.onLine && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
+    if (window.LocalSync && window.LocalSync.isEnabled() && window.LocalSync.connected) {
+      ok = !!window.LocalSync.sendPrintJob(inv);
+    }
+    if (!ok && navigator.onLine && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
       ok = !!(await window.FireSync.sendPrintJobToCloud(inv));
     }
   } catch (_) { ok = false; }
