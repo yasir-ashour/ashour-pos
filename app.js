@@ -917,6 +917,148 @@ async function openQuickClientModal() {
 }
 window.openQuickClientModal = openQuickClientModal;
 
+let _posLpTimer = null;
+let _posLpTriggered = false;
+let _posLpStartX = 0;
+let _posLpStartY = 0;
+let _posLpCard = null;
+
+function _posCancelLongPress() {
+  if (_posLpTimer) { clearTimeout(_posLpTimer); _posLpTimer = null; }
+  if (_posLpCard) { _posLpCard.classList.remove('pos-card-pressing'); _posLpCard = null; }
+}
+
+function posCardPressStart(ev, productId, cardEl) {
+  if (ev.type === 'mousedown' && ev.button !== 0) return;
+  _posCancelLongPress();
+  _posLpTriggered = false;
+  const pt = ev.touches && ev.touches[0] ? ev.touches[0] : ev;
+  _posLpStartX = pt.clientX || 0;
+  _posLpStartY = pt.clientY || 0;
+  _posLpCard = cardEl;
+  if (cardEl) cardEl.classList.add('pos-card-pressing');
+  _posLpTimer = setTimeout(() => {
+    _posLpTimer = null;
+    _posLpTriggered = true;
+    if (cardEl) cardEl.classList.remove('pos-card-pressing');
+    _posLpCard = null;
+    try { if (navigator.vibrate) navigator.vibrate(25); } catch (_) {}
+    openPosProductQuickMenu(productId);
+  }, 500);
+}
+window.posCardPressStart = posCardPressStart;
+
+function posCardPressMove(ev) {
+  if (!_posLpTimer) return;
+  const pt = ev.touches && ev.touches[0] ? ev.touches[0] : ev;
+  const dx = Math.abs((pt.clientX || 0) - _posLpStartX);
+  const dy = Math.abs((pt.clientY || 0) - _posLpStartY);
+  if (dx > 10 || dy > 10) _posCancelLongPress();
+}
+window.posCardPressMove = posCardPressMove;
+
+function posCardPressEnd() {
+  _posCancelLongPress();
+}
+window.posCardPressEnd = posCardPressEnd;
+
+function posCardClick(productId, cardEl) {
+  if (_posLpTriggered) { _posLpTriggered = false; return; }
+  addToCart(productId, cardEl);
+}
+window.posCardClick = posCardClick;
+
+function posCardContextMenu(ev, productId) {
+  if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+  _posCancelLongPress();
+  openPosProductQuickMenu(productId);
+  return false;
+}
+window.posCardContextMenu = posCardContextMenu;
+
+function _getPinnedProductsSorted() {
+  return (state.products || [])
+    .filter(p => p && !p.isDeleted && p.isPinned)
+    .sort((a, b) => (toNum(b.pinOrder) - toNum(a.pinOrder)));
+}
+
+function openPosProductQuickMenu(productId) {
+  const p = (state.products || []).find(x => String(x.id) === String(productId) && !x.isDeleted);
+  if (!p) return;
+  if ($('posQuickMenuTitle')) $('posQuickMenuTitle').textContent = p.name || 'منتج';
+  const box = $('posQuickMenuActions');
+  if (!box) return;
+  const pinnedList = _getPinnedProductsSorted();
+  const idx = pinnedList.findIndex(x => String(x.id) === String(p.id));
+  const idEsc = esc(p.id);
+  if (p.isPinned) {
+    box.innerHTML = `
+      ${idx > 0 ? `<button type="button" onclick="movePinnedProduct('${idEsc}', -1)" class="w-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 transition"><i class="fa-solid fa-arrow-up"></i> تحريك خطوة للأعلى</button>` : ''}
+      ${idx >= 0 && idx < pinnedList.length - 1 ? `<button type="button" onclick="movePinnedProduct('${idEsc}', 1)" class="w-full bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 transition"><i class="fa-solid fa-arrow-down"></i> تحريك خطوة للأسفل</button>` : ''}
+      <button type="button" onclick="pinPosProduct('${idEsc}', true)" class="w-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 transition"><i class="fa-solid fa-angles-up"></i> رفع إلى أول القائمة</button>
+      <button type="button" onclick="unpinPosProduct('${idEsc}')" class="w-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 transition"><i class="fa-solid fa-thumbtack-slash"></i> إلغاء التثبيت</button>
+    `;
+  } else {
+    box.innerHTML = `
+      <button type="button" onclick="pinPosProduct('${idEsc}', false)" class="w-full bg-amber-500 hover:bg-amber-600 text-white py-3 px-3 rounded-xl shadow-sm flex items-center justify-center gap-2 transition"><i class="fa-solid fa-thumbtack"></i> تثبيت المنتج في الأعلى</button>
+    `;
+  }
+  openModal('posProductQuickMenu');
+}
+window.openPosProductQuickMenu = openPosProductQuickMenu;
+
+async function pinPosProduct(productId, moveToFirst) {
+  const p = (state.products || []).find(x => String(x.id) === String(productId) && !x.isDeleted);
+  if (!p) return;
+  const maxOrder = _getPinnedProductsSorted().reduce((m, x) => Math.max(m, toNum(x.pinOrder)), 0);
+  p.isPinned = true;
+  p.pinOrder = Math.max(Date.now(), maxOrder + 1);
+  touchItem(p);
+  closeModal('posProductQuickMenu');
+  renderPosProducts();
+  await saveToStorage();
+  toast(moveToFirst ? 'تم رفع المنتج إلى أول القائمة' : 'تم تثبيت المنتج في الأعلى');
+}
+window.pinPosProduct = pinPosProduct;
+
+async function unpinPosProduct(productId) {
+  const p = (state.products || []).find(x => String(x.id) === String(productId) && !x.isDeleted);
+  if (!p) return;
+  p.isPinned = false;
+  p.pinOrder = 0;
+  touchItem(p);
+  closeModal('posProductQuickMenu');
+  renderPosProducts();
+  await saveToStorage();
+  toast('تم إلغاء تثبيت المنتج');
+}
+window.unpinPosProduct = unpinPosProduct;
+
+async function movePinnedProduct(productId, dir) {
+  const list = _getPinnedProductsSorted();
+  const idx = list.findIndex(x => String(x.id) === String(productId));
+  const targetIdx = idx + dir;
+  if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return;
+  const a = list[idx], b = list[targetIdx];
+  const oa = toNum(a.pinOrder), ob = toNum(b.pinOrder);
+  if (oa === ob) {
+    list.forEach((item, i) => { item.pinOrder = Date.now() + (list.length - i) * 10; });
+    const tmp = list[idx].pinOrder;
+    list[idx].pinOrder = list[targetIdx].pinOrder;
+    list[targetIdx].pinOrder = tmp;
+  } else {
+    a.pinOrder = ob;
+    b.pinOrder = oa;
+  }
+  touchItem(a);
+  touchItem(b);
+  closeModal('posProductQuickMenu');
+  renderPosProducts();
+  await saveToStorage();
+  toast(dir < 0 ? 'تم تحريك المنتج للأعلى' : 'تم تحريك المنتج للأسفل');
+}
+window.movePinnedProduct = movePinnedProduct;
+
 function renderPosProducts() {
   const search = normalizeArabic(($('posSearch')?.value || '').trim());
   const client = getSelectedPosClient();
@@ -926,12 +1068,26 @@ function renderPosProducts() {
     const okCat = state.selectedPosCategory === 'الكل' || p.category === state.selectedPosCategory;
     return okCat && (!tokens.length || tokens.every(t => entry.hay.includes(t)));
   }).map(e => e.item);
+  // ترتيب المنتجات المثبّتة في الأعلى مع الحفاظ على ترتيب الباقي
+  filtered.sort((a, b) => {
+    const pa = a.isPinned ? 1 : 0;
+    const pb = b.isPinned ? 1 : 0;
+    if (pa !== pb) return pb - pa;
+    if (pa && pb) return toNum(b.pinOrder) - toNum(a.pinOrder);
+    return 0;
+  });
   if (!filtered.length) { $('posProductsGrid').innerHTML = `<div class="col-span-full text-center py-10 text-slate-400 text-sm font-bold">لا توجد منتجات</div>`; return; }
   const productsToRender = showAllPosProducts ? filtered : filtered.slice(0, 15);
   $('posProductsGrid').innerHTML = productsToRender.map(p => {
     const res = resolveProductPricing(p, client, state.posPriceOverride);
     const price = res.price;
-    return `<div onclick="addToCart('${esc(p.id)}', this)" class="bg-white border ${res.isCustom ? 'border-purple-300 ring-1 ring-purple-200' : 'border-slate-200'} hover:border-ashour cursor-pointer transition flex flex-col justify-between rounded-xl p-2 shadow-sm card-hover relative group">
+    const pid = esc(p.id);
+    const isPinned = !!p.isPinned;
+    const borderCls = isPinned
+      ? 'border-amber-300 ring-1 ring-amber-200/70'
+      : (res.isCustom ? 'border-purple-300 ring-1 ring-purple-200' : 'border-slate-200');
+    return `<div onclick="posCardClick('${pid}', this)" oncontextmenu="return posCardContextMenu(event, '${pid}')" onmousedown="posCardPressStart(event, '${pid}', this)" onmousemove="posCardPressMove(event)" onmouseup="posCardPressEnd()" onmouseleave="posCardPressEnd()" ontouchstart="posCardPressStart(event, '${pid}', this)" ontouchmove="posCardPressMove(event)" ontouchend="posCardPressEnd()" ontouchcancel="posCardPressEnd()" class="pos-card-touch bg-white border ${borderCls} hover:border-ashour cursor-pointer transition-colors flex flex-col justify-between rounded-xl p-2 shadow-sm relative group">
+      ${isPinned ? '<span class="pos-pin-badge" title="مثبّت في الأعلى"><i class="fa-solid fa-thumbtack"></i></span>' : ''}
       <div>
         <div class="flex items-center justify-between gap-1">
           <span class="text-[10px] text-ashour font-bold bg-ashour/10 px-1.5 py-0.5 rounded w-fit num-tabular">${esc(p.sku||'-')}</span>
@@ -940,7 +1096,7 @@ function renderPosProducts() {
       </div>
       <div class="mt-1.5 flex items-end justify-between border-t border-slate-100 pt-1 num-tabular">
         <span class="text-xs ${price > 0 ? (res.isCustom ? 'text-purple-700 font-bold' : 'text-ashour font-bold') : 'text-rose-500 font-bold text-[10px]'}">${price > 0 ? fmtCur(price) : 'حدد السعر'}</span>
-        <div class="w-6 h-6 bg-ashour/10 text-ashour rounded-md flex items-center justify-center group-hover:bg-ashour group-hover:text-white transition"><i class="fa-solid fa-plus text-[10px]"></i></div>
+        <div class="w-6 h-6 bg-ashour/10 text-ashour rounded-md flex items-center justify-center group-hover:bg-ashour group-hover:text-white transition-colors"><i class="fa-solid fa-plus text-[10px]"></i></div>
       </div>
     </div>`;
   }).join('');
@@ -1108,7 +1264,7 @@ function addToCart(productId, cardEl = null) {
   if (existing) existing.qty = roundMoney(toNum(existing.qty) + 1);
   else state.cart.push({ productId, qty: 1 });
   playSound('add'); showFloatPlus(cardEl);
-  if (cardEl) { cardEl.classList.add('product-flash'); setTimeout(() => cardEl.classList.remove('product-flash'), 600); }
+  if (cardEl) { cardEl.classList.remove('product-flash'); void cardEl.offsetWidth; cardEl.classList.add('product-flash'); setTimeout(() => cardEl.classList.remove('product-flash'), 420); }
   markCartEdited(productId, true);
   autoSaveCart();
 }
@@ -4096,7 +4252,38 @@ function reprintClientPaymentReceipt(payId) {
 }
 window.reprintClientPaymentReceipt = reprintClientPaymentReceipt;
 
-function printPaymentReceiptThermal() {
+function printPaymentReceiptThermal(forceLocal = false) {
+  const d = state.currentPaymentReceipt;
+  if (!d) return warn('خطأ', 'لا يوجد وصل تسديد للطباعة');
+
+  const isMobile = !forceLocal && window.matchMedia('(max-width: 1024px)').matches;
+  if (isMobile) {
+    const job = {
+      id: 'pr_' + (d.id || Date.now()),
+      ts: Date.now(),
+      date: d.date || nowStr(),
+      clientName: (d.kind === 'company' ? 'شركة: ' : 'زبون: ') + (d.partyName || ''),
+      total: toNum(d.paidAmount || 0),
+      isPaymentReceipt: true,
+      paymentReceiptData: { ...d }
+    };
+    dispatchPrintJob(job).then(sent => {
+      Swal.fire({
+        title: sent ? 'تم الإرسال للابتوب' : 'تعذر الإرسال للابتوب',
+        text: sent ? 'أُرسل وصل التسديد لطابعة الابتوب بنجاح.' : 'يمكنك طباعة الوصل مباشرة على هذا الهاتف.',
+        icon: sent ? 'success' : 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'حسناً',
+        cancelButtonText: 'طباعة على هذا الهاتف',
+        confirmButtonColor: '#0F5C4E',
+        cancelButtonColor: '#475569'
+      }).then(res => {
+        if (res.dismiss === Swal.DismissReason.cancel) printPaymentReceiptThermal(true);
+      });
+    });
+    return;
+  }
+
   if (_isPrinting) return;
   _isPrinting = true;
   document.body.classList.add('printing-payment-receipt');
@@ -5168,6 +5355,25 @@ window._recentlyPrinted = window._recentlyPrinted || _recentlyPrinted;
 
 function printInvoiceByRemoteJob(invoiceData, onSuccess, onFail) {
   if (!invoiceData || !invoiceData.id) return;
+
+  // دعم طباعة وصولات التسديد (شركات وزبائن) القادمة من الهاتف على طابعة الابتوب بدون إضافتها لقائمة فواتير المبيعات
+  if (invoiceData.isPaymentReceipt && invoiceData.paymentReceiptData) {
+    try {
+      logPrintJob(invoiceData, 'in', 'printing');
+      showPaymentReceiptModal(invoiceData.paymentReceiptData);
+      let triesPr = 0;
+      const runPr = () => {
+        if (_isPrinting && triesPr < 8) { triesPr += 1; setTimeout(runPr, 200); return; }
+        printPaymentReceiptThermal(true);
+        setPrintJobStatus(invoiceData.id, 'in', 'done');
+        if (typeof onSuccess === 'function') onSuccess();
+      };
+      setTimeout(runPr, 250);
+    } catch (e) {
+      if (typeof onFail === 'function') onFail(e);
+    }
+    return;
+  }
 
 
 
