@@ -3525,6 +3525,7 @@ function openCompanyDetail(compId) {
   if ($('compDetailProductsCount')) $('compDetailProductsCount').textContent = String((c.products || []).length);
   if ($('companyProductSearch')) $('companyProductSearch').value = '';
   renderCompanyProducts(c);
+  renderCompanyTransactions(c);
   switchTab('company-detail');
 }
 window.openCompanyDetail = openCompanyDetail;
@@ -3772,46 +3773,302 @@ async function recordCompanyPayment() {
     date: cp.date,
     partyName: c.name,
     partyPhone: c.phone || '',
+    distributorName: c.distributorName || '',
     method: payMethod,
     prevBalance: prevDebt,
     paidAmount: amt,
     remBalance: balAfter,
-    notes,
-    exchangeRate: rate
+    notes
   });
 }
 window.recordCompanyPayment = recordCompanyPayment;
+
+// ==================== إضافة دين وسجل معاملات الشركة ====================
+function openCompanyDebtModal() {
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c) return;
+  const debt = getCompanyDebt(c.id);
+  if ($('debtCompanyNameLabel')) $('debtCompanyNameLabel').textContent = c.name;
+  if ($('debtCompanyCurrentDebt')) $('debtCompanyCurrentDebt').textContent = fmtCur(debt);
+  if ($('debtCompanyCurrencyLabel')) $('debtCompanyCurrencyLabel').textContent = state.displayCurrency === 'USD' ? '$' : 'ل.س.ج';
+  if ($('debtCompanyAmount')) $('debtCompanyAmount').value = '';
+  if ($('debtCompanyNotes')) $('debtCompanyNotes').value = '';
+  updateCompanyDebtPreview();
+  openModal('companyDebtModal');
+}
+window.openCompanyDebtModal = openCompanyDebtModal;
+
+function updateCompanyDebtPreview() {
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId));
+  const debt = c ? getCompanyDebt(c.id) : 0;
+  const raw = Math.max(0, toNum($('debtCompanyAmount')?.value));
+  const amtSyp = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
+  const after = roundMoney(debt + amtSyp);
+  if ($('debtCompanyAfterVal')) $('debtCompanyAfterVal').textContent = fmtCur(after);
+}
+window.updateCompanyDebtPreview = updateCompanyDebtPreview;
+
+async function recordCompanyDebt() {
+  const compId = state.activeCompanyId;
+  const c = state.companies.find(x => String(x.id) === String(compId)); if (!c) return;
+  const raw = toNum($('debtCompanyAmount')?.value);
+  const amt = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
+  if (!(amt > 0)) return warn('خطأ', 'أدخل مبلغ دين صحيحاً');
+  const notes = ($('debtCompanyNotes')?.value || '').trim() || 'دين مضاف على الحساب';
+  const pur = {
+    id: 'pur_d_' + Date.now(),
+    ts: Date.now(),
+    date: nowStr(),
+    companyId: compId,
+    companyName: c.name,
+    items: [],
+    total: amt,
+    paid: 0,
+    remaining: amt,
+    notes,
+    isManualDebt: true,
+    exchangeRate: getRate(),
+    _isDirty: true,
+    _localTs: Date.now()
+  };
+  if (!Array.isArray(state.purchases)) state.purchases = [];
+  state.purchases.push(pur);
+  logAudit('إضافة دين شركة', `${c.name}: ${fmtCur(amt)}`);
+  const ok = await saveToStorage();
+  if (!ok) { state.purchases.pop(); return; }
+  closeModal('companyDebtModal');
+  openCompanyDetail(compId);
+  renderCompaniesGrid();
+  playSound('success');
+  toast('تمت إضافة الدين بنجاح');
+}
+window.recordCompanyDebt = recordCompanyDebt;
+
+function setCompanyTxFilter(filter) {
+  state.companyTxFilter = filter || 'all';
+  const btns = {
+    all: $('compTxFilterAll'),
+    debts: $('compTxFilterDebts'),
+    payments: $('compTxFilterPayments')
+  };
+  Object.keys(btns).forEach(k => {
+    const el = btns[k];
+    if (!el) return;
+    if (k === state.companyTxFilter) {
+      el.className = 'px-3 py-1.5 rounded-xl text-xs font-extrabold bg-ashour text-white transition';
+    } else {
+      el.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition';
+    }
+  });
+  renderCompanyTransactions();
+}
+window.setCompanyTxFilter = setCompanyTxFilter;
+
+function renderCompanyTransactions(compArg) {
+  const c = compArg || state.companies.find(x => String(x.id) === String(state.activeCompanyId));
+  const box = $('companyTransactionsList');
+  if (!c || !box) return;
+  const same = (id) => String(id) === String(c.id);
+  const filter = state.companyTxFilter || 'all';
+
+  const rows = [];
+  if (toNum(c.openingDebt) > 0) {
+    rows.push({
+      kind: 'debt',
+      ts: 0,
+      date: 'افتتاحي',
+      badge: 'رصيد افتتاحي',
+      badgeCls: 'bg-slate-200 text-slate-700',
+      title: 'رصيد افتتاحي للشركة',
+      subtitle: '',
+      amount: toNum(c.openingDebt),
+      sign: '+',
+      amtCls: 'text-rose-600'
+    });
+  }
+  (state.purchases || []).filter(p => !p.isDeleted && same(p.companyId)).forEach(p => {
+    const isManual = !!p.isManualDebt;
+    const totalAmt = p.total != null ? toNum(p.total) : toNum(p.remaining);
+    const paidAmt = toNum(p.paid);
+    const subParts = [];
+    if (p.notes) subParts.push(p.notes);
+    if (!isManual && Array.isArray(p.items) && p.items.length) subParts.push(`${p.items.length} صنف`);
+    if (paidAmt > 0) subParts.push(`مدفوع مع الفاتورة: ${fmtCur(paidAmt)}`);
+    rows.push({
+      kind: 'debt',
+      id: p.id,
+      isManual,
+      ts: toNum(p.ts),
+      date: p.date || '',
+      badge: isManual ? 'دين مضاف' : 'فاتورة شراء',
+      badgeCls: isManual ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800',
+      title: isManual ? (p.notes || 'دين على الحساب') : `فاتورة شراء #${String(p.id).slice(-6)}`,
+      subtitle: subParts.join(' • '),
+      amount: totalAmt,
+      sign: '+',
+      amtCls: 'text-rose-600',
+      canDelete: true
+    });
+  });
+  (state.companyPayments || []).filter(cp => !cp.isDeleted && same(cp.companyId)).forEach(cp => {
+    const subParts = [cp.method || 'نقدي'];
+    if (cp.notes) subParts.push(cp.notes);
+    if (cp.balanceAfter != null) subParts.push(`المتبقي بعد الدفع: ${fmtCur(cp.balanceAfter)}`);
+    rows.push({
+      kind: 'payment',
+      id: cp.id,
+      ts: toNum(cp.ts),
+      date: cp.date || '',
+      badge: 'دفعة تسديد',
+      badgeCls: 'bg-emerald-100 text-emerald-800',
+      title: `تسديد للشركة #${String(cp.id).slice(-6)}`,
+      subtitle: subParts.join(' • '),
+      amount: toNum(cp.amount),
+      sign: '−',
+      amtCls: 'text-emerald-700',
+      canPrint: true,
+      canDelete: true
+    });
+  });
+
+  const filtered = rows
+    .filter(r => filter === 'all' || (filter === 'debts' && r.kind === 'debt') || (filter === 'payments' && r.kind === 'payment'))
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+
+  if (!filtered.length) {
+    box.innerHTML = `<div class="p-8 text-center text-slate-400 text-sm font-bold"><i class="fa-solid fa-receipt text-3xl mb-2 block opacity-40"></i>لا توجد معاملات مسجّلة حتى الآن</div>`;
+    return;
+  }
+
+  box.innerHTML = filtered.map(r => {
+    const actions = [];
+    if (r.canPrint) {
+      actions.push(`<button type="button" onclick="reprintCompanyPaymentReceipt('${esc(r.id)}')" class="bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1" title="طباعة وصل التسديد"><i class="fa-solid fa-print"></i> وصل</button>`);
+    }
+    if (r.canDelete) {
+      const fn = r.kind === 'payment' ? `deleteCompanyPayment('${esc(r.id)}')` : `deleteCompanyPurchaseDebt('${esc(r.id)}')`;
+      actions.push(`<button type="button" onclick="${fn}" class="bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 px-2 py-1.5 rounded-lg text-xs font-bold transition" title="حذف"><i class="fa-solid fa-trash"></i></button>`);
+    }
+    return `<div class="p-3 bg-white hover:bg-slate-50 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-1.5 mb-1">
+          <span class="px-2 py-0.5 rounded-md text-[10.5px] font-extrabold ${r.badgeCls}">${esc(r.badge)}</span>
+          <span class="text-[11px] font-semibold text-slate-400">${esc(r.date)}</span>
+        </div>
+        <div class="text-sm font-extrabold text-slate-800 truncate">${esc(r.title)}</div>
+        ${r.subtitle ? `<div class="text-xs text-slate-500 font-semibold mt-0.5">${esc(r.subtitle)}</div>` : ''}
+      </div>
+      <div class="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+        <div class="font-extrabold text-base ${r.amtCls} whitespace-nowrap">${r.sign} ${fmtCur(r.amount)}</div>
+        <div class="flex items-center gap-1.5">${actions.join('')}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+window.renderCompanyTransactions = renderCompanyTransactions;
+
+function reprintCompanyPaymentReceipt(cpId) {
+  const cp = (state.companyPayments || []).find(x => String(x.id) === String(cpId) && !x.isDeleted);
+  if (!cp) return warn('تنبيه', 'لم يتم العثور على الدفعة');
+  const c = (state.companies || []).find(x => String(x.id) === String(cp.companyId));
+  const rem = cp.balanceAfter != null ? toNum(cp.balanceAfter) : getCompanyDebt(cp.companyId);
+  const prev = cp.balanceBefore != null ? toNum(cp.balanceBefore) : roundMoney(rem + toNum(cp.amount));
+  showPaymentReceiptModal({
+    kind: 'company',
+    id: cp.id,
+    date: cp.date || '',
+    partyName: cp.companyName || (c ? c.name : ''),
+    partyPhone: c ? (c.phone || '') : '',
+    distributorName: c ? (c.distributorName || '') : '',
+    method: cp.method || 'نقدي',
+    prevBalance: prev,
+    paidAmount: toNum(cp.amount),
+    remBalance: rem,
+    notes: cp.notes || ''
+  });
+}
+window.reprintCompanyPaymentReceipt = reprintCompanyPaymentReceipt;
+
+async function deleteCompanyPayment(cpId) {
+  const cp = (state.companyPayments || []).find(x => String(x.id) === String(cpId) && !x.isDeleted);
+  if (!cp) return;
+  const r = await Swal.fire({
+    title: 'حذف الدفعة؟',
+    text: `تأكيد أرشفة دفعة بقيمة ${fmtCur(cp.amount)}؟ سيُعاد احتساب رصيد الشركة تلقائياً.`,
+    icon: 'warning',
+    showCancelButton: true,
+    confirmButtonColor: '#dc2626',
+    cancelButtonColor: '#64748b',
+    confirmButtonText: 'نعم، حذف',
+    cancelButtonText: 'إلغاء'
+  });
+  if (!r.isConfirmed) return;
+  cp.isDeleted = true; cp.deletedAt = Date.now(); cp._localTs = Date.now(); cp._isDirty = true;
+  logAudit('أرشفة دفعة شركة', `${cp.companyName}: ${fmtCur(cp.amount)}`);
+  const ok = await saveToStorage();
+  if (!ok) { delete cp.isDeleted; delete cp.deletedAt; return; }
+  openCompanyDetail(cp.companyId);
+  renderCompaniesGrid();
+  toast('تم حذف الدفعة');
+}
+window.deleteCompanyPayment = deleteCompanyPayment;
+
+async function deleteCompanyPurchaseDebt(purId) {
+  const pur = (state.purchases || []).find(x => String(x.id) === String(purId) && !x.isDeleted);
+  if (!pur) return;
+  const label = pur.isManualDebt ? 'الدين' : 'فاتورة الشراء';
+  const r = await Swal.fire({
+    title: `حذف ${label}؟`,
+    text: `تأكيد أرشفة ${label} بقيمة ${fmtCur(pur.total != null ? pur.total : pur.remaining)}؟ سيُعاد احتساب رصيد الشركة تلقائياً.`,
+    icon: 'warning',
+    showCancelButton: true,
+    confirmButtonColor: '#dc2626',
+    cancelButtonColor: '#64748b',
+    confirmButtonText: 'نعم، حذف',
+    cancelButtonText: 'إلغاء'
+  });
+  if (!r.isConfirmed) return;
+  pur.isDeleted = true; pur.deletedAt = Date.now(); pur._localTs = Date.now(); pur._isDirty = true;
+  logAudit('أرشفة دين/مشتريات شركة', `${pur.companyName}: ${fmtCur(pur.total != null ? pur.total : pur.remaining)}`);
+  const ok = await saveToStorage();
+  if (!ok) { delete pur.isDeleted; delete pur.deletedAt; return; }
+  openCompanyDetail(pur.companyId);
+  renderCompaniesGrid();
+  toast(`تم حذف ${label}`);
+}
+window.deleteCompanyPurchaseDebt = deleteCompanyPurchaseDebt;
 
 // ==================== وصل التسديد الحراري المشترك (شركات + زبائن) ====================
 function showPaymentReceiptModal(data) {
   if (!data) return;
   state.currentPaymentReceipt = data;
-  const info = state.storeInfo || {};
-  const rate = toNum(data.exchangeRate) > 0 ? toNum(data.exchangeRate) : getRate();
   const isCompany = data.kind === 'company';
 
-  if ($('prStoreName')) $('prStoreName').textContent = info.name || 'مركز عاشور';
-  if ($('prStorePhone')) $('prStorePhone').textContent = info.phone ? `هاتف: ${info.phone}` : '';
-  if ($('prStoreAddress')) $('prStoreAddress').textContent = info.address || '';
   if ($('prTitle')) $('prTitle').textContent = isCompany ? 'وصل تسديد دفعة — شركة' : 'وصل تسديد دفعة — زبون';
   if ($('prNum')) $('prNum').textContent = String(data.id || '').slice(-8);
   if ($('prDate')) $('prDate').textContent = data.date || nowStr();
-  if ($('prPartyLabel')) $('prPartyLabel').textContent = isCompany ? 'الشركة:' : 'الزبون:';
+  if ($('prPartyLabel')) $('prPartyLabel').textContent = isCompany ? 'اسم الشركة:' : 'اسم الزبون:';
   if ($('prPartyName')) $('prPartyName').textContent = data.partyName || '-';
   if ($('prMethod')) $('prMethod').textContent = data.method || 'نقدي';
   if ($('prPrevBalance')) $('prPrevBalance').textContent = fmtSypVal(data.prevBalance || 0);
   if ($('prPaidAmount')) $('prPaidAmount').textContent = fmtSypVal(data.paidAmount || 0);
-  if ($('prPaidUsd')) $('prPaidUsd').textContent = fmtUsdVal(data.paidAmount || 0, rate);
   if ($('prRemBalance')) $('prRemBalance').textContent = fmtSypVal(data.remBalance || 0);
-  if ($('prRemUsd')) $('prRemUsd').textContent = fmtUsdVal(data.remBalance || 0, rate);
-  if ($('prRate')) $('prRate').textContent = `1$ = ${rate} ل.س.ج`;
-  if ($('prFooterMsg')) $('prFooterMsg').textContent = info.footerMsg || 'شكراً لتعاملكم معنا';
   if ($('prNotesRow') && $('prNotes')) {
     if (data.notes) {
       $('prNotes').textContent = data.notes;
       $('prNotesRow').classList.remove('hidden');
     } else {
       $('prNotesRow').classList.add('hidden');
+    }
+  }
+  const compSig = $('prCompanySigRow'), cliSig = $('prClientSigRow');
+  if (compSig && cliSig) {
+    if (isCompany) {
+      if ($('prDistributorName')) $('prDistributorName').textContent = data.distributorName || '-';
+      compSig.classList.remove('hidden');
+      cliSig.classList.add('hidden');
+    } else {
+      compSig.classList.add('hidden');
+      cliSig.classList.remove('hidden');
     }
   }
   openModal('paymentReceiptModal');
@@ -3834,8 +4091,7 @@ function reprintClientPaymentReceipt(payId) {
     prevBalance: prev,
     paidAmount: toNum(p.amount),
     remBalance: rem,
-    notes: p.notes || '',
-    exchangeRate: toNum(p.exchangeRate) || getRate()
+    notes: p.notes || ''
   });
 }
 window.reprintClientPaymentReceipt = reprintClientPaymentReceipt;
@@ -3859,22 +4115,19 @@ window.printPaymentReceiptThermal = printPaymentReceiptThermal;
 function sharePaymentReceiptWhatsApp() {
   const d = state.currentPaymentReceipt;
   if (!d) return;
-  const info = state.storeInfo || {};
-  const rate = toNum(d.exchangeRate) > 0 ? toNum(d.exchangeRate) : getRate();
+  const isCompany = d.kind === 'company';
   const lines = [
-    `*${info.name || 'مركز عاشور'}*`,
-    d.kind === 'company' ? '📄 *وصل تسديد دفعة — شركة*' : '📄 *وصل تسديد دفعة — زبون*',
+    isCompany ? '📄 *وصل تسديد دفعة — شركة*' : '📄 *وصل تسديد دفعة — زبون*',
     `رقم الوصل: ${String(d.id || '').slice(-8)}`,
-    `التاريخ: ${d.date || ''}`,
-    `${d.kind === 'company' ? 'الشركة' : 'الزبون'}: ${d.partyName || '-'}`,
+    `التاريخ والوقت: ${d.date || ''}`,
+    `${isCompany ? 'اسم الشركة' : 'اسم الزبون'}: ${d.partyName || '-'}`,
     `طريقة الدفع: ${d.method || 'نقدي'}`,
     '------------------',
     `الرصيد السابق: ${fmtSypVal(d.prevBalance || 0)}`,
-    `✅ *المبلغ المدفوع: ${fmtSypVal(d.paidAmount || 0)}* (${fmtUsdVal(d.paidAmount || 0, rate)})`,
-    `المتبقي: ${fmtSypVal(d.remBalance || 0)} (${fmtUsdVal(d.remBalance || 0, rate)})`,
+    `✅ *المبلغ المدفوع: ${fmtSypVal(d.paidAmount || 0)}*`,
+    `الرصيد المتبقي: ${fmtSypVal(d.remBalance || 0)}`,
     d.notes ? `ملاحظات: ${d.notes}` : '',
-    '------------------',
-    `سعر الصرف: 1$ = ${rate} ل.س.ج`
+    isCompany && d.distributorName ? `اسم المندوب: ${d.distributorName}` : ''
   ].filter(Boolean).join('\n');
   const phone = String(d.partyPhone || '').replace(/[^0-9]/g, '');
   const url = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(lines)}` : `https://wa.me/?text=${encodeURIComponent(lines)}`;
