@@ -914,7 +914,8 @@ tailwind.config = {
         </div>
       </div>
       <div id="companyDetailActions" class="flex flex-wrap items-center gap-2 shrink-0">
-        <button type="button" onclick="openCompanyModal(state.activeCompanyId)" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3 py-2 rounded-xl text-sm font-bold transition"><i class="fa-solid fa-pen"></i> تعديل البيانات</button>
+        <button type="button" onclick="openCompanyModal(state.activeCompanyId)" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3 py-2 rounded-xl text-sm font-bold transition"><i class="fa-solid fa-pen"></i> تعديل</button>
+        <button type="button" onclick="openCompanyDebtModal()" class="bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-2 rounded-xl text-sm font-extrabold shadow-sm transition flex items-center gap-1.5"><i class="fa-solid fa-plus-circle"></i> إضافة دين</button>
         <button type="button" onclick="openCompanyPaymentModal()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-sm font-extrabold shadow-sm transition flex items-center gap-1.5"><i class="fa-solid fa-money-bill-transfer"></i> تسديد مبلغ</button>
       </div>
     </div>
@@ -963,6 +964,19 @@ tailwind.config = {
         </div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" id="companyProductsGrid"></div>
+    </div>
+
+    <!-- سجل معاملات الشركة -->
+    <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3 num-tabular">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <h3 class="text-lg font-extrabold text-ashour flex items-center gap-2"><i class="fa-solid fa-clock-rotate-left text-ashour-gold"></i> سجل المعاملات</h3>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" id="compTxFilterAll" onclick="setCompanyTxFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-ashour text-white transition">الكل</button>
+          <button type="button" id="compTxFilterDebts" onclick="setCompanyTxFilter('debts')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">الديون والفواتير</button>
+          <button type="button" id="compTxFilterPayments" onclick="setCompanyTxFilter('payments')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">الدفعات</button>
+        </div>
+      </div>
+      <div id="companyTransactionsList" class="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden bg-slate-50/40"></div>
     </div>
   </div>
 
@@ -1402,6 +1416,41 @@ tailwind.config = {
   </div>
 </div>
 
+<!-- إضافة دين للشركة -->
+<div id="companyDebtModal" onclick="if(event.target===this)closeModal('companyDebtModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-3.5 modal-anim">
+    <div class="flex items-center justify-between">
+      <h3 class="text-lg font-extrabold text-rose-700 flex items-center gap-2"><i class="fa-solid fa-file-invoice-dollar"></i> إضافة دين على الحساب للشركة</h3>
+      <button type="button" onclick="closeModal('companyDebtModal')" class="text-slate-400 hover:text-slate-700 text-xl font-bold px-1">&times;</button>
+    </div>
+    <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex justify-between items-center text-sm font-bold num-tabular">
+      <div>
+        <div id="debtCompanyNameLabel" class="text-slate-700 text-xs">الشركة</div>
+        <div class="text-slate-500 text-[11px] font-semibold">الرصيد الحالي للشركة</div>
+      </div>
+      <div id="debtCompanyCurrentDebt" class="text-lg font-extrabold text-rose-600">0</div>
+    </div>
+    <div class="space-y-3 text-sm font-bold num-tabular">
+      <div>
+        <label class="block mb-1 text-xs text-slate-600">مبلغ الدين (<span id="debtCompanyCurrencyLabel">ل.س.ج</span>):</label>
+        <input type="number" step="any" min="0" id="debtCompanyAmount" oninput="updateCompanyDebtPreview()" placeholder="0" class="w-full bg-slate-50 border-2 border-rose-300 rounded-xl p-3 text-lg font-extrabold text-rose-700 focus:outline-none focus:border-rose-600">
+      </div>
+      <div>
+        <label class="block mb-1 text-xs text-slate-600">ملاحظة / رقم فاتورة (اختياري):</label>
+        <input type="text" id="debtCompanyNotes" placeholder="مثال: فاتورة رقم 124 أو بضاعة جديدة..." class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-sm">
+      </div>
+      <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2.5 flex justify-between items-center text-xs">
+        <span class="text-rose-700">الرصيد الجديد بعد الإضافة:</span>
+        <span id="debtCompanyAfterVal" class="font-extrabold text-rose-700 text-sm">0</span>
+      </div>
+    </div>
+    <div class="flex gap-2 pt-1">
+      <button type="button" onclick="recordCompanyDebt()" class="flex-1 bg-rose-600 hover:bg-rose-700 text-white py-3 rounded-xl font-extrabold text-sm shadow-sm flex items-center justify-center gap-1.5"><i class="fa-solid fa-plus-circle"></i> حفظ الدين</button>
+      <button type="button" onclick="closeModal('companyDebtModal')" class="bg-slate-200 hover:bg-slate-300 text-slate-700 py-3 px-4 rounded-xl font-bold text-sm">إلغاء</button>
+    </div>
+  </div>
+</div>
+
 <!-- تسديد شركة -->
 <div id="companyPaymentModal" onclick="if(event.target===this)closeModal('companyPaymentModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
   <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-3.5 modal-anim">
@@ -1459,53 +1508,52 @@ tailwind.config = {
 
     <div id="printablePaymentReceipt" class="p-4 text-sm text-black border border-dashed border-slate-400 bg-white rounded-xl num-tabular">
       <div class="text-center mb-2">
-        <img src="./logo.png" alt="Logo" style="max-width: 135px; margin: 0 auto 4px; display: block;">
-        <h2 id="prStoreName" class="text-base font-extrabold text-center leading-tight"></h2>
-        <p id="prStorePhone" class="text-[10px] font-bold text-slate-700 leading-tight"></p>
-        <p id="prStoreAddress" class="text-[10px] font-bold text-slate-700 leading-tight"></p>
+        <img src="./logo.png" alt="مركز عاشور" style="max-width: 150px; margin: 0 auto 2px; display: block;">
       </div>
 
-      <div id="prTitle" class="text-center text-xs font-extrabold border-t-2 border-b-2 border-black py-1 my-2 tracking-wide">وصل تسديد دفعة</div>
+      <div id="prTitle" class="text-center text-[13px] font-extrabold border-t-2 border-b-2 border-black py-1.5 my-2 tracking-wide bg-slate-100 rounded-sm">وصل تسديد دفعة</div>
 
-      <div class="space-y-1 text-[11px] font-bold mb-2">
+      <div class="space-y-1.5 text-[11.5px] font-bold mb-2.5 px-0.5">
         <div class="flex justify-between gap-2"><span>رقم الوصل:</span><span id="prNum" class="font-extrabold"></span></div>
         <div class="flex justify-between gap-2"><span>التاريخ والوقت:</span><span id="prDate"></span></div>
         <div class="flex justify-between gap-2"><span id="prPartyLabel">الطرف:</span><span id="prPartyName" class="font-extrabold"></span></div>
         <div class="flex justify-between gap-2"><span>طريقة الدفع:</span><span id="prMethod"></span></div>
       </div>
 
-      <div class="border-t border-b border-dashed border-black py-2.5 my-2 space-y-1.5 text-xs font-bold">
-        <div class="flex justify-between items-center">
+      <div class="border-t-2 border-b-2 border-dashed border-black py-2.5 my-2 space-y-2 text-xs font-bold">
+        <div class="flex justify-between items-center px-1">
           <span>الرصيد السابق:</span>
-          <span id="prPrevBalance" class="font-bold"></span>
+          <span id="prPrevBalance" class="font-extrabold"></span>
         </div>
-        <div class="flex justify-between items-center bg-slate-100 rounded-md px-2 py-1.5 text-sm font-extrabold border border-black/30">
+        <div class="flex justify-between items-center bg-slate-100 rounded-md px-2.5 py-2 text-[14px] font-extrabold border border-black/40">
           <span>المبلغ المدفوع:</span>
-          <div class="text-left">
-            <div id="prPaidAmount"></div>
-            <div id="prPaidUsd" class="text-[10px] font-bold text-slate-700"></div>
-          </div>
+          <span id="prPaidAmount"></span>
         </div>
-        <div class="flex justify-between items-center text-sm font-extrabold pt-0.5">
+        <div class="flex justify-between items-center px-1 text-[13px] font-extrabold pt-0.5">
           <span>الرصيد المتبقي:</span>
-          <div class="text-left">
-            <div id="prRemBalance"></div>
-            <div id="prRemUsd" class="text-[10px] font-bold text-slate-700"></div>
-          </div>
+          <span id="prRemBalance"></span>
         </div>
       </div>
 
-      <div id="prNotesRow" class="text-[11px] font-bold mb-2 hidden">
+      <div id="prNotesRow" class="text-[11px] font-bold mb-2 px-0.5 hidden">
         <span>ملاحظات: </span><span id="prNotes" class="font-semibold"></span>
       </div>
 
-      <div class="flex justify-between text-[10px] font-bold text-slate-600 pt-1 border-t border-dotted border-slate-400">
-        <span>سعر الصرف:</span>
-        <span id="prRate"></span>
-      </div>
-      <div class="text-center text-[10px] font-bold mt-2 pt-1.5 border-t border-dashed border-black/50 space-y-0.5">
-        <p id="prFooterMsg">شكراً لتعاملكم معنا</p>
-        <p class="text-[9px] text-slate-600">توقيع المستلم: ........................</p>
+      <div id="prSigBlock" class="mt-3 pt-2 border-t border-dotted border-black/60 text-[11px] font-bold">
+        <div id="prCompanySigRow" class="grid grid-cols-2 gap-2 text-center hidden">
+          <div>
+            <div class="text-slate-600 text-[10px]">اسم المندوب</div>
+            <div id="prDistributorName" class="font-extrabold mt-1 border-b border-dashed border-black/50 pb-1 min-h-[20px]">-</div>
+          </div>
+          <div>
+            <div class="text-slate-600 text-[10px]">توقيع المستلم</div>
+            <div class="mt-1 border-b border-dashed border-black/50 pb-1 min-h-[20px]">&nbsp;</div>
+          </div>
+        </div>
+        <div id="prClientSigRow" class="text-center space-y-1.5">
+          <div class="text-[10.5px] font-bold">شكراً لتعاملكم معنا</div>
+          <div class="text-[10px] text-slate-700 pt-1">توقيع المستلم: ........................</div>
+        </div>
       </div>
     </div>
 
@@ -1796,14 +1844,14 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=107"></script>
-<script src="firebase-sync.js?v=107"></script>
-<script src="db.js?v=107"></script>
-<script src="app.js?v=107"></script>
-<script src="./store-orders-sync.js?v=107" defer></script>
-<script src="updates.js?v=107"></script>
-<script src="upgrade.js?v=107"></script>
-<script src="local-sync.js?v=107"></script>
+<script src="auth-login.js?v=108"></script>
+<script src="firebase-sync.js?v=108"></script>
+<script src="db.js?v=108"></script>
+<script src="app.js?v=108"></script>
+<script src="./store-orders-sync.js?v=108" defer></script>
+<script src="updates.js?v=108"></script>
+<script src="upgrade.js?v=108"></script>
+<script src="local-sync.js?v=108"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
