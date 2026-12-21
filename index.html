@@ -76,12 +76,16 @@ tailwind.config = {
   @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
   .animate-shake { animation: shake 0.35s ease; }
 
-  @keyframes cartItemIn { from { opacity: 0; transform: translateX(-24px) scale(0.92); background: #d1fae5; } 60% { background: #a7f3d0; } to { opacity: 1; transform: translateX(0) scale(1); background: transparent; } }
-  .cart-item-new { animation: cartItemIn 0.55s cubic-bezier(.2,.8,.2,1); }
-  @keyframes productFlash { 0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(15,92,78,0.65); } 50% { transform: scale(1.06); box-shadow: 0 0 0 10px rgba(15,92,78,0); } 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(15,92,78,0); } }
-  .product-flash { animation: productFlash 0.55s ease; }
-  @keyframes floatUp { 0% { opacity: 1; transform: translateY(0) scale(1); } 100% { opacity: 0; transform: translateY(-60px) scale(1.2); } }
-  .float-plus { position: absolute; top: 8px; right: 8px; pointer-events: none; background: #10b981; color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 800; animation: floatUp 0.7s ease forwards; z-index: 10; }
+  @keyframes cartItemIn { 0% { background-color: #d1fae5; } 100% { background-color: transparent; } }
+  .cart-item-new { animation: cartItemIn 0.55s ease-out; }
+  @keyframes productFlash { 0% { border-color: #0F5C4E; background-color: #ecfdf5; } 100% { background-color: #fff; } }
+  .product-flash { animation: productFlash 0.4s ease-out; }
+  @keyframes floatUp { 0% { opacity: 1; transform: translate3d(0, 0, 0); } 100% { opacity: 0; transform: translate3d(0, -22px, 0); } }
+  .float-plus { position: absolute; top: 6px; left: 6px; pointer-events: none; background: #059669; color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 11px; font-weight: 800; animation: floatUp 0.5s ease-out forwards; z-index: 10; will-change: opacity, transform; }
+  #cartItemsList, #posProductsGrid { overflow-x: hidden; }
+  .pos-pin-badge { position: absolute; top: -5px; left: 8px; background: #f59e0b; color: #fff; width: 20px; height: 20px; border-radius: 999px; display: flex; align-items: center; justify-content: center; font-size: 9.5px; box-shadow: 0 2px 6px rgba(245,158,11,.45); z-index: 5; pointer-events: none; }
+  .pos-card-pressing { border-color: #f59e0b !important; background-color: #fffbeb !important; }
+  .pos-card-touch { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
   .tab-btn { transition: background-color 0.2s ease, color 0.2s ease; }
   .tab-btn.active { background-color: rgba(255, 255, 255, 0.22); box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
@@ -1844,14 +1848,14 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=108"></script>
-<script src="firebase-sync.js?v=108"></script>
-<script src="db.js?v=108"></script>
-<script src="app.js?v=108"></script>
-<script src="./store-orders-sync.js?v=108" defer></script>
-<script src="updates.js?v=108"></script>
-<script src="upgrade.js?v=108"></script>
-<script src="local-sync.js?v=108"></script>
+<script src="auth-login.js?v=110"></script>
+<script src="firebase-sync.js?v=110"></script>
+<script src="db.js?v=110"></script>
+<script src="app.js?v=110"></script>
+<script src="./store-orders-sync.js?v=110" defer></script>
+<script src="updates.js?v=110"></script>
+<script src="upgrade.js?v=110"></script>
+<script src="local-sync.js?v=110"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
@@ -1879,6 +1883,20 @@ tailwind.config = {
     </div>
     <div id="printQueueList" class="space-y-2"></div>
     <button type="button" onclick="closeModal('printQueueModal')" class="w-full bg-slate-200 text-slate-700 py-2 rounded-xl font-bold text-sm">إغلاق</button>
+  </div>
+</div>
+
+<!-- قائمة الضغط المطول لترتيب وتثبيت المنتج -->
+<div id="posProductQuickMenu" onclick="if(event.target===this)closeModal('posProductQuickMenu')" class="fixed inset-0 bg-black/50 z-[96] hidden items-end sm:items-center justify-center p-3 sm:p-4">
+  <div class="bg-white rounded-2xl max-w-xs w-full p-4 shadow-2xl space-y-3 modal-anim">
+    <div class="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+      <div class="min-w-0">
+        <span class="text-[10.5px] font-bold text-amber-600 block">خيارات ترتيب المنتج</span>
+        <h4 id="posQuickMenuTitle" class="font-extrabold text-sm text-slate-800 truncate">اسم المنتج</h4>
+      </div>
+      <button type="button" onclick="closeModal('posProductQuickMenu')" class="text-slate-400 hover:text-slate-700 text-xl font-bold px-1">&times;</button>
+    </div>
+    <div id="posQuickMenuActions" class="space-y-2 text-sm font-bold"></div>
   </div>
 </div>
 </body>
