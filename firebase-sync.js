@@ -1,4 +1,3 @@
-
 // firebase-sync.js — مزامنة ذكية بين الأجهزة (المرحلة 2: Delta Sync + 4 مستمعات + طابور IndexedDB + Mutex + Delta Upload)
 const FireSync = {
   currentUser: null,
@@ -218,12 +217,11 @@ const FireSync = {
       }
 
       const merged = { ...remote };
-      if (remote.isDeleted) {
-        // الحذف الأحدث فقط هو الذي يفوز
+      if (remote.isDeleted || local.isDeleted) {
+        // الحذف نهائي عبر الأجهزة حتى لا يعيد جهاز آخر إحياء سجل محذوف
         merged.isDeleted = true;
-        merged.deletedAt = remote.deletedAt || local.deletedAt || Date.now();
+        merged.deletedAt = Math.max(Number(remote.deletedAt) || 0, Number(local.deletedAt) || 0, Date.now());
       } else {
-        // تعديل أحدث من الجهاز الآخر يعيد السجل حتى لو كان محلياً محذوفاً
         delete merged.isDeleted;
         delete merged.deletedAt;
       }
