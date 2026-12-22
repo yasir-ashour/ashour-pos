@@ -1629,14 +1629,13 @@ tailwind.config = {
       <div class="border-b border-black border-dashed my-1"></div>
       
       <div class="space-y-0.5 text-[11px] font-bold">
-        <div class="flex justify-between gap-2"><span>الرصيد السابق:</span><span id="recPrevBalance">0</span></div>
-        <div class="flex justify-between gap-2"><span>المجموع:</span><span id="recSubtotal">0</span></div>
+        <div class="flex justify-between gap-2"><span>الدين السابق:</span><span id="recPrevBalance">0</span></div>
+        <div class="flex justify-between gap-2"><span>مجموع الفاتورة:</span><span id="recSubtotal">0</span></div>
         <div id="recDiscountRow" class="flex justify-between gap-2 hidden"><span>الخصم:</span><span id="recDiscount">0</span></div>
         <div class="flex justify-between gap-2 font-bold"><span>الصافي:</span><span id="recTotal">0</span></div>
         <div class="flex justify-between gap-2"><span>المدفوع:</span><span id="recPaid">0</span></div>
-        <div id="recDebtPaidRow" class="flex justify-between gap-2 hidden"><span>سداد دين سابق:</span><span id="recDebtPaid">0</span></div>
         <div class="flex justify-between gap-2"><span>الباقي:</span><span id="recRemaining">0</span></div>
-        <div class="flex justify-between gap-2 border-t border-black pt-0.5 mt-0.5"><span>الرصيد الحالي:</span><span id="recCurrentBalance">0</span></div>
+        <div class="flex justify-between gap-2 border-t border-black pt-0.5 mt-0.5"><span>المبلغ المتبقي الكامل:</span><span id="recCurrentBalance">0</span></div>
       </div>
       
       <div class="border-b border-black border-dashed my-1.5"></div>
@@ -1645,7 +1644,6 @@ tailwind.config = {
         <p class="font-bold">شكراً لتعاملكم معنا</p>
         <p id="recFooterTagline" class="text-[9px] mt-0.5"></p>
         <p id="recTimestamp" class="text-[9px] mt-0.5"></p>
-        <div id="recQrWrap" class="flex justify-center mt-2 hidden"><canvas id="recQrCanvas" style="width:136px;max-width:100%;height:auto;image-rendering:pixelated;"></canvas></div>
       </div>
     </div>
 
@@ -1848,14 +1846,14 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=110"></script>
-<script src="firebase-sync.js?v=110"></script>
-<script src="db.js?v=110"></script>
-<script src="app.js?v=110"></script>
-<script src="./store-orders-sync.js?v=110" defer></script>
-<script src="updates.js?v=110"></script>
-<script src="upgrade.js?v=110"></script>
-<script src="local-sync.js?v=110"></script>
+<script src="auth-login.js?v=111"></script>
+<script src="firebase-sync.js?v=111"></script>
+<script src="db.js?v=111"></script>
+<script src="app.js?v=111"></script>
+<script src="./store-orders-sync.js?v=111" defer></script>
+<script src="updates.js?v=111"></script>
+<script src="upgrade.js?v=111"></script>
+<script src="local-sync.js?v=111"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
