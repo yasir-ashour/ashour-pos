@@ -1384,9 +1384,10 @@ tailwind.config = {
         </div>
       </div>
       <div class="grid grid-cols-2 gap-2 mt-3 bg-amber-50 p-3 rounded-xl border border-amber-200">
-        <div><label class="block mb-1 text-amber-800">إجمالي الفاتورة:</label><input type="number" step="any" id="purTotalAmount" readonly class="w-full border border-amber-300 bg-white rounded-xl p-2.5 font-bold text-amber-900"></div>
-        <div><label class="block mb-1 text-emerald-700">المدفوع:</label><input type="number" step="any" id="purPaidAmount" oninput="updatePurchaseCalc()" placeholder="0" class="w-full border border-emerald-300 bg-white rounded-xl p-2.5 font-bold"></div>
+        <div><label class="block mb-1 text-amber-800">إجمالي الفاتورة (اختياري بدون أصناف):</label><input type="number" step="any" min="0" id="purTotalAmount" oninput="updatePurchaseCalc()" placeholder="0" class="w-full border border-amber-300 bg-white rounded-xl p-2.5 font-bold text-amber-900"></div>
+        <div><label class="block mb-1 text-emerald-700">المدفوع مع الفاتورة:</label><input type="number" step="any" min="0" id="purPaidAmount" oninput="updatePurchaseCalc()" placeholder="0" class="w-full border border-emerald-300 bg-white rounded-xl p-2.5 font-bold"></div>
       </div>
+      <div><label class="block mb-1 text-xs text-slate-600">ملاحظة الفاتورة (اختياري):</label><input type="text" id="purNotes" placeholder="مثال: فاتورة بضاعة رقم..." class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-sm"></div>
       <div id="purDebtAfterInfo" class="text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 rounded-xl p-2.5">المتبقي: 0 ل.س.ج</div>
     </div>
     <div class="flex gap-2 pt-2">
@@ -1416,6 +1417,49 @@ tailwind.config = {
     <div class="flex gap-2 pt-2">
       <button onclick="savePersonDebt()" class="flex-1 bg-ashour text-white py-2.5 rounded-xl font-bold text-sm">حفظ</button>
       <button onclick="closeModal('personDebtModal')" class="bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl font-bold text-sm">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<!-- تعديل / زيادة / تسديد جزئي لدين شخصي -->
+<div id="personDebtAdjustModal" onclick="if(event.target===this)closeModal('personDebtAdjustModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3.5 modal-anim">
+    <div class="flex items-center justify-between">
+      <h3 id="pdAdjTitle" class="text-lg font-extrabold text-ashour">تعديل الدين</h3>
+      <button type="button" onclick="closeModal('personDebtAdjustModal')" class="text-slate-400 hover:text-slate-700 text-xl font-bold px-1">&times;</button>
+    </div>
+    <input type="hidden" id="pdAdjId">
+    <input type="hidden" id="pdAdjKind" value="add">
+    <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex justify-between items-center text-sm font-bold num-tabular">
+      <div>
+        <div id="pdAdjName" class="text-slate-700 text-xs">الشخص</div>
+        <div class="text-slate-500 text-[11px] font-semibold">الرصيد الحالي</div>
+      </div>
+      <div id="pdAdjCurrentBal" class="text-lg font-extrabold text-slate-800">0</div>
+    </div>
+    <div class="space-y-3 text-sm font-bold num-tabular">
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="text-xs text-slate-600">المبلغ (<span id="pdAdjCurLabel">ل.س.ج</span>):</label>
+          <div id="pdAdjQuickBtns" class="hidden flex gap-1.5">
+            <button type="button" onclick="fillPersonDebtAdjust(0.5)" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded-md text-[11px] font-bold">نصف</button>
+            <button type="button" onclick="fillPersonDebtAdjust(1)" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md text-[11px] font-bold">كامل</button>
+          </div>
+        </div>
+        <input type="number" step="any" min="0" id="pdAdjAmount" oninput="updatePersonDebtAdjustPreview()" placeholder="50" class="w-full bg-slate-50 border-2 border-slate-300 rounded-xl p-3 text-lg font-extrabold focus:outline-none focus:border-ashour">
+      </div>
+      <div>
+        <label class="block mb-1 text-xs text-slate-600">ملاحظة (اختياري):</label>
+        <input type="text" id="pdAdjNote" placeholder="سبب الزيادة أو الدفعة..." class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-sm">
+      </div>
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex justify-between items-center text-xs">
+        <span class="text-slate-600">الرصيد الجديد بعد العملية:</span>
+        <span id="pdAdjAfterVal" class="font-extrabold text-slate-800 text-sm">0</span>
+      </div>
+    </div>
+    <div class="flex gap-2 pt-1">
+      <button type="button" id="pdAdjSaveBtn" onclick="savePersonDebtAdjustment()" class="flex-1 bg-ashour text-white py-2.5 rounded-xl font-extrabold text-sm">حفظ</button>
+      <button type="button" onclick="closeModal('personDebtAdjustModal')" class="bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl font-bold text-sm">إلغاء</button>
     </div>
   </div>
 </div>
@@ -1846,14 +1890,14 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=111"></script>
-<script src="firebase-sync.js?v=111"></script>
-<script src="db.js?v=111"></script>
-<script src="app.js?v=111"></script>
-<script src="./store-orders-sync.js?v=111" defer></script>
-<script src="updates.js?v=111"></script>
-<script src="upgrade.js?v=111"></script>
-<script src="local-sync.js?v=111"></script>
+<script src="auth-login.js?v=113"></script>
+<script src="firebase-sync.js?v=113"></script>
+<script src="db.js?v=113"></script>
+<script src="app.js?v=113"></script>
+<script src="./store-orders-sync.js?v=113" defer></script>
+<script src="updates.js?v=113"></script>
+<script src="upgrade.js?v=113"></script>
+<script src="local-sync.js?v=113"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
