@@ -51,10 +51,10 @@
       '#printablePaymentReceipt{zoom:' + payZoom + '!important;width:' + payWidth + '!important;max-width:' + payWidth + '!important;}' +
       '#printablePaymentReceipt img{display:' + (pay.showLogo ? 'block' : 'none') + '!important;}' +
       '}';
-    const sh = $('recCustomHeader'); if (sh) { sh.textContent = sale.header || ''; sh.style.display = sale.header ? '' : 'none'; }
+    const sh = $('recCustomHeader'); if (sh) { sh.textContent = sale.header || ''; sh.classList.toggle('hidden', !sale.header); }
     const sf = $('recFooterTagline'); if (sf) sf.textContent = sale.footer || '';
-    const ph = $('prCustomHeader'); if (ph) { ph.textContent = pay.header || ''; ph.style.display = pay.header ? '' : 'none'; }
-    const pf = $('prCustomFooter'); if (pf) pf.textContent = pay.footer || '';
+    const ph = $('prCustomHeader'); if (ph) { ph.textContent = pay.header || ''; ph.classList.toggle('hidden', !pay.header); }
+    const pf = $('prCustomFooter'); if (pf) { pf.textContent = pay.footer || ''; pf.classList.toggle('hidden', !pay.footer); }
     const contact = $('recStorePhone');
     const address = $('recStoreAddress');
     if (contact) contact.style.display = sale.showContact ? '' : 'none';
@@ -201,7 +201,7 @@
         paper.style.width = narrow ? '54mm' : '74mm';
         paper.style.maxWidth = narrow ? '54mm' : '74mm';
         const style = $('ashourDocumentPrintStyle');
-        if (style) style.textContent = style.textContent.replace(/@page\\{size:[^;]+;/, '@page{size:' + (narrow ? '58mm' : '80mm') + ' auto;');
+        if (style) style.textContent = style.textContent.replace(/@page\{size:[^;]+;/, '@page{size:' + (narrow ? '58mm' : '80mm') + ' auto;');
       }
       document.body.appendChild(root);
       document.body.classList.add('ashour-print-document-mode');
@@ -238,8 +238,13 @@
     if (typeof logPrintJob === 'function') logPrintJob(job, 'out', 'queued');
     let sent = false;
     try {
-      sent = !!(window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function' &&
-        await window.FireSync.sendPrintJobToCloud(job));
+      if (window.LocalSync && window.LocalSync.isEnabled && window.LocalSync.isEnabled() &&
+          window.LocalSync.connected && typeof window.LocalSync.sendPrintJob === 'function') {
+        sent = !!window.LocalSync.sendPrintJob(job);
+      }
+      if (!sent && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
+        sent = !!(await window.FireSync.sendPrintJobToCloud(job));
+      }
     } catch (_) { sent = false; }
     if (typeof setPrintJobStatus === 'function') setPrintJobStatus(job.id, 'out', sent ? 'sent' : 'failed');
     if (typeof Swal !== 'undefined') {
