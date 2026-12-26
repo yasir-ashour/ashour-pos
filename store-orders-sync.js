@@ -198,7 +198,7 @@
       (err) => {
         authState = err && err.code === "permission-denied" ? "denied" : "error";
         authMessage = authState === "denied"
-          ? "هذا الحساب ليس أدمن في مشروع Ashour. سجّل الدخول بحساب الأدمن الصحيح."
+          ? "تم رفض الوصول لمجموعة orders. تأكد من أن هذا الحساب أدمن وأن قواعد firestore.rules لمشروع الكتالوج تسمح له بقراءة orders."
           : (err && err.message ? err.message : "تعذّر جلب الطلبات");
         render();
       }
