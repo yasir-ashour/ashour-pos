@@ -761,6 +761,7 @@ const FireSync = {
       exchangeRate: Number(s.exchangeRate) || 0,
       displayCurrency: s.displayCurrency === 'USD' ? 'USD' : 'SYP',
       printerWidth: Number(s.printerWidth) === 58 ? 58 : 80,
+      printSettings: (s.printSettings && typeof s.printSettings === 'object') ? s.printSettings : null,
       darkMode: !!s.darkMode,
       invoiceCounter: Number(s.invoiceCounter) || 1000,
       cloudEpoch: Number(s.cloudEpoch) || 0,
@@ -782,6 +783,7 @@ const FireSync = {
       exchangeRate: Number(r.exchangeRate) || 0,
       displayCurrency: r.displayCurrency === 'USD' ? 'USD' : 'SYP',
       printerWidth: Number(r.printerWidth) === 58 ? 58 : 80,
+      printSettings: (r.printSettings && typeof r.printSettings === 'object') ? r.printSettings : null,
       darkMode: !!r.darkMode,
       invoiceCounter: Number(r.invoiceCounter) || 0,
       cloudEpoch: Number(r.cloudEpoch) || 0,
@@ -915,6 +917,7 @@ const FireSync = {
     if (Number(remote.exchangeRate) > 0) state.exchangeRate = Number(remote.exchangeRate);
     if (remote.displayCurrency === 'USD' || remote.displayCurrency === 'SYP') state.displayCurrency = remote.displayCurrency;
     if (Number(remote.printerWidth) === 58 || Number(remote.printerWidth) === 80) state.printerWidth = Number(remote.printerWidth);
+    if (remote.printSettings && typeof remote.printSettings === 'object') state.printSettings = remote.printSettings;
     if (typeof remote.darkMode === 'boolean') state.darkMode = remote.darkMode;
     if (Number(remote.invoiceCounter) > 0) state.invoiceCounter = Math.max(Number(state.invoiceCounter) || 0, Number(remote.invoiceCounter));
     if (remoteEpoch) state.cloudEpoch = Math.max(Number(state.cloudEpoch) || 0, remoteEpoch);
