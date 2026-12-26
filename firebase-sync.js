@@ -87,8 +87,6 @@ const FireSync = {
     const c = JSON.parse(JSON.stringify(item));
     delete c._isDirty;
     delete c._mirroredAt;
-    delete c._baseStock;
-    delete c._stockDelta;
     delete c._cloudFail;
     const ts = this._touched(item) || Date.now();
     c.updatedAt = Number(c.updatedAt) || ts;
@@ -100,7 +98,6 @@ const FireSync = {
     const c = { ...item };
     delete c._mirroredAt;
     delete c._isDirty;
-    delete c._baseStock;
     delete c._cloudFail;
     return JSON.stringify(c);
   },
@@ -454,7 +451,7 @@ const FireSync = {
         queryRef = colRef.where('ts', '>=', cutoff);
         // جلب الفواتير المفتوحة/غير المسددة الأقدم من 45 يوماً حتى لا تضيع أرصدة الديون على جهاز جديد
         colRef.where('remaining', '>', 0).get().then((openSnap) => {
-          if (this._wiping || typeof state === 'undefined' || !openSnap || openSnap.empty) return;
+          if (this._wiping || this._wipingRemote || typeof state === 'undefined' || !openSnap || openSnap.empty) return;
           const incoming = [];
           openSnap.forEach((d) => { const x = d.data(); if (x) incoming.push(x); });
           if (incoming.length) {
@@ -466,7 +463,7 @@ const FireSync = {
       }
 
       const unsub = queryRef.onSnapshot({ includeMetadataChanges: true }, (snap) => {
-        if (this._wiping || typeof state === 'undefined') return;
+        if (this._wiping || this._wipingRemote || typeof state === 'undefined') return;
         const isFirst = first;
         first = false;
         if (snap.metadata && snap.metadata.fromCache && this._loadedOnce && !snap.docChanges().length) return;
@@ -530,7 +527,7 @@ const FireSync = {
   },
 
   async _pullDeltaCollections(uid, notifyFirst) {
-    if (!window.firebaseDB || !uid || this._wiping || this._quotaBlocked || !navigator.onLine) return false;
+    if (!window.firebaseDB || !uid || this._wiping || this._wipingRemote || this._quotaBlocked || !navigator.onLine) return false;
     const db = window.firebaseDB;
     const syncMap = this._getLastSyncMap(uid);
     const deltaCols = this._syncCollections.filter((k) => !this._realtimeCols.includes(k));
@@ -645,6 +642,23 @@ const FireSync = {
     if (this._loadedOnce || this._wiping || typeof state === 'undefined') return;
     clearTimeout(this._firstTimer);
     this._loadedOnce = true;
+    if (this._pendingReplaceLocal) {
+      const now = Date.now();
+      this._syncCollections.forEach((key) => {
+        const pending = Array.isArray(this._pendingReplaceLocal[key]) ? this._pendingReplaceLocal[key] : [];
+        pending.forEach((item) => {
+          if (!item || typeof item !== 'object') return;
+          item._isDirty = true;
+          item._localTs = now;
+          item.updatedAt = now;
+          delete item._mirroredAt;
+        });
+        if (pending.length) state[key] = this._mergeById(pending, state[key] || [], key);
+      });
+      this._pendingReplaceLocal = null;
+      this._remoteReplacePending = false;
+      if (typeof toast === 'function') toast('تم تحميل النسخة الجديدة مع حفظ العمليات المحلية التي لم تكن قد رُفعت.', 'success');
+    }
     this._applyTombstones();
     this._ensureCashClient();
     if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state).catch(() => {});
@@ -747,6 +761,7 @@ const FireSync = {
       exchangeRate: Number(s.exchangeRate) || 0,
       displayCurrency: s.displayCurrency === 'USD' ? 'USD' : 'SYP',
       printerWidth: Number(s.printerWidth) === 58 ? 58 : 80,
+      printSettings: (s.printSettings && typeof s.printSettings === 'object') ? s.printSettings : null,
       darkMode: !!s.darkMode,
       invoiceCounter: Number(s.invoiceCounter) || 1000,
       cloudEpoch: Number(s.cloudEpoch) || 0,
@@ -768,6 +783,7 @@ const FireSync = {
       exchangeRate: Number(r.exchangeRate) || 0,
       displayCurrency: r.displayCurrency === 'USD' ? 'USD' : 'SYP',
       printerWidth: Number(r.printerWidth) === 58 ? 58 : 80,
+      printSettings: (r.printSettings && typeof r.printSettings === 'object') ? r.printSettings : null,
       darkMode: !!r.darkMode,
       invoiceCounter: Number(r.invoiceCounter) || 0,
       cloudEpoch: Number(r.cloudEpoch) || 0,
@@ -788,15 +804,6 @@ const FireSync = {
     return [...map.values()].sort((x, y) => (Number(y.ts) || 0) - (Number(x.ts) || 0)).slice(0, 500);
   },
 
-  _mergeStock(a, b) {
-    const map = new Map();
-    [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].forEach((item) => {
-      if (!item || typeof item !== 'object') return;
-      const k = item.id != null ? String(item.id) : [item.ts || 0, item.productId || '', item.type || ''].join('|');
-      map.set(k, item);
-    });
-    return [...map.values()].sort((x, y) => (Number(x.ts) || 0) - (Number(x.ts) || 0)).slice(-1000);
-  },
 
   _startSettingsListener(uid) {
     if (!window.firebaseDB) return;
@@ -812,7 +819,7 @@ const FireSync = {
       if (doc.metadata.hasPendingWrites && !remote.wipeLock) return;
       const remoteEpoch = Number(remote.cloudEpoch) || 0;
       if (remote.wipeLock) {
-        this._enterRemoteWipe(remoteEpoch);
+        this._enterRemoteWipe(remoteEpoch, remote);
         return;
       }
       if (this._wipingRemote || remoteEpoch > (Number(state.cloudEpoch) || 0)) {
@@ -833,6 +840,16 @@ const FireSync = {
 
   _resyncFromListeners(remoteEpoch) {
     if (typeof state === 'undefined' || !this.currentUser) return;
+    // احتفظ بالسجلات التي لم تُرفع من هذا الجهاز قبل تحميل نسخة الاستبدال الجديدة.
+    if (this._remoteReplacePending) {
+      const pending = {};
+      this._syncCollections.forEach((key) => {
+        pending[key] = (Array.isArray(state[key]) ? state[key] : []).filter((item) =>
+          item && typeof item === 'object' && item._isDirty
+        );
+      });
+      this._pendingReplaceLocal = pending;
+    }
     this._syncCollections.forEach((key) => { state[key] = []; });
     state.tombstones = [];
     state.cart = [];
@@ -848,15 +865,38 @@ const FireSync = {
     this.startRealtimeListener(this.currentUser.uid);
   },
 
-  _enterRemoteWipe(remoteEpoch) {
+  _enterRemoteWipe(remoteEpoch, remoteSettings) {
     if (typeof state === 'undefined') return;
+    let hasLocalRecovery = false;
+    try {
+      const uid = this.currentUser && this.currentUser.uid;
+      hasLocalRecovery = !!(uid && localStorage.getItem('ashour_full_replace_pending_' + uid));
+    } catch (_) {}
+
+    if (remoteSettings && remoteSettings.wipeMode === 'replace') {
+      this._wipingRemote = true;
+      this._pendingSave = null;
+      this._remoteReplacePending = true;
+      if (hasLocalRecovery) {
+        // الجهاز الذي بدأ الاستعادة يحتفظ بنسخته المحلية ويستأنفها بإعادة استيراد النسخة الاحتياطية.
+        this.stopRealtimeListener();
+        if (typeof toast === 'function') toast('الاستعادة السحابية غير مكتملة؛ النسخة المحلية محفوظة. أعد استيراد النسخة الاحتياطية من هذا الجهاز لإكمالها.', 'warning');
+      } else {
+        // بقية الأجهزة تجمّد المزامنة فقط؛ لا تفرّغ بياناتها ولا تمسح طابور العمليات المحلية.
+        if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state).catch(() => {});
+        if (typeof toast === 'function') toast('يجري استبدال النسخة على جهاز آخر؛ بيانات هذا الجهاز محفوظة مؤقتاً.', 'warning');
+      }
+      this._updateLoginUI(this.currentUser);
+      return;
+    }
+
+    // التصفير الصريح (wipeMode=clear أو بيانات قديمة بلا وضع محدد) يبقى منفصلاً.
     this._wipingRemote = true;
     this._pendingSave = null;
     this._syncCollections.forEach((key) => { state[key] = []; });
     state.tombstones = [];
     state.cart = [];
     state.auditLog = [];
-    state.stockLog = [];
     if (remoteEpoch) state.cloudEpoch = remoteEpoch;
     this._tombSet = new Set();
     this._cloudDocMap.clear();
@@ -877,6 +917,7 @@ const FireSync = {
     if (Number(remote.exchangeRate) > 0) state.exchangeRate = Number(remote.exchangeRate);
     if (remote.displayCurrency === 'USD' || remote.displayCurrency === 'SYP') state.displayCurrency = remote.displayCurrency;
     if (Number(remote.printerWidth) === 58 || Number(remote.printerWidth) === 80) state.printerWidth = Number(remote.printerWidth);
+    if (remote.printSettings && typeof remote.printSettings === 'object') state.printSettings = remote.printSettings;
     if (typeof remote.darkMode === 'boolean') state.darkMode = remote.darkMode;
     if (Number(remote.invoiceCounter) > 0) state.invoiceCounter = Math.max(Number(state.invoiceCounter) || 0, Number(remote.invoiceCounter));
     if (remoteEpoch) state.cloudEpoch = Math.max(Number(state.cloudEpoch) || 0, remoteEpoch);
@@ -889,6 +930,7 @@ const FireSync = {
     state.settingsUpdatedAt = remoteTs || state.settingsUpdatedAt || 0;
     if (typeof applyTheme === 'function') applyTheme(!!state.darkMode);
     if (typeof applyPrinterWidth === 'function') applyPrinterWidth(state.printerWidth);
+    if (window.AshourPrinter && typeof window.AshourPrinter.apply === 'function') window.AshourPrinter.apply();
     this._settingsFp = JSON.stringify(this._payloadFromRemote(remote));
     if (!fromLoad) {
       const a = document.activeElement;
@@ -936,7 +978,7 @@ const FireSync = {
     const q = queueCol.where('status', '==', 'pending');
     this._unsubscribePrint = q.onSnapshot((snap) => {
       snap.docChanges().forEach(async (change) => {
-        if (change.type !== 'added') return;
+        if (change.type !== 'added' && change.type !== 'modified') return;
         const docId = change.doc.id;
         if (this._claimingPrintIds.has(docId)) return;
         const job = change.doc.data() || {};
@@ -967,7 +1009,7 @@ const FireSync = {
         printInvoiceByRemoteJob(
           job.invoiceData,
           () => {
-            change.doc.ref.update({ status: 'printed', printedAt: Date.now() }).catch(() => {});
+            change.doc.ref.update({ status: 'dialog_closed', printedAt: Date.now() }).catch(() => {});
             this._claimingPrintIds.delete(docId);
           },
           () => {
@@ -988,17 +1030,22 @@ const FireSync = {
       const clean = JSON.parse(JSON.stringify(invoice));
       delete clean._isDirty;
       delete clean._mirroredAt;
-      const ref = window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').doc(String(invoice.id).replace(/\//g, '_') + '_' + Date.now());
-      await Promise.race([
-        ref.set({ status: 'pending', invoiceData: clean, createdAt: Date.now() }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة إرسال الطباعة')), 10000))
-      ]);
+      const jobKey = String(invoice.printJobId || (String(invoice.id) + '_' + Date.now())).replace(/\\//g, '_');
+      const ref = window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').doc(jobKey);
+      const existing = await ref.get();
+      const existingStatus = existing && existing.exists ? String((existing.data() || {}).status || '') : '';
+      if (!existing || !existing.exists || existingStatus === 'failed' || existingStatus === 'expired') {
+        await Promise.race([
+          ref.set({ status: 'pending', invoiceData: clean, createdAt: Date.now() }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة إرسال الطباعة')), 10000))
+        ]);
+      }
       try {
         let unsub = null;
         unsub = ref.onSnapshot((d) => {
           const s = d && d.exists ? (d.data() || {}).status : null;
-          if (s === 'printed') {
-            if (typeof setPrintJobStatus === 'function') setPrintJobStatus(invoice.id, 'out', 'printed');
+          if (s === 'dialog_closed' || s === 'printed') {
+            if (typeof setPrintJobStatus === 'function') setPrintJobStatus(invoice.id, 'out', 'dialog_closed');
             if (unsub) unsub();
           }
         });
@@ -1518,21 +1565,88 @@ const FireSync = {
     if (!this.currentUser || !window.firebaseDB) return false;
     if (!navigator.onLine) throw new Error('لا يوجد اتصال بالسحابة');
     const job = this._tail.then(() => this._withMutex(async () => {
-      if (this._wiping || this._wipingRemote) return false;
+      if (this._wiping) return false;
+      const uid = this.currentUser.uid;
+      const recoveryKey = 'ashour_full_replace_pending_' + uid;
+      let hasPendingRecovery = false;
+      try { hasPendingRecovery = !!localStorage.getItem(recoveryKey); } catch (_) {}
+      if (this._wipingRemote && !hasPendingRecovery) return false;
+
+      // إعادة المحاولة مسموحة فقط على الجهاز الذي يحتفظ بالنسخة الاحتياطية.
+      this._wipingRemote = false;
       this._replacing = true;
       this.stopRealtimeListener();
+      let resumeListener = true;
+      let lockSet = false;
       try {
-        const uid = this.currentUser.uid;
         const epoch = Number(data.cloudEpoch) || 1;
         data.cloudEpoch = epoch;
-        await this._settingsRef(uid).set({ ...this._settingsView(data), cloudEpoch: epoch, wipeLock: true, updatedAt: Date.now() });
+        try {
+          localStorage.setItem(recoveryKey, String(epoch));
+        } catch (_) {
+          throw new Error('تعذر حفظ علامة الاستعادة المحلية؛ أوقف الاستبدال لحماية البيانات.');
+        }
+
+        await this._settingsRef(uid).set({
+          ...this._settingsView(data),
+          cloudEpoch: epoch,
+          wipeLock: true,
+          wipeMode: 'replace',
+          updatedAt: Date.now()
+        });
+        lockSet = true;
+        resumeListener = false;
+
         await new Promise((r) => setTimeout(r, 1200));
         await Promise.all(this._syncCollections.map((key) => this._deleteCollection(uid, key)));
         if (typeof _cloudFp !== 'undefined') _cloudFp = new Map();
         this._cloudDocMap.clear();
-        if (window.AshourDB && typeof AshourDB.clearSyncQueue === 'function') await AshourDB.clearSyncQueue();
+        const queuedOps = (window.AshourDB && typeof AshourDB.getSyncQueue === 'function')
+          ? await AshourDB.getSyncQueue()
+          : [];
+        // ادمج العمليات المحلية المعلقة قبل تفريغ الطابور حتى لا تضيع أثناء الاستبدال.
+        if (window.AshourDB && typeof AshourDB.getSyncQueue === 'function') {
+          const queued = await AshourDB.getSyncQueue();
+          (Array.isArray(queued) ? queued : []).forEach((op) => {
+            if (!op || !this._syncCollections.includes(op.col) || !op.payload || op.payload.id == null) return;
+            const key = op.col;
+            const merged = this._mergeById(data[key] || [], [op.payload], key);
+            const item = merged.find((x) => String(x.id) === String(op.payload.id));
+            if (item) {
+              item._isDirty = true;
+              item._localTs = Date.now();
+              item.updatedAt = Date.now();
+              delete item._mirroredAt;
+              data[key] = merged;
+            }
+          });
+          if (typeof AshourDB.clearSyncQueue === 'function') await AshourDB.clearSyncQueue();
+        }
+
         data.tombstones = [];
         this._tombSet = new Set();
+
+        // أعد إدراج العناصر التي كانت في طابور الجهاز ولم تكن موجودة في ملف النسخة.
+        // عند وجود السجل في النسخة، نحتفظ بالأحدث زمنياً لتجنب فقدان عملية محلية أحدث.
+        const queueNow = Date.now();
+        (Array.isArray(queuedOps) ? queuedOps : []).forEach((op) => {
+          if (!op || !this._syncCollections.includes(op.col) || !op.payload || op.payload.id == null) return;
+          const key = op.col;
+          if (!Array.isArray(data[key])) data[key] = [];
+          const id = String(op.itemId || op.payload.id);
+          const idx = data[key].findIndex((item) => item && String(item.id) === id);
+          const queuedTs = this._touched(op.payload);
+          const backupTs = idx >= 0 ? this._touched(data[key][idx]) : 0;
+          if (idx < 0 || queuedTs >= backupTs) {
+            const preserved = { ...op.payload, _isDirty: true };
+            preserved._localTs = Math.max(queueNow, queuedTs);
+            preserved.updatedAt = Math.max(queueNow, Number(preserved.updatedAt) || 0);
+            delete preserved._mirroredAt;
+            if (idx >= 0) data[key][idx] = preserved;
+            else data[key].push(preserved);
+          }
+        });
+
         const now = Date.now();
         this._syncCollections.forEach((key) => {
           if (key === 'tombstones') return;
@@ -1544,12 +1658,51 @@ const FireSync = {
             delete item._mirroredAt;
           });
         });
+
         this._loadedOnce = true;
         this._settingsFp = null;
-        return await this._saveToCloudNow(data);
+        const uploaded = await this._saveToCloudNow(data);
+        const allRecordsUploaded = uploaded === true &&
+          !this._hasPendingUpload &&
+          this._pendingUploadCount() === 0;
+        if (!allRecordsUploaded) {
+          this._wipingRemote = true;
+          this._lastError = 'لم يكتمل رفع جميع السجلات؛ بقي قفل الاستبدال لحماية الأجهزة الأخرى. أعد المحاولة من الجهاز الذي يحتفظ بالنسخة الاحتياطية.';
+          this._updateLoginUI(this.currentUser);
+          return false;
+        }
+
+        const cleanSettings = {
+          ...this._settingsView(data),
+          cloudEpoch: epoch,
+          updatedAt: Date.now()
+        };
+        delete cleanSettings.wipeLock;
+        delete cleanSettings.wipeMode;
+        await this._settingsRef(uid).set(cleanSettings);
+        try { localStorage.removeItem(recoveryKey); } catch (_) {}
+        this._wipingRemote = false;
+        this._lastError = '';
+        resumeListener = true;
+        return true;
       } finally {
+        if (!lockSet) {
+          if (hasPendingRecovery) {
+            this._wipingRemote = true;
+            resumeListener = false;
+          } else {
+            try { localStorage.removeItem(recoveryKey); } catch (_) {}
+            this._wipingRemote = false;
+          }
+        } else if (!resumeListener) {
+          this._wipingRemote = true;
+        }
         this._replacing = false;
-        if (this.currentUser && !this._wiping) this.startRealtimeListener(this.currentUser.uid);
+        if (resumeListener && this.currentUser && !this._wiping) {
+          this.startRealtimeListener(this.currentUser.uid);
+        } else {
+          this._updateLoginUI(this.currentUser);
+        }
       }
     })).catch((e) => {
       console.error(e);
@@ -1585,6 +1738,7 @@ const FireSync = {
     const blank = {
       cloudEpoch: epoch,
       wipeLock: true,
+      wipeMode: 'clear',
       updatedAt: Date.now(),
       storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
       exchangeRate: 15000,
@@ -1597,7 +1751,6 @@ const FireSync = {
       pinLength: 4,
       pinChangedByUser: false,
       auditLog: [],
-      stockLog: []
     };
     await this._settingsRef(uid).set(blank);
     await new Promise((r) => setTimeout(r, 1500));
@@ -1621,6 +1774,7 @@ const FireSync = {
 
     const finalDoc = { ...blank, updatedAt: Date.now() };
     delete finalDoc.wipeLock;
+    delete finalDoc.wipeMode;
     await this._settingsRef(uid).set(finalDoc);
     return { ok: true, epoch };
   }

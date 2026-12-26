@@ -241,6 +241,27 @@
       } catch (_) {}
     },
 
+    async listBackups() {
+      try {
+        const db = await openDB();
+        const records = await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_BACKUP, 'readonly');
+          const req = tx.objectStore(STORE_BACKUP).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+        return records.sort((a,b)=>(b.ts||0)-(a.ts||0)).map(r => ({
+          ts:Number(r.ts)||0, date:r.date||'',
+          products:Array.isArray(r.state && r.state.products)?r.state.products.length:0,
+          invoices:Array.isArray(r.state && r.state.invoices)?r.state.invoices.length:0,
+          clients:Array.isArray(r.state && r.state.clients)?r.state.clients.length:0
+        }));
+      } catch (_) { return []; }
+    },
+    async getBackup(ts) {
+      try { return await get(STORE_BACKUP, 'backup_' + Number(ts)); } catch (_) { return null; }
+    },
+
     async load() {
       Storage._readFailed = false;
       let idbProblem = false;

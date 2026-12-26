@@ -500,6 +500,7 @@ tailwind.config = {
     </div>
 
     <nav class="hidden xl:flex items-center gap-1 overflow-x-auto py-1 text-sm font-semibold w-full xl:w-auto justify-start" style="scrollbar-width: none;">
+      <button onclick="switchTab('dashboard')" id="tab-dashboard" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-gauge-high"></i> الملخص</button>
       <button onclick="switchTab('pos')" id="tab-pos" class="tab-btn active bg-white/20 px-3 py-1.5 rounded-lg whitespace-nowrap"><i class="fa-solid fa-cash-register"></i> الكاشير</button>
       <button onclick="switchTab('orders')" id="tab-orders" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap relative"><i class="fa-solid fa-clipboard-list"></i> الطلبات<span id="ordersBadge" class="hidden absolute -top-1 -left-1 bg-amber-500 text-white text-[9px] rounded-full px-1.5 py-0.5 font-bold min-w-[18px] text-center">0</span></button>
       <button onclick="switchTab('invoices')" id="tab-invoices" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-file-invoice"></i> المبيعات</button>
@@ -529,6 +530,7 @@ tailwind.config = {
     <button onclick="closeMobileMenu()" class="text-white hover:text-rose-500 text-2xl transition w-8 h-8 flex items-center justify-center min-h-0">&times;</button>
   </div>
   <div class="flex-1 overflow-y-auto space-y-1">
+    <button onclick="switchTab('dashboard');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-gauge-high w-5 text-center"></i> ملخص اليوم</button>
     <button onclick="switchTab('pos');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-cash-register w-5 text-center"></i> الكاشير</button>
     <button onclick="switchTab('orders');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-clipboard-list w-5 text-center"></i> الطلبات</button>
     <button onclick="switchTab('invoices');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-file-invoice w-5 text-center"></i> المبيعات</button>
@@ -546,6 +548,14 @@ tailwind.config = {
 </div>
 
 <main class="flex-grow max-w-[1680px] w-full mx-auto p-2.5 md:p-4">
+
+  <div id="view-dashboard" class="tab-view hidden space-y-3">
+    <div class="flex items-center justify-between gap-2 flex-wrap bg-white p-4 rounded-2xl border shadow-sm">
+      <div><h2 class="text-xl font-extrabold text-ashour">لوحة ملخص اليوم</h2><p id="dashboardDate" class="text-xs text-slate-500 mt-1"></p></div>
+      <button type="button" onclick="renderDashboard()" class="bg-ashour text-white rounded-xl px-4 py-2 text-sm font-bold"><i class="fa-solid fa-rotate"></i> تحديث</button>
+    </div>
+    <div id="dashboardContent" class="space-y-3"></div>
+  </div>
 
   <!-- ================= الكاشير (50/50) ================= -->
   <div id="view-pos" class="tab-view active">
@@ -1583,6 +1593,8 @@ tailwind.config = {
         <img src="./logo.png" alt="مركز عاشور" style="width: 205px; max-width: 80%; height: auto; margin: 0 auto 4px; display: block;">
       </div>
 
+      <p id="prStoreContact" class="text-center text-[10px] font-bold text-slate-700"></p>
+      <p id="prCustomHeader" class="hidden text-[10px] font-bold text-center"></p>
       <div id="prTitle" class="text-center text-[14px] font-extrabold border-t-2 border-b-2 border-black py-1.5 my-2.5 tracking-wide bg-slate-100">وصل تسديد دفعة</div>
 
       <div class="space-y-1.5 text-[12.5px] font-bold mb-3 px-0.5 text-black">
@@ -1611,6 +1623,7 @@ tailwind.config = {
         <span>ملاحظات: </span><span id="prNotes" class="font-semibold"></span>
       </div>
 
+      <div id="prCustomFooter" class="text-center text-[10px] font-bold mt-2"></div>
       <div id="prSigBlock" class="mt-4 pt-2.5 border-t border-dashed border-black text-[12px] font-bold text-black">
         <div id="prCompanySigRow" class="grid grid-cols-2 gap-4 text-center hidden">
           <div>
@@ -1673,6 +1686,7 @@ tailwind.config = {
       <div class="text-center mb-1 mt-2">
         <img src="./logo.png" alt="Logo" style="max-width: 170px; margin: 0 auto; display: block;">
         <h2 id="recStoreName" class="text-base font-bold text-center mb-2 leading-tight" style="font-family: 'Cairo', 'Tajawal', sans-serif; letter-spacing: 0.5px;"></h2>
+        <p id="recCustomHeader" class="hidden text-[10px] font-bold text-center"></p>
         <div id="recTaxInfo" class="hidden text-[10px] font-bold text-slate-800 leading-tight">
           <p>الرقم الضريبي: <span id="recTaxNumber"></span></p>
           <p>السجل التجاري: <span id="recBranchNumber"></span></p>
@@ -1954,13 +1968,15 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=118"></script>
-<script src="firebase-sync.js?v=118"></script>
-<script src="db.js?v=118"></script>
-<script src="app.js?v=118"></script>
-<script src="updates.js?v=118"></script>
-<script src="upgrade.js?v=118"></script>
-<script src="local-sync.js?v=118"></script>
+<script src="auth-login.js?v=122"></script>
+<script src="firebase-sync.js?v=122"></script>
+<script src="db.js?v=122"></script>
+<script src="app.js?v=122"></script>
+<script src="updates.js?v=122"></script>
+<script src="upgrade.js?v=122"></script>
+<script src="local-sync.js?v=122"></script>
+<script src="printer-settings.js?v=122"></script>
+<script src="dashboard.js?v=122"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
