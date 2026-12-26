@@ -253,13 +253,20 @@
         sent = !!(await window.FireSync.sendPrintJobToCloud(job));
       }
     } catch (_) { sent = false; }
-    if (typeof setPrintJobStatus === 'function') setPrintJobStatus(job.id, 'out', sent ? 'sent' : 'failed');
+    if (sent) {
+      if (typeof setPrintJobStatus === 'function') setPrintJobStatus(job.id, 'out', 'sent');
+    } else {
+      if (typeof queueLocalPrintJob === 'function') {
+        queueLocalPrintJob(job);
+        if (typeof setPrintJobStatus === 'function') setPrintJobStatus(job.id, 'out', 'queued');
+      } else if (typeof setPrintJobStatus === 'function') setPrintJobStatus(job.id, 'out', 'failed');
+    }
     if (typeof Swal !== 'undefined') {
       await Swal.fire({
-        title: sent ? 'تم إرسال طلب الطباعة' : 'تعذر إرسال طلب الطباعة',
+        title: sent ? 'تم إرسال طلب الطباعة' : 'حُفظ طلب الطباعة محلياً',
         text: sent
           ? 'تم إرسال الطلب عبر الاتصال المتاح. تأكد من ظهوره على اللابتوب وأنه متصل بالطابعة.'
-          : 'لم يصل الطلب إلى اللابتوب. تحقق من اتصال الجهازين ثم أعد المحاولة.',
+          : 'تعذر الإرسال الآن؛ حُفظ الطلب في قائمة الانتظار وسيُعاد إرساله عند عودة الاتصال. تأكد من تشغيل اللابتوب.',
         icon: sent ? 'success' : 'warning',
         confirmButtonText: 'حسناً',
         confirmButtonColor: '#0F5C4E'
