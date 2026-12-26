@@ -10,6 +10,14 @@ service cloud.firestore {
       return v is number && v >= 0;
     }
 
+    // لا يُسمح بالحذف الفعلي للسجلات المالية إلا أثناء استبدال/تصفير
+    // بدأه صاحب الحساب بعد تثبيت قفل الصيانة على وثيقة الإعدادات.
+    function ownerHasWipeLock(uid) {
+      return isOwner(uid)
+        && exists(/databases/$(database)/documents/users/$(uid)/store/settings)
+        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true;
+    }
+
     // إعدادات المتجر والعدادات.
     match /users/{uid}/store/{docId} {
       allow read, write: if isOwner(uid);
@@ -23,21 +31,21 @@ service cloud.firestore {
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
-      allow delete: if isOwner(uid);
+      allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/payments/{docId} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
-      allow delete: if isOwner(uid);
+      allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/returns/{docId} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
-      allow delete: if isOwner(uid);
+      allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/purchases/{docId} {
@@ -45,14 +53,14 @@ service cloud.firestore {
       allow create, update: if isOwner(uid)
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
-      allow delete: if isOwner(uid);
+      allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/companyPayments/{docId} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
-      allow delete: if isOwner(uid);
+      allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/directSales/{docId} {
@@ -61,7 +69,7 @@ service cloud.firestore {
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
-      allow delete: if isOwner(uid);
+      allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/refunds/{docId} {
@@ -69,7 +77,7 @@ service cloud.firestore {
       allow create, update: if isOwner(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total));
-      allow delete: if isOwner(uid);
+      allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/dailyCloses/{docId} {
@@ -78,7 +86,7 @@ service cloud.firestore {
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('actualCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.actualCash))
         && (!('expectedCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.expectedCash));
-      allow delete: if isOwner(uid);
+      allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/noInvoiceItems/{docId} {
@@ -86,7 +94,7 @@ service cloud.firestore {
       allow create, update: if isOwner(uid)
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
-      allow delete: if isOwner(uid);
+      allow delete: if ownerHasWipeLock(uid);
     }
 
     // مجموعات غير مالية مستخدمة في التطبيق، بما فيها طابور الطباعة.

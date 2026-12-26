@@ -87,6 +87,8 @@ const FireSync = {
     const c = JSON.parse(JSON.stringify(item));
     delete c._isDirty;
     delete c._mirroredAt;
+    delete c._baseStock;
+    delete c._stockDelta;
     delete c._cloudFail;
     const ts = this._touched(item) || Date.now();
     c.updatedAt = Number(c.updatedAt) || ts;
@@ -98,6 +100,7 @@ const FireSync = {
     const c = { ...item };
     delete c._mirroredAt;
     delete c._isDirty;
+    delete c._baseStock;
     delete c._cloudFail;
     return JSON.stringify(c);
   },
@@ -785,6 +788,15 @@ const FireSync = {
     return [...map.values()].sort((x, y) => (Number(y.ts) || 0) - (Number(x.ts) || 0)).slice(0, 500);
   },
 
+  _mergeStock(a, b) {
+    const map = new Map();
+    [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].forEach((item) => {
+      if (!item || typeof item !== 'object') return;
+      const k = item.id != null ? String(item.id) : [item.ts || 0, item.productId || '', item.type || ''].join('|');
+      map.set(k, item);
+    });
+    return [...map.values()].sort((x, y) => (Number(x.ts) || 0) - (Number(x.ts) || 0)).slice(-1000);
+  },
 
   _startSettingsListener(uid) {
     if (!window.firebaseDB) return;
@@ -838,25 +850,13 @@ const FireSync = {
 
   _enterRemoteWipe(remoteEpoch) {
     if (typeof state === 'undefined') return;
-    let hasLocalRecovery = false;
-    try {
-      const uid = this.currentUser && this.currentUser.uid;
-      hasLocalRecovery = !!(uid && localStorage.getItem('ashour_full_replace_pending_' + uid));
-    } catch (_) {}
-    if (hasLocalRecovery) {
-      // هذا الجهاز لديه نسخة استعادة محفوظة محلياً؛ لا تمسحها عند إعادة فتح التطبيق.
-      this._wipingRemote = true;
-      this.stopRealtimeListener();
-      if (typeof toast === 'function') toast('الاستعادة السحابية غير مكتملة؛ النسخة المحلية محفوظة. أعد استيراد النسخة الاحتياطية من هذا الجهاز لإكمالها.', 'warning');
-      this._updateLoginUI(this.currentUser);
-      return;
-    }
     this._wipingRemote = true;
     this._pendingSave = null;
     this._syncCollections.forEach((key) => { state[key] = []; });
     state.tombstones = [];
     state.cart = [];
     state.auditLog = [];
+    state.stockLog = [];
     if (remoteEpoch) state.cloudEpoch = remoteEpoch;
     this._tombSet = new Set();
     this._cloudDocMap.clear();
@@ -1518,46 +1518,19 @@ const FireSync = {
     if (!this.currentUser || !window.firebaseDB) return false;
     if (!navigator.onLine) throw new Error('لا يوجد اتصال بالسحابة');
     const job = this._tail.then(() => this._withMutex(async () => {
-      if (this._wiping) return false;
-      const uid = this.currentUser.uid;
-      const recoveryKey = 'ashour_full_replace_pending_' + uid;
-      let hasPendingRecovery = false;
-      try { hasPendingRecovery = !!localStorage.getItem(recoveryKey); } catch (_) {}
-      if (this._wipingRemote && !hasPendingRecovery) return false;
-
-      // يسمح بإعادة المحاولة فقط على الجهاز الذي احتفظ بنسخة الاستعادة محلياً.
-      this._wipingRemote = false;
+      if (this._wiping || this._wipingRemote) return false;
       this._replacing = true;
       this.stopRealtimeListener();
-      let resumeListener = true;
-      let lockSet = false;
       try {
+        const uid = this.currentUser.uid;
         const epoch = Number(data.cloudEpoch) || 1;
         data.cloudEpoch = epoch;
-
-        // حفظ علامة محلية قبل قفل السحابة؛ حتى لا يمسح مستمع الإقلاع النسخة المستعادة عند انقطاع العملية.
-        try {
-          localStorage.setItem(recoveryKey, String(epoch));
-        } catch (_) {
-          throw new Error('تعذر حفظ علامة الاستعادة المحلية؛ أوقف الاستبدال لحماية البيانات.');
-        }
-
-        // لا نسمح للأجهزة الأخرى بتحميل بيانات قديمة أثناء الاستبدال.
-        await this._settingsRef(uid).set({
-          ...this._settingsView(data),
-          cloudEpoch: epoch,
-          wipeLock: true,
-          updatedAt: Date.now()
-        });
-        lockSet = true;
-        resumeListener = false;
-
+        await this._settingsRef(uid).set({ ...this._settingsView(data), cloudEpoch: epoch, wipeLock: true, updatedAt: Date.now() });
         await new Promise((r) => setTimeout(r, 1200));
         await Promise.all(this._syncCollections.map((key) => this._deleteCollection(uid, key)));
         if (typeof _cloudFp !== 'undefined') _cloudFp = new Map();
         this._cloudDocMap.clear();
         if (window.AshourDB && typeof AshourDB.clearSyncQueue === 'function') await AshourDB.clearSyncQueue();
-
         data.tombstones = [];
         this._tombSet = new Set();
         const now = Date.now();
@@ -1571,47 +1544,12 @@ const FireSync = {
             delete item._mirroredAt;
           });
         });
-
         this._loadedOnce = true;
         this._settingsFp = null;
-        const uploaded = await this._saveToCloudNow(data);
-        const allRecordsUploaded = uploaded === true &&
-          !this._hasPendingUpload &&
-          this._pendingUploadCount() === 0;
-
-        if (!allRecordsUploaded) {
-          this._wipingRemote = true;
-          this._lastError = 'لم يكتمل رفع جميع السجلات؛ بقي قفل الاستبدال لحماية الأجهزة الأخرى. أعد المحاولة من الجهاز الذي يحتفظ بالنسخة الاحتياطية.';
-          this._updateLoginUI(this.currentUser);
-          return false;
-        }
-
-        const cleanSettings = {
-          ...this._settingsView(data),
-          cloudEpoch: epoch,
-          updatedAt: Date.now()
-        };
-        delete cleanSettings.wipeLock;
-        await this._settingsRef(uid).set(cleanSettings);
-        try { localStorage.removeItem(recoveryKey); } catch (_) {}
-        this._wipingRemote = false;
-        this._lastError = '';
-        resumeListener = true;
-        return true;
+        return await this._saveToCloudNow(data);
       } finally {
-        if (!lockSet) {
-          try { localStorage.removeItem(recoveryKey); } catch (_) {}
-          this._wipingRemote = false;
-        } else if (!resumeListener) {
-          // القفل ما زال قائماً: احتفظ بالبيانات المحلية وأوقف المزامنة حتى إعادة المحاولة.
-          this._wipingRemote = true;
-        }
         this._replacing = false;
-        if (resumeListener && this.currentUser && !this._wiping) {
-          this.startRealtimeListener(this.currentUser.uid);
-        } else {
-          this._updateLoginUI(this.currentUser);
-        }
+        if (this.currentUser && !this._wiping) this.startRealtimeListener(this.currentUser.uid);
       }
     })).catch((e) => {
       console.error(e);
@@ -1659,6 +1597,7 @@ const FireSync = {
       pinLength: 4,
       pinChangedByUser: false,
       auditLog: [],
+      stockLog: []
     };
     await this._settingsRef(uid).set(blank);
     await new Promise((r) => setTimeout(r, 1500));
