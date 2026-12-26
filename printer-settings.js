@@ -237,6 +237,7 @@
   async function dispatch(type, data) {
     const job = {
       id: 'ashour_' + type + '_' + Date.now(),
+      printJobId: 'ashour_' + type + '_' + Date.now(),
       ts: Date.now(),
       isAshourDocument: true,
       printDocumentType: type,
