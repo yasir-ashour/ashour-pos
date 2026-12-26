@@ -500,6 +500,7 @@ tailwind.config = {
     </div>
 
     <nav class="hidden xl:flex items-center gap-1 overflow-x-auto py-1 text-sm font-semibold w-full xl:w-auto justify-start" style="scrollbar-width: none;">
+      <button onclick="switchTab('dashboard')" id="tab-dashboard" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-gauge-high"></i> الملخص</button>
       <button onclick="switchTab('pos')" id="tab-pos" class="tab-btn active bg-white/20 px-3 py-1.5 rounded-lg whitespace-nowrap"><i class="fa-solid fa-cash-register"></i> الكاشير</button>
       <button onclick="switchTab('orders')" id="tab-orders" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap relative"><i class="fa-solid fa-clipboard-list"></i> الطلبات<span id="ordersBadge" class="hidden absolute -top-1 -left-1 bg-amber-500 text-white text-[9px] rounded-full px-1.5 py-0.5 font-bold min-w-[18px] text-center">0</span></button>
       <button onclick="switchTab('invoices')" id="tab-invoices" class="tab-btn px-3 py-1.5 rounded-lg hover:bg-white/20 whitespace-nowrap"><i class="fa-solid fa-file-invoice"></i> المبيعات</button>
@@ -529,6 +530,7 @@ tailwind.config = {
     <button onclick="closeMobileMenu()" class="text-white hover:text-rose-500 text-2xl transition w-8 h-8 flex items-center justify-center min-h-0">&times;</button>
   </div>
   <div class="flex-1 overflow-y-auto space-y-1">
+    <button onclick="switchTab('dashboard');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-gauge-high w-5 text-center"></i> ملخص اليوم</button>
     <button onclick="switchTab('pos');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-cash-register w-5 text-center"></i> الكاشير</button>
     <button onclick="switchTab('orders');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-clipboard-list w-5 text-center"></i> الطلبات</button>
     <button onclick="switchTab('invoices');closeMobileMenu()" class="w-full text-right px-3 py-3 rounded-lg hover:bg-white/10 flex items-center gap-3"><i class="fa-solid fa-file-invoice w-5 text-center"></i> المبيعات</button>
@@ -546,6 +548,14 @@ tailwind.config = {
 </div>
 
 <main class="flex-grow max-w-[1680px] w-full mx-auto p-2.5 md:p-4">
+
+  <div id="view-dashboard" class="tab-view hidden space-y-3">
+    <div class="flex items-center justify-between gap-2 flex-wrap bg-white p-4 rounded-2xl border shadow-sm">
+      <div><h2 class="text-xl font-extrabold text-ashour">لوحة ملخص اليوم</h2><p id="dashboardDate" class="text-xs text-slate-500 mt-1"></p></div>
+      <button type="button" onclick="renderDashboard()" class="bg-ashour text-white rounded-xl px-4 py-2 text-sm font-bold"><i class="fa-solid fa-rotate"></i> تحديث</button>
+    </div>
+    <div id="dashboardContent" class="space-y-3"></div>
+  </div>
 
   <!-- ================= الكاشير (50/50) ================= -->
   <div id="view-pos" class="tab-view active">
