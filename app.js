@@ -1421,7 +1421,8 @@ function renderCart(animateLast = false) {
           <input type="number" min="0" step="any" value="${item.qty}" onchange="setCartItemQtyDirect('${esc(info.key)}', this.value)" class="w-12 text-center bg-slate-50 border border-slate-300 rounded text-sm font-bold py-1">
           <button onclick="updateCartQty('${esc(info.key)}', 1)" class="qty-btn w-8 h-8 bg-slate-200 hover:bg-ashour hover:text-white rounded-lg text-lg leading-none font-bold">+</button>
         </div>
-        <div class="text-left font-bold text-xs text-ashour min-w-[80px]">${fmtCur(calcLineTotal(info.unitPrice, item.qty))}</div>
+        <div class="text-left font-bold text-xs text-ashour min-w-[80px] cart-line-total">${fmtCur(calcLineTotal(info.unitPrice, item.qty))}</div>
+        <button type="button" class="cart-remove-btn" onclick="setCartItemQtyDirect(\'${esc(info.key)}\', 0)" aria-label="حذف ${esc(info.name)} من الفاتورة" title="حذف الصنف"><i class="fa-solid fa-trash-can"></i></button>
       </div>`;
     }).join('');
   }
@@ -1439,6 +1440,8 @@ function renderCart(animateLast = false) {
   const mobileTotal = $('mobileCartTotal');
   if (mobileCount) mobileCount.textContent = fmt(state.cart.reduce((sum, item) => sum + toNum(item.qty), 0));
   if (mobileTotal) mobileTotal.textContent = fmtCur(total);
+  const itemCount = $('cartItemCount');
+  if (itemCount) itemCount.textContent = fmt(state.cart.length);
   verifyCartItem();
 }
 
