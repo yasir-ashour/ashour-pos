@@ -1404,20 +1404,22 @@ function renderCart(animateLast = false) {
       const checkIcon = checked
         ? '<i class="fa-solid fa-circle-check text-emerald-600 text-lg"></i>'
         : '<i class="fa-regular fa-circle text-slate-300 text-lg"></i>';
-      return `<div data-cart-key="${esc(info.key)}" class="cart-item-row relative py-2 flex items-center justify-between gap-2 num-tabular rounded-lg ${checked ? 'bg-emerald-50 border border-emerald-300' : ''} ${isNew ? 'cart-item-new' : ''}">
-        <button type="button" onclick="toggleCartItemCheck('${esc(info.key)}')" class="cart-select-check" aria-pressed="${checked}" title="${checked ? 'إلغاء تحديد الصنف' : 'تحديد الصنف'}">${checkIcon}</button>
-        <div class="flex-grow min-w-0">
-          <h5 class="font-bold text-sm truncate ${checked ? 'text-slate-500 line-through' : 'text-slate-800'}">${esc(info.name)} ${info.isCustom ? '<span class="text-[10px] bg-purple-100 text-purple-800 px-1 rounded">خاص</span>' : ''}</h5>
-          <div class="flex items-center gap-1 flex-wrap">
+      return `<div data-cart-key="${esc(info.key)}" class="cart-item-row relative py-2 num-tabular rounded-lg ${checked ? 'bg-emerald-50 border border-emerald-300' : ''} ${isNew ? 'cart-item-new' : ''}">
+        <div class="cart-item-info min-w-0">
+          <div class="cart-item-heading">
+            <button type="button" onclick="toggleCartItemCheck('${esc(info.key)}')" class="cart-select-check" aria-pressed="${checked}" title="${checked ? 'إلغاء تحديد الصنف' : 'تحديد الصنف'}">${checkIcon}</button>
+            <h5 class="font-bold text-sm ${checked ? 'text-slate-500 line-through' : 'text-slate-800'}">${esc(info.name)} ${info.isCustom ? '<span class="text-[10px] bg-purple-100 text-purple-800 px-1 rounded">خاص</span>' : ''}</h5>
+            <span class="cart-item-qty">× ${item.qty}</span>
+          </div>
+          <div class="cart-item-price-row flex items-center gap-1 flex-wrap">
             <button type="button" onclick="editCartItemPrice('${esc(info.key)}')" class="cart-price-edit ${info.hasCustomEdit ? 'is-custom' : ''}" title="تعديل السعر لهذه الفاتورة فقط">
               <span class="cart-price-value">${fmtCur(info.unitPrice)}</span>
               <span class="cart-price-action"><i class="fa-solid fa-pen"></i> تعديل السعر</span>
             </button>
             ${info.hasCustomEdit ? `<span class="text-[10px] text-slate-400 line-through">${fmtCur(info.originalPrice)}</span><button onclick="resetCartItemPrice('${esc(info.key)}')" class="text-[9px] text-rose-500 hover:text-rose-700" title="استرجاع"><i class="fa-solid fa-rotate-left"></i></button>` : ''}
-            <span class="text-[11px] text-slate-500">× ${item.qty}</span>
           </div>
         </div>
-        <div class="flex items-center gap-1">
+        <div class="cart-item-qty-controls flex items-center gap-1">
           <button onclick="updateCartQty('${esc(info.key)}', -1)" class="qty-btn w-8 h-8 bg-slate-200 hover:bg-rose-500 hover:text-white rounded-lg text-lg leading-none font-bold">−</button>
           <input type="number" min="0" step="any" value="${item.qty}" onchange="setCartItemQtyDirect('${esc(info.key)}', this.value)" class="w-12 text-center bg-slate-50 border border-slate-300 rounded text-sm font-bold py-1">
           <button onclick="updateCartQty('${esc(info.key)}', 1)" class="qty-btn w-8 h-8 bg-slate-200 hover:bg-ashour hover:text-white rounded-lg text-lg leading-none font-bold">+</button>
