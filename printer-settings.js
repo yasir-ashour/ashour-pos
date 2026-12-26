@@ -105,6 +105,13 @@
   function mountPanel() {
     const view = $('view-settings');
     if (!view || $('ashourPrinterSettings')) return;
+    let printStyle = $('ashourDocumentPrintStyle');
+    if (!printStyle) {
+      printStyle = document.createElement('style');
+      printStyle.id = 'ashourDocumentPrintStyle';
+      printStyle.textContent = '#ashourPrintDocumentRoot{display:none}@media print{@page{size:80mm auto;margin:0}body.ashour-print-document-mode>*:not(#ashourPrintDocumentRoot){display:none!important}body.ashour-print-document-mode #ashourPrintDocumentRoot{display:block!important;position:static!important;width:100%!important;margin:0!important;padding:0!important;background:#fff!important;color:#000!important}.ashour-print-paper{display:block!important;box-sizing:border-box!important;width:74mm!important;max-width:74mm!important;margin:0 auto!important;padding:3mm 2mm 6mm!important;background:#fff!important;color:#000!important;font-family:Cairo,Tahoma,Arial,sans-serif!important;line-height:1.45!important;direction:rtl!important;text-align:right!important}.ashour-print-paper h2,.ashour-print-paper h3{text-align:center;font-weight:900;margin:5px 0}.ashour-print-logo{display:block;width:52mm;max-width:80%;height:auto;margin:0 auto 5px}.ashour-print-custom,.ashour-print-footer{text-align:center;font-weight:800;border-block:1px dashed #888;padding:5px;margin:6px 0}.ashour-print-meta{display:flex;justify-content:space-between;gap:6px;padding:3px 0;border-bottom:1px dotted #999;font-weight:700}.ashour-print-paper table{width:100%;border-collapse:collapse;margin:8px 0;table-layout:fixed}.ashour-print-paper th,.ashour-print-paper td{border:1px solid #111;padding:4px 2px;text-align:center;overflow-wrap:anywhere}.ashour-print-paper th{font-weight:900}.ashour-print-total{display:flex;justify-content:space-between;border:2px solid #111;padding:7px;margin-top:8px;font-weight:900}.ashour-print-notes{margin-top:7px;font-weight:700}}';
+      document.head.appendChild(printStyle);
+    }
     const panel = document.createElement('section');
     panel.id = 'ashourPrinterSettings';
     panel.className = 'bg-white p-4 md:p-5 rounded-2xl border shadow-sm space-y-4';
@@ -188,6 +195,12 @@
       const root = document.createElement('div');
       root.id = 'ashourPrintDocumentRoot';
       root.innerHTML = documentHtml(type, data || {});
+      const paper = root.querySelector('.ashour-print-paper');
+      if (paper) {
+        const narrow = Number(state.printerWidth) === 58;
+        paper.style.width = narrow ? '54mm' : '74mm';
+        paper.style.maxWidth = narrow ? '54mm' : '74mm';
+      }
       document.body.appendChild(root);
       document.body.classList.add('ashour-print-document-mode');
       let finished = false;
