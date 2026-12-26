@@ -1009,7 +1009,7 @@ const FireSync = {
         printInvoiceByRemoteJob(
           job.invoiceData,
           () => {
-            change.doc.ref.update({ status: 'printed', printedAt: Date.now() }).catch(() => {});
+            change.doc.ref.update({ status: 'dialog_closed', printedAt: Date.now() }).catch(() => {});
             this._claimingPrintIds.delete(docId);
           },
           () => {
@@ -1039,7 +1039,7 @@ const FireSync = {
         let unsub = null;
         unsub = ref.onSnapshot((d) => {
           const s = d && d.exists ? (d.data() || {}).status : null;
-          if (s === 'printed') {
+          if (s === 'dialog_closed' || s === 'printed') {
             if (typeof setPrintJobStatus === 'function') setPrintJobStatus(invoice.id, 'out', 'printed');
             if (unsub) unsub();
           }
