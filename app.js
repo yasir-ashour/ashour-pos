@@ -182,6 +182,12 @@ function defaultState() {
     settings: { role: 'admin' },
     storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
     displayCurrency: 'SYP', exchangeRate: 15000, printerWidth: 80, darkMode: false,
+    printSettings: { version: 1, templates: {
+      sale: { fontSize: 13, showLogo: true, showContact: true, header: '', footer: 'شكراً لتعاملكم معنا' },
+      purchase: { fontSize: 13, showLogo: true, showContact: true, header: '', footer: 'تم الاستلام — مركز عاشور' },
+      payment: { fontSize: 13, showLogo: true, showContact: true, header: '', footer: 'شكراً لتعاملكم معنا' },
+      returns: { fontSize: 13, showLogo: true, showContact: true, header: '', footer: 'شكراً لتعاملكم معنا' }
+    } },
     products: [], clients: [{ id:'c1', name:'زبون نقدي مباشر', type:'retail', phone:'-', address:'-', openingDebt:0, customPrices:{}, creditLimit:0 }],
     invoices: [], payments: [], returns: [], directSales: [], noInvoiceItems: [], refunds: [],
     companies: [], purchases: [], companyPayments: [], personDebts: [], orders: [], dailyCloses: [],
