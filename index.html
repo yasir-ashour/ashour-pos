@@ -439,6 +439,97 @@ tailwind.config = {
   html.dark .kbd-hint { background: #0f172a; border-color: #475569; color: #e2e8f0; }
 .num-tabular{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate;}
 @media(max-width:768px){button,input[type="button"],input[type="submit"],select{min-height:44px;}}
+
+/* ---------- Cashier UI polish: phase 1 (visual-only) ---------- */
+@media (min-width: 1025px) {
+  #view-pos .pos-v2-layout {
+    grid-template-columns: minmax(0, 1.18fr) minmax(360px, 0.82fr);
+    gap: 1rem;
+  }
+  #view-pos .pos-v2-cart {
+    border-color: #dbe5e2;
+    box-shadow: 0 8px 24px rgba(15, 92, 78, 0.07);
+  }
+}
+#posSearch, #posClientSearch, #cartVerifySearch {
+  direction: rtl;
+  text-align: right;
+}
+#posCategoryFilter {
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-inline: contain;
+}
+#posCategoryFilter .pos-cat-btn {
+  min-height: 40px;
+  scroll-snap-align: start;
+  border: 1px solid transparent;
+}
+#posCategoryFilter .pos-cat-btn:not(.bg-ashour) {
+  border-color: #e2e8f0;
+}
+#posProductsGrid > div {
+  min-height: 112px;
+  border-radius: 1rem;
+  border-color: #dbe5e2;
+  box-shadow: 0 2px 7px rgba(15, 23, 42, 0.045);
+  padding: 0.7rem;
+  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+#posProductsGrid > div:active {
+  transform: scale(.985);
+  border-color: #0f766e;
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, .12);
+}
+#posProductsGrid > div h4 {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#posProductsGrid > div .mt-1\.5 {
+  padding-top: .55rem;
+}
+#posProductsGrid > div .w-6.h-6 {
+  width: 2rem;
+  height: 2rem;
+  border-radius: .65rem;
+}
+#posProductsGrid > div .w-6.h-6 i {
+  font-size: .8rem;
+}
+#posSearch:focus, #posClientSearch:focus, #cartVerifySearch:focus,
+#quickEntryInput:focus {
+  outline: none;
+  border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, .12);
+}
+.mobile-cart-bar {
+  padding-left: max(.5rem, env(safe-area-inset-left));
+  padding-right: max(.5rem, env(safe-area-inset-right));
+}
+.mobile-cart-bar > button {
+  min-height: 54px;
+  box-shadow: 0 8px 22px rgba(15, 92, 78, .18);
+}
+@media (max-width: 1024px) {
+  #view-pos .pos-v2-products { min-height: 0; }
+  #posProductsGrid { row-gap: .7rem; }
+  #view-pos .pos-v2-cart {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+@media (max-width: 380px) {
+  #posProductsGrid { gap: .45rem; }
+  #posProductsGrid > div { min-height: 104px; padding: .55rem; }
+  #posProductsGrid > div h4 { font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #posProductsGrid > div, #posProductsGrid > div:active {
+    transition: none;
+    transform: none;
+  }
+}
+/* ---------- End cashier UI polish ---------- */
+
 </style>
 </head>
 <body class="text-slate-800 antialiased min-h-screen flex flex-col">
@@ -1979,15 +2070,15 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=123"></script>
-<script src="firebase-sync.js?v=123"></script>
-<script src="db.js?v=123"></script>
-<script src="app.js?v=123"></script>
-<script src="updates.js?v=123"></script>
-<script src="upgrade.js?v=123"></script>
-<script src="local-sync.js?v=123"></script>
-<script src="printer-settings.js?v=123"></script>
-<script src="dashboard.js?v=123"></script>
+<script src="auth-login.js?v=124"></script>
+<script src="firebase-sync.js?v=124"></script>
+<script src="db.js?v=124"></script>
+<script src="app.js?v=124"></script>
+<script src="updates.js?v=124"></script>
+<script src="upgrade.js?v=124"></script>
+<script src="local-sync.js?v=124"></script>
+<script src="printer-settings.js?v=124"></script>
+<script src="dashboard.js?v=124"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
