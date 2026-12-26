@@ -1592,10 +1592,35 @@ const FireSync = {
         await Promise.all(this._syncCollections.map((key) => this._deleteCollection(uid, key)));
         if (typeof _cloudFp !== 'undefined') _cloudFp = new Map();
         this._cloudDocMap.clear();
+        const queuedOps = (window.AshourDB && typeof AshourDB.getSyncQueue === 'function')
+          ? await AshourDB.getSyncQueue()
+          : [];
         if (window.AshourDB && typeof AshourDB.clearSyncQueue === 'function') await AshourDB.clearSyncQueue();
 
         data.tombstones = [];
         this._tombSet = new Set();
+
+        // أعد إدراج العناصر التي كانت في طابور الجهاز ولم تكن موجودة في ملف النسخة.
+        // عند وجود السجل في النسخة، نحتفظ بالأحدث زمنياً لتجنب فقدان عملية محلية أحدث.
+        const queueNow = Date.now();
+        (Array.isArray(queuedOps) ? queuedOps : []).forEach((op) => {
+          if (!op || !this._syncCollections.includes(op.col) || !op.payload || op.payload.id == null) return;
+          const key = op.col;
+          if (!Array.isArray(data[key])) data[key] = [];
+          const id = String(op.itemId || op.payload.id);
+          const idx = data[key].findIndex((item) => item && String(item.id) === id);
+          const queuedTs = this._touched(op.payload);
+          const backupTs = idx >= 0 ? this._touched(data[key][idx]) : 0;
+          if (idx < 0 || queuedTs >= backupTs) {
+            const preserved = { ...op.payload, _isDirty: true };
+            preserved._localTs = Math.max(queueNow, queuedTs);
+            preserved.updatedAt = Math.max(queueNow, Number(preserved.updatedAt) || 0);
+            delete preserved._mirroredAt;
+            if (idx >= 0) data[key][idx] = preserved;
+            else data[key].push(preserved);
+          }
+        });
+
         const now = Date.now();
         this._syncCollections.forEach((key) => {
           if (key === 'tombstones') return;
