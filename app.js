@@ -1508,6 +1508,7 @@ const PRINT_STATUS = {
   sent:     { label: 'أُرسلت للابتوب', cls: 'bg-emerald-100 text-emerald-800' },
   printing: { label: 'قيد الطباعة', cls: 'bg-blue-100 text-blue-800' },
   printed:  { label: 'تمت الطباعة', cls: 'bg-emerald-100 text-emerald-800' },
+  dialog_closed: { label: 'انتهى مربع الطباعة', cls: 'bg-slate-100 text-slate-700' },
   failed:   { label: 'فشلت', cls: 'bg-rose-100 text-rose-800' }
 };
 function readPrintLog() {
@@ -3682,7 +3683,7 @@ function printReturnReceipt(retIdOrBatchKey) {
     window.AshourPrinter.dispatch('returns', data);
   } else {
     window.AshourPrinter.printOnLaptop('returns', data,
-      () => setPrintJobStatus(data.id, 'out', 'printed'),
+      () => setPrintJobStatus(data.id, 'out', 'dialog_closed'),
       () => warn('تعذرت الطباعة', 'تحقق من نافذة الطباعة والطابعة المتصلة.', 'error'));
   }
 }
@@ -4525,7 +4526,7 @@ function reprintClientPaymentReceipt(payId) {
 }
 window.reprintClientPaymentReceipt = reprintClientPaymentReceipt;
 
-function printPaymentReceiptThermal(forceLocal = false) {
+function printPaymentReceiptThermal(forceLocal = false, onDone) {
   const d = state.currentPaymentReceipt;
   if (!d) return warn('خطأ', 'لا يوجد وصل تسديد للطباعة');
 
@@ -4557,15 +4558,19 @@ function printPaymentReceiptThermal(forceLocal = false) {
   if (_isPrinting) return;
   _isPrinting = true;
   document.body.classList.add('printing-payment-receipt');
+  let completed = false;
   const cleanup = () => {
+    if (completed) return;
+    completed = true;
     document.body.classList.remove('printing-payment-receipt');
     _isPrinting = false;
+    if (typeof onDone === 'function') onDone();
   };
   window.addEventListener('afterprint', cleanup, { once: true });
   setTimeout(() => {
     try { window.print(); } catch (_) { cleanup(); }
-    setTimeout(cleanup, 1200);
   }, 80);
+  setTimeout(() => { if (!completed) cleanup(); }, 180000);
 }
 window.printPaymentReceiptThermal = printPaymentReceiptThermal;
 
@@ -4775,7 +4780,7 @@ function printPurchaseReceipt(id) {
     window.AshourPrinter.dispatch('purchase', data);
   } else {
     window.AshourPrinter.printOnLaptop('purchase', data,
-      () => setPrintJobStatus(p.id, 'out', 'printed'),
+      () => setPrintJobStatus(p.id, 'out', 'dialog_closed'),
       () => warn('تعذرت الطباعة', 'تحقق من نافذة الطباعة والطابعة المتصلة.', 'error'));
   }
 }
@@ -6093,7 +6098,7 @@ function printInvoiceByRemoteJob(invoiceData, onSuccess, onFail) {
       invoiceData.printDocumentType,
       invoiceData.printDocumentData || {},
       () => {
-        setPrintJobStatus(invoiceData.id, 'in', 'printed');
+        setPrintJobStatus(invoiceData.id, 'in', 'dialog_closed');
         if (typeof onSuccess === 'function') onSuccess();
       },
       () => {
@@ -6112,9 +6117,10 @@ function printInvoiceByRemoteJob(invoiceData, onSuccess, onFail) {
       let triesPr = 0;
       const runPr = () => {
         if (_isPrinting && triesPr < 8) { triesPr += 1; setTimeout(runPr, 200); return; }
-        printPaymentReceiptThermal(true);
-        setPrintJobStatus(invoiceData.id, 'in', 'done');
-        if (typeof onSuccess === 'function') onSuccess();
+        printPaymentReceiptThermal(true, () => {
+          setPrintJobStatus(invoiceData.id, 'in', 'dialog_closed');
+          if (typeof onSuccess === 'function') onSuccess();
+        });
       };
       setTimeout(runPr, 250);
     } catch (e) {
@@ -6152,7 +6158,7 @@ function printInvoiceByRemoteJob(invoiceData, onSuccess, onFail) {
     setTimeout(() => {
       try {
         window.print();
-        setPrintJobStatus(invoiceData.id, 'in', 'printed');
+        setPrintJobStatus(invoiceData.id, 'in', 'dialog_closed');
         if (typeof onSuccess === 'function') onSuccess();
       } catch (_) {
         setPrintJobStatus(invoiceData.id, 'in', 'failed');
