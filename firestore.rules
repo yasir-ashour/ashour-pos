@@ -1,70 +1,112 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // التحقق من أن المستخدم مسجّل الدخول وهو صاحب المتجر
+    // جميع الأجهزة الثلاثة تستخدم حساب Firebase نفسه؛ لا يُسمح إلا لصاحب UID بالوصول.
     function isOwner(uid) {
       return request.auth != null && request.auth.uid == uid;
     }
 
-    // التحقق الأساسي من صحة المبالغ المالية (منع القيم غير الصالحة/السالبة في الحركات الأساسية)
-    function isValidNonNegNumber(v) {
+    function validNonNegativeNumber(v) {
       return v is number && v >= 0;
     }
 
-    // وثيقة المتجر الأساسية (إعدادات + عدادات)
-    match /users/{uid}/store/{doc} {
+    // لا يُسمح بالحذف الفعلي للسجلات المالية إلا أثناء استبدال/تصفير
+    // بدأه صاحب الحساب بعد تثبيت قفل الصيانة على وثيقة الإعدادات.
+    function ownerHasWipeLock(uid) {
+      return isOwner(uid)
+        && exists(/databases/$(database)/documents/users/$(uid)/store/settings)
+        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true;
+    }
+
+    // إعدادات المتجر والعدادات.
+    match /users/{uid}/store/{docId} {
       allow read, write: if isOwner(uid);
     }
 
-    // الفواتير: التحقق من أن الإجمالي والمدفوع والمتبقي أرقام غير سالبة
+    // السجلات المالية: فحوص نوعية أساسية مع الإبقاء على إمكان الاستعادة الكاملة.
+    // الحذف مقصور على صاحب الحساب لدعم الاستبدال الكامل والتصفير الذي يطلبه المالك.
     match /users/{uid}/invoices/{docId} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid)
-        && (!('total' in request.resource.data) || isValidNonNegNumber(request.resource.data.total))
-        && (!('paid' in request.resource.data) || isValidNonNegNumber(request.resource.data.paid))
-        && (!('remaining' in request.resource.data) || isValidNonNegNumber(request.resource.data.remaining));
-      allow delete: if false; // الأرشفة المنطقية فقط (isDeleted: true)
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
+        && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
+      allow delete: if ownerHasWipeLock(uid);
     }
 
-    // دفعات الزبائن
     match /users/{uid}/payments/{docId} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid)
-        && (!('amount' in request.resource.data) || isValidNonNegNumber(request.resource.data.amount));
-      allow delete: if false;
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
+      allow delete: if ownerHasWipeLock(uid);
     }
 
-    // المرتجعات
     match /users/{uid}/returns/{docId} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid)
-        && (!('amount' in request.resource.data) || isValidNonNegNumber(request.resource.data.amount));
-      allow delete: if false;
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
+      allow delete: if ownerHasWipeLock(uid);
     }
 
-    // المشتريات
     match /users/{uid}/purchases/{docId} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid)
-        && (!('total' in request.resource.data) || isValidNonNegNumber(request.resource.data.total))
-        && (!('paid' in request.resource.data) || isValidNonNegNumber(request.resource.data.paid));
-      allow delete: if false;
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
+      allow delete: if ownerHasWipeLock(uid);
     }
 
-    // تسديدات الشركات
     match /users/{uid}/companyPayments/{docId} {
       allow read: if isOwner(uid);
       allow create, update: if isOwner(uid)
-        && (!('amount' in request.resource.data) || isValidNonNegNumber(request.resource.data.amount));
-      allow delete: if false;
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
+      allow delete: if ownerHasWipeLock(uid);
     }
 
-    // كل المجموعات الأخرى داخل حساب المالك (products, clients, companies, dailyCloses, tombstones, ...)
+    match /users/{uid}/directSales/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
+        && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
+      allow delete: if ownerHasWipeLock(uid);
+    }
+
+    match /users/{uid}/refunds/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total));
+      allow delete: if ownerHasWipeLock(uid);
+    }
+
+    match /users/{uid}/dailyCloses/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
+        && (!('actualCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.actualCash))
+        && (!('expectedCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.expectedCash));
+      allow delete: if ownerHasWipeLock(uid);
+    }
+
+    match /users/{uid}/noInvoiceItems/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
+      allow delete: if ownerHasWipeLock(uid);
+    }
+
+    // مجموعات غير مالية مستخدمة في التطبيق، بما فيها طابور الطباعة.
+    // لا توجد قاعدة عامة تمنح إذناً إضافياً لأي مجموعة غير معروفة.
     match /users/{uid}/{collection}/{docId} {
-      allow read, write: if isOwner(uid);
+      allow read, write: if isOwner(uid) && collection in [
+        'clients', 'products', 'orders', 'personDebts', 'companies',
+        'heldInvoices', 'tombstones', 'print_queue'
+      ];
     }
 
-    // منع أي وصول آخر
+    // أي مسار آخر مرفوض افتراضياً.
     match /{document=**} {
       allow read, write: if false;
     }
