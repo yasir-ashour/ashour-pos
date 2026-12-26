@@ -1642,16 +1642,13 @@ function printThermal(invoiceId) {
   if (isMobile) {
     dispatchPrintJob(invoice).then(sent => {
       Swal.fire({
-        title: sent ? 'تم الإرسال للابتوب' : 'تعذر الإرسال للابتوب',
-        text: sent ? 'أُرسلت الفاتورة لطابعة الابتوب بنجاح.' : 'يمكنك الطباعة مباشرة على هذا الهاتف.',
+        title: sent ? 'تم إرسال طلب الطباعة' : 'تعذّر الوصول إلى اللابتوب',
+        text: sent
+          ? 'تم إرسال الفاتورة إلى طابور طباعة اللابتوب. تأكد أن صفحة النظام مفتوحة على اللابتوب وأنه متصل بالطابعة.'
+          : 'لم يُرسل الطلب بعد. تم الاحتفاظ به في قائمة الطلبات المعلّقة؛ افتح النظام على اللابتوب واتصل بالإنترنت ثم أعد الإرسال من سجل طلبات الطباعة.',
         icon: sent ? 'success' : 'warning',
-        showCancelButton: true,
         confirmButtonText: 'حسناً',
-        cancelButtonText: 'طباعة على هذا الهاتف',
-        confirmButtonColor: '#0F5C4E',
-        cancelButtonColor: '#475569'
-      }).then(res => {
-        if (res.dismiss === Swal.DismissReason.cancel) printLocalMobile();
+        confirmButtonColor: '#0F5C4E'
       });
     });
     return;
