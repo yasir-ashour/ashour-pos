@@ -639,7 +639,7 @@ function getClientRawBalance(clientId) {
   const same = (id) => String(id) === String(clientId);
   return roundMoney(toNum(c.openingDebt) +
     sumList(state.invoices.filter(i => !i.isDeleted && same(i.clientId) && i.status === 'active'), i => i.remaining) +
-    sumList((state.directSales||[]).filter(s => same(s.clientId)), s => s.remaining) -
+    sumList((state.directSales||[]).filter(s => s && !s.isDeleted && same(s.clientId)), s => s.remaining) -
     sumList(state.payments.filter(p => !p.isDeleted && same(p.clientId)), p => p.amount) -
     sumList(state.returns.filter(r => !r.isDeleted && same(r.clientId) && r.refundType !== 'cash'), r => r.amount));
 }
@@ -1642,16 +1642,13 @@ function printThermal(invoiceId) {
   if (isMobile) {
     dispatchPrintJob(invoice).then(sent => {
       Swal.fire({
-        title: sent ? 'تم الإرسال للابتوب' : 'تعذر الإرسال للابتوب',
-        text: sent ? 'أُرسلت الفاتورة لطابعة الابتوب بنجاح.' : 'يمكنك الطباعة مباشرة على هذا الهاتف.',
+        title: sent ? 'تم إرسال طلب الطباعة' : 'تعذّر الوصول إلى اللابتوب',
+        text: sent
+          ? 'تم إرسال الفاتورة إلى طابور طباعة اللابتوب. تأكد أن صفحة النظام مفتوحة على اللابتوب وأنه متصل بالطابعة.'
+          : 'لم يُرسل الطلب بعد. تم الاحتفاظ به في قائمة الطلبات المعلّقة؛ افتح النظام على اللابتوب واتصل بالإنترنت ثم أعد الإرسال من سجل طلبات الطباعة.',
         icon: sent ? 'success' : 'warning',
-        showCancelButton: true,
         confirmButtonText: 'حسناً',
-        cancelButtonText: 'طباعة على هذا الهاتف',
-        confirmButtonColor: '#0F5C4E',
-        cancelButtonColor: '#475569'
-      }).then(res => {
-        if (res.dismiss === Swal.DismissReason.cancel) printLocalMobile();
+        confirmButtonColor: '#0F5C4E'
       });
     });
     return;
@@ -4658,16 +4655,13 @@ function printPaymentReceiptThermal(forceLocal = false) {
     };
     dispatchPrintJob(job).then(sent => {
       Swal.fire({
-        title: sent ? 'تم الإرسال للابتوب' : 'تعذر الإرسال للابتوب',
-        text: sent ? 'أُرسل وصل التسديد لطابعة الابتوب بنجاح.' : 'يمكنك طباعة الوصل مباشرة على هذا الهاتف.',
+        title: sent ? 'تم إرسال طلب الطباعة' : 'تعذّر الوصول إلى اللابتوب',
+        text: sent
+          ? 'أُرسل وصل التسديد إلى طابور طباعة اللابتوب. تأكد من بقاء النظام مفتوحاً واتصال الطابعة.'
+          : 'لم يصل الطلب إلى اللابتوب. بقي محفوظاً في قائمة الطلبات المعلّقة ويمكن إعادة إرساله لاحقاً.',
         icon: sent ? 'success' : 'warning',
-        showCancelButton: true,
         confirmButtonText: 'حسناً',
-        cancelButtonText: 'طباعة على هذا الهاتف',
-        confirmButtonColor: '#0F5C4E',
-        cancelButtonColor: '#475569'
-      }).then(res => {
-        if (res.dismiss === Swal.DismissReason.cancel) printPaymentReceiptThermal(true);
+        confirmButtonColor: '#0F5C4E'
       });
     });
     return;
@@ -6103,12 +6097,25 @@ function importDataBackup(ev) {
       const ok = await saveToStorage();
       if (!ok) return;
       try {
-        if (window.FireSync && window.FireSync.currentUser) {
-          if (isFullReplace && typeof window.FireSync.pushFullReplace === 'function') await window.FireSync.pushFullReplace(state);
-          else if (typeof window.FireSync.saveToCloud === 'function') await window.FireSync.saveToCloud(state);
+        if (!window.FireSync || !window.FireSync.currentUser) {
+          await Swal.fire('تم الحفظ محلياً فقط', 'لم يتم تسجيل الدخول إلى المزامنة السحابية؛ بقيت النسخة على هذا الجهاز فقط. لا تعتمد على الأجهزة الأخرى قبل إتمام المزامنة.', 'warning');
+          return;
         }
-      } catch (_) {}
-      Swal.fire('تم بنجاح!', 'تم استعادة جميع الفواتير والديون والبيانات بالكامل.', 'success').then(() => location.reload());
+        let cloudResult = false;
+        if (isFullReplace && typeof window.FireSync.pushFullReplace === 'function') {
+          cloudResult = await window.FireSync.pushFullReplace(state);
+        } else if (typeof window.FireSync.saveToCloud === 'function') {
+          cloudResult = await window.FireSync.saveToCloud(state);
+        }
+        if (cloudResult === false || (cloudResult && cloudResult.ok === false)) {
+          await Swal.fire('الاستعادة محلية فقط', 'تم حفظ البيانات على هذا الجهاز، لكن لم يؤكد الخادم اكتمال المزامنة. لا تستخدم الأجهزة الأخرى حتى تنجح المزامنة. أعد المحاولة بعد التحقق من الاتصال.', 'warning');
+          return;
+        }
+      } catch (cloudErr) {
+        await Swal.fire('تعذرت المزامنة السحابية', 'تم حفظ النسخة على هذا الجهاز، لكن رفعها إلى السحابة فشل: ' + esc(cloudErr && cloudErr.message ? cloudErr.message : cloudErr), 'error');
+        return;
+      }
+      Swal.fire('تمت الاستعادة', 'تم حفظ البيانات محلياً وتأكيد رفعها إلى السحابة.', 'success').then(() => location.reload());
     } catch (err) { warn('خطأ في القراءة', err.message, 'error'); }
   };
   reader.readAsText(file);
