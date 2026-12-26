@@ -978,7 +978,7 @@ const FireSync = {
     const q = queueCol.where('status', '==', 'pending');
     this._unsubscribePrint = q.onSnapshot((snap) => {
       snap.docChanges().forEach(async (change) => {
-        if (change.type !== 'added') return;
+        if (change.type !== 'added' && change.type !== 'modified') return;
         const docId = change.doc.id;
         if (this._claimingPrintIds.has(docId)) return;
         const job = change.doc.data() || {};
@@ -1030,11 +1030,16 @@ const FireSync = {
       const clean = JSON.parse(JSON.stringify(invoice));
       delete clean._isDirty;
       delete clean._mirroredAt;
-      const ref = window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').doc(String(invoice.id).replace(/\//g, '_') + '_' + Date.now());
-      await Promise.race([
-        ref.set({ status: 'pending', invoiceData: clean, createdAt: Date.now() }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة إرسال الطباعة')), 10000))
-      ]);
+      const jobKey = String(invoice.printJobId || (String(invoice.id) + '_' + Date.now())).replace(/\\//g, '_');
+      const ref = window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').doc(jobKey);
+      const existing = await ref.get();
+      const existingStatus = existing && existing.exists ? String((existing.data() || {}).status || '') : '';
+      if (!existing || !existing.exists || existingStatus === 'failed' || existingStatus === 'expired') {
+        await Promise.race([
+          ref.set({ status: 'pending', invoiceData: clean, createdAt: Date.now() }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة إرسال الطباعة')), 10000))
+        ]);
+      }
       try {
         let unsub = null;
         unsub = ref.onSnapshot((d) => {
