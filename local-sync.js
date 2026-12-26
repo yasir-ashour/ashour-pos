@@ -1,3 +1,5 @@
+/* DUAL_SYNC_GUARD */
+(function(){ window.__ashourLocalSyncDisabledWhenFirebase = function(){ return !!(window.FireSync && window.FireSync.currentUser); }; })();
 /* local-sync.js — مزامنة وطباعة محلية فورية بدون إنترنت (Ashour POS LAN Hub) */
 (function () {
   'use strict';
