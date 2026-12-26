@@ -5263,7 +5263,7 @@ function showReceiptModal(inv) {
 window.showReceiptModal = showReceiptModal;
 
 function applyPrinterWidth(w) { const r = $('printableReceipt'); if (!r) return; r.style.maxWidth = Number(w) === 58 ? '54mm' : '76mm'; r.style.fontSize = Number(w) === 58 ? '10px' : '11px'; }
-async function savePrinterWidth() { state.printerWidth = Number($('setPrinterWidth').value) || 80; applyPrinterWidth(state.printerWidth); await saveToStorage(); toast('تم حفظ عرض الورق'); }
+async function savePrinterWidth() { state.printerWidth = Number($('setPrinterWidth').value) || 80; applyPrinterWidth(state.printerWidth); if (window.AshourPrinter && typeof window.AshourPrinter.apply === 'function') window.AshourPrinter.apply(); await saveToStorage(); toast('تم حفظ عرض الورق'); }
 window.savePrinterWidth = savePrinterWidth;
 
 async function generateReceiptCanvas() {
