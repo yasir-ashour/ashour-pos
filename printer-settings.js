@@ -218,7 +218,7 @@
       window.addEventListener('afterprint', after, { once: true });
       setTimeout(() => {
         try { window.print(); } catch (e) { done(false); }
-        setTimeout(() => done(true), 60000);
+        setTimeout(() => done(false), 180000);
       }, 180);
       return true;
     } catch (e) {
