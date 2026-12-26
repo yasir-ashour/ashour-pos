@@ -1040,7 +1040,7 @@ const FireSync = {
         unsub = ref.onSnapshot((d) => {
           const s = d && d.exists ? (d.data() || {}).status : null;
           if (s === 'dialog_closed' || s === 'printed') {
-            if (typeof setPrintJobStatus === 'function') setPrintJobStatus(invoice.id, 'out', 'printed');
+            if (typeof setPrintJobStatus === 'function') setPrintJobStatus(invoice.id, 'out', 'dialog_closed');
             if (unsub) unsub();
           }
         });
