@@ -1543,17 +1543,18 @@ function setPrintJobStatus(invId, dir, status) {
   updatePrintQueueBadge();
 }
 async function dispatchPrintJob(inv) {
-  logPrintJob(inv, 'out', 'queued');
+  const job = { ...inv, printJobId: inv.printJobId || (String(inv.id) + '_' + Date.now()) };
+  logPrintJob(job, 'out', 'queued');
   let ok = false;
   try {
     if (window.LocalSync && window.LocalSync.isEnabled() && window.LocalSync.connected) {
-      ok = !!window.LocalSync.sendPrintJob(inv);
+      ok = !!window.LocalSync.sendPrintJob(job);
     }
     if (!ok && navigator.onLine && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
-      ok = !!(await window.FireSync.sendPrintJobToCloud(inv));
+      ok = !!(await window.FireSync.sendPrintJobToCloud(job));
     }
   } catch (_) { ok = false; }
-  if (ok) setPrintJobStatus(inv.id, 'out', 'sent'); else queueLocalPrintJob(inv);
+  if (ok) setPrintJobStatus(job.id, 'out', 'sent'); else queueLocalPrintJob(job);
   return ok;
 }
 async function resendPrintJob(invId) {
