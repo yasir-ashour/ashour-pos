@@ -930,6 +930,7 @@ const FireSync = {
     state.settingsUpdatedAt = remoteTs || state.settingsUpdatedAt || 0;
     if (typeof applyTheme === 'function') applyTheme(!!state.darkMode);
     if (typeof applyPrinterWidth === 'function') applyPrinterWidth(state.printerWidth);
+    if (window.AshourPrinter && typeof window.AshourPrinter.apply === 'function') window.AshourPrinter.apply();
     this._settingsFp = JSON.stringify(this._payloadFromRemote(remote));
     if (!fromLoad) {
       const a = document.activeElement;
