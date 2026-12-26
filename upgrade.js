@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v126';
-  const g = window, BUILD = 'v126';
+  window.__ashourUpgradeLock = 'v127';
+  const g = window, BUILD = 'v127';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -38,16 +38,19 @@ main,.tab-view,.pos-v2-layout>*,.pos-v2-products,.pos-v2-products>*{min-width:0!
 
 @media (max-width:1279px){
 .pos-v2-cart #cartItemsList .cart-item-row{flex-wrap:wrap;row-gap:8px;padding:12px 8px!important}
-.pos-v2-cart #cartItemsList .cart-item-row>*:nth-child(1){min-width:40px;min-height:44px}
-.pos-v2-cart #cartItemsList .cart-item-row>*:nth-child(1) i{font-size:26px!important}
-.pos-v2-cart #cartItemsList .cart-item-row>*:nth-child(2){flex:1 1 calc(100% - 48px)!important;min-width:0}
+.pos-v2-cart #cartItemsList .cart-item-heading .cart-select-check{min-width:34px;min-height:34px;width:34px;height:34px}
+.pos-v2-cart #cartItemsList .cart-item-heading .cart-select-check i{font-size:24px!important}
+.pos-v2-cart #cartItemsList .cart-item-info{min-width:0;width:100%}
+.pos-v2-cart #cartItemsList .cart-item-heading{gap:9px}
+.pos-v2-cart #cartItemsList .cart-item-heading h5{flex:0 1 auto;min-width:0}
+.pos-v2-cart #cartItemsList .cart-item-qty{font-size:13px;padding:3px 8px}
+.pos-v2-cart #cartItemsList .cart-item-qty-controls{gap:8px!important}
 .pos-v2-cart #cartItemsList .cart-item-row h5{font-size:17px!important;line-height:1.4;white-space:normal!important}
 .pos-v2-cart #cartItemsList .cart-item-row .font-semibold{font-size:15px!important}
 .pos-v2-cart #cartItemsList .cart-item-row .flex-grow .flex span{font-size:15px!important}
-.pos-v2-cart #cartItemsList .cart-item-row>*:nth-child(3){gap:8px!important}
 .pos-v2-cart #cartItemsList .qty-btn{min-width:48px!important;min-height:48px!important;width:48px!important;height:48px!important;font-size:26px!important;border-radius:14px!important}
 .pos-v2-cart #cartItemsList input[type=number]{width:66px!important;height:48px!important;font-size:19px!important;border-radius:12px!important}
-.pos-v2-cart #cartItemsList .cart-item-row>*:nth-child(4){font-size:17px!important;min-width:0!important}
+.pos-v2-cart #cartItemsList .cart-line-total{font-size:17px!important;min-width:0!important}
 .pos-v2-cart .pos-cart-footer{font-size:15px}
 .pos-v2-cart #posDiscount,.pos-v2-cart #posPaidAmount{font-size:17px!important;min-height:48px}
 .pos-v2-cart #cartTotal{font-size:26px!important}
