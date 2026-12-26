@@ -4526,7 +4526,7 @@ function reprintClientPaymentReceipt(payId) {
 }
 window.reprintClientPaymentReceipt = reprintClientPaymentReceipt;
 
-function printPaymentReceiptThermal(forceLocal = false, onDone) {
+function printPaymentReceiptThermal(forceLocal = false, onDone, onFail) {
   const d = state.currentPaymentReceipt;
   if (!d) return warn('خطأ', 'لا يوجد وصل تسديد للطباعة');
 
@@ -4559,18 +4559,19 @@ function printPaymentReceiptThermal(forceLocal = false, onDone) {
   _isPrinting = true;
   document.body.classList.add('printing-payment-receipt');
   let completed = false;
-  const cleanup = () => {
+  const cleanup = (ok) => {
     if (completed) return;
     completed = true;
     document.body.classList.remove('printing-payment-receipt');
     _isPrinting = false;
-    if (typeof onDone === 'function') onDone();
+    if (ok && typeof onDone === 'function') onDone();
+    if (!ok && typeof onFail === 'function') onFail();
   };
-  window.addEventListener('afterprint', cleanup, { once: true });
+  window.addEventListener('afterprint', () => cleanup(true), { once: true });
   setTimeout(() => {
-    try { window.print(); } catch (_) { cleanup(); }
+    try { window.print(); } catch (_) { cleanup(false); }
   }, 80);
-  setTimeout(() => { if (!completed) cleanup(); }, 180000);
+  setTimeout(() => { if (!completed) cleanup(false); }, 180000);
 }
 window.printPaymentReceiptThermal = printPaymentReceiptThermal;
 
@@ -6120,6 +6121,9 @@ function printInvoiceByRemoteJob(invoiceData, onSuccess, onFail) {
         printPaymentReceiptThermal(true, () => {
           setPrintJobStatus(invoiceData.id, 'in', 'dialog_closed');
           if (typeof onSuccess === 'function') onSuccess();
+        }, () => {
+          setPrintJobStatus(invoiceData.id, 'in', 'failed');
+          if (typeof onFail === 'function') onFail();
         });
       };
       setTimeout(runPr, 250);
