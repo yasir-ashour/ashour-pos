@@ -553,6 +553,74 @@ tailwind.config = {
 #view-pos .pos-cart-footer button, #view-pos #selectedClientBtn, #view-pos .cart-remove-btn { touch-action:manipulation; }
 @media (max-width:380px) { #cartItemsList .cart-item-row { gap:.3rem; padding:.55rem .2rem; } #cartItemsList .qty-btn { min-width:34px; min-height:34px; } #cartItemsList input[type=number] { width:48px; } #cartItemsList .cart-line-total { font-size:11px; } }
 /* ---------- End cashier phase 2 ---------- */
+
+/* ---------- Cashier micro-fixes: product name, check and price edit ---------- */
+#cartItemsList .cart-item-row h5 {
+  direction: rtl !important;
+  text-align: right !important;
+  unicode-bidi: plaintext;
+}
+#cartItemsList .cart-item-row > :nth-child(1) {
+  grid-row: 1 / span 2 !important;
+  align-self: center !important;
+  justify-self: center !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+#cartItemsList .cart-item-row > :nth-child(2) > div > button:first-of-type {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 29px;
+  padding: 3px 9px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 800;
+  text-decoration: none;
+  transition: background .15s ease, border-color .15s ease, transform .15s ease;
+}
+#cartItemsList .cart-item-row > :nth-child(2) > div > button:nth-of-type(2) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 29px;
+  min-height: 29px;
+  margin-inline-start: 2px;
+  border: 1px solid #0f766e;
+  border-radius: 8px;
+  background: #0f766e;
+  color: #fff;
+  box-shadow: 0 2px 5px rgba(15,118,110,.18);
+  transition: background .15s ease, transform .15s ease;
+}
+#cartItemsList .cart-item-row > :nth-child(2) > div > button:first-of-type:active,
+#cartItemsList .cart-item-row > :nth-child(2) > div > button:nth-of-type(2):active {
+  transform: scale(.96);
+}
+#cartItemsList .cart-item-row > :nth-child(2) > div > button:first-of-type:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+#cartItemsList .cart-item-row > :nth-child(2) > div > button:nth-of-type(2):hover {
+  background: #0a5f56;
+}
+html.dark #cartItemsList .cart-item-row > :nth-child(2) > div > button:first-of-type {
+  background: #172554;
+  border-color: #1e40af;
+  color: #bfdbfe;
+}
+html.dark #cartItemsList .cart-item-row > :nth-child(2) > div > button:nth-of-type(2) {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #fff;
+}
+/* ---------- End cashier micro-fixes ---------- */
+
 </style>
 </head>
 <body class="text-slate-800 antialiased min-h-screen flex flex-col">
@@ -2093,15 +2161,15 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=125"></script>
-<script src="firebase-sync.js?v=125"></script>
-<script src="db.js?v=125"></script>
-<script src="app.js?v=125"></script>
-<script src="updates.js?v=125"></script>
-<script src="upgrade.js?v=125"></script>
-<script src="local-sync.js?v=125"></script>
-<script src="printer-settings.js?v=125"></script>
-<script src="dashboard.js?v=125"></script>
+<script src="auth-login.js?v=126"></script>
+<script src="firebase-sync.js?v=126"></script>
+<script src="db.js?v=126"></script>
+<script src="app.js?v=126"></script>
+<script src="updates.js?v=126"></script>
+<script src="upgrade.js?v=126"></script>
+<script src="local-sync.js?v=126"></script>
+<script src="printer-settings.js?v=126"></script>
+<script src="dashboard.js?v=126"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
