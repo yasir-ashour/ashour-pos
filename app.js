@@ -3675,6 +3675,7 @@ function printReturnReceipt(retIdOrBatchKey) {
   const data = {
     id: getReturnBatchKey(first), code: dispNum, date: first.date || nowStr(),
     clientName: first.clientName || '-', invoiceId: first.invoiceId || '',
+    settlement: items.some(x => x.refundType === 'cash') ? 'إرجاع نقدي' : 'خصم من الحساب',
     items: items.map(x => ({ ...x })), total: totalAmt, balance: bal,
     notes: items.map(x => x.notes).filter(Boolean).join(' — ')
   };
@@ -4774,7 +4775,8 @@ function renderPurchases() {
 function printPurchaseReceipt(id) {
   const p = (state.purchases || []).find(x => String(x.id) === String(id) && !x.isDeleted);
   if (!p) return warn('غير موجودة', 'لم يتم العثور على فاتورة الشراء.', 'warning');
-  const data = { ...p, code: p.code || p.id, items: (p.items || []).map(x => ({ ...x })),
+  const data = { ...p, code: p.code || p.id, clientName: p.companyName || '',
+    items: (p.items || []).map(x => ({ ...x })),
     total: Number(p.total) || 0, paid: Number(p.paid) || 0, remaining: Number(p.remaining) || 0 };
   if (!window.AshourPrinter) return warn('إعدادات الطابعة غير جاهزة', 'أعد تحميل النظام ثم حاول مرة أخرى.', 'warning');
   if (window.matchMedia('(max-width: 1024px)').matches) {
