@@ -1,14 +1,73 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // وثيقة المتجر الأساسية (منتجات + زبائن + إعدادات)
+    // التحقق من أن المستخدم مسجّل الدخول وهو صاحب المتجر
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // التحقق الأساسي من صحة المبالغ المالية (منع القيم غير الصالحة/السالبة في الحركات الأساسية)
+    function isValidNonNegNumber(v) {
+      return v is number && v >= 0;
+    }
+
+    // وثيقة المتجر الأساسية (إعدادات + عدادات)
     match /users/{uid}/store/{doc} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if isOwner(uid);
     }
-    // كل المجموعات الأخرى (invoices, payments, returns, purchases, ...)
+
+    // الفواتير: التحقق من أن الإجمالي والمدفوع والمتبقي أرقام غير سالبة
+    match /users/{uid}/invoices/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && (!('total' in request.resource.data) || isValidNonNegNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || isValidNonNegNumber(request.resource.data.paid))
+        && (!('remaining' in request.resource.data) || isValidNonNegNumber(request.resource.data.remaining));
+      allow delete: if false; // الأرشفة المنطقية فقط (isDeleted: true)
+    }
+
+    // دفعات الزبائن
+    match /users/{uid}/payments/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && (!('amount' in request.resource.data) || isValidNonNegNumber(request.resource.data.amount));
+      allow delete: if false;
+    }
+
+    // المرتجعات
+    match /users/{uid}/returns/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && (!('amount' in request.resource.data) || isValidNonNegNumber(request.resource.data.amount));
+      allow delete: if false;
+    }
+
+    // المشتريات
+    match /users/{uid}/purchases/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && (!('total' in request.resource.data) || isValidNonNegNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || isValidNonNegNumber(request.resource.data.paid));
+      allow delete: if false;
+    }
+
+    // تسديدات الشركات
+    match /users/{uid}/companyPayments/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && (!('amount' in request.resource.data) || isValidNonNegNumber(request.resource.data.amount));
+      allow delete: if false;
+    }
+
+    // كل المجموعات الأخرى داخل حساب المالك (products, clients, companies, dailyCloses, tombstones, ...)
     match /users/{uid}/{collection}/{docId} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if isOwner(uid);
     }
+
+    // ملاحظة مهمة حول طلبات المتجر (store-orders-sync.js):
+    // store-orders-sync.js يتصل بمشروع Firebase منفصل للكتالوج (مجموعة orders).
+    // يجب نشر قاعدة orders في مشروع الكتالوج لحساب الأدمن فقط، وعدم فتحها للعامة.
+
     // منع أي وصول آخر
     match /{document=**} {
       allow read, write: if false;
