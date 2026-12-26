@@ -64,10 +64,6 @@ service cloud.firestore {
       allow read, write: if isOwner(uid);
     }
 
-    // ملاحظة مهمة حول طلبات المتجر (store-orders-sync.js):
-    // store-orders-sync.js يتصل بمشروع Firebase منفصل للكتالوج (مجموعة orders).
-    // يجب نشر قاعدة orders في مشروع الكتالوج لحساب الأدمن فقط، وعدم فتحها للعامة.
-
     // منع أي وصول آخر
     match /{document=**} {
       allow read, write: if false;
