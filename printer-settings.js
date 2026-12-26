@@ -53,6 +53,12 @@
       '}';
     const sh = $('recCustomHeader'); if (sh) { sh.textContent = sale.header || ''; sh.classList.toggle('hidden', !sale.header); }
     const sf = $('recFooterTagline'); if (sf) sf.textContent = sale.footer || '';
+    const pc = $('prStoreContact');
+    if (pc) {
+      const info = state.storeInfo || {};
+      pc.textContent = pay.showContact ? [info.phone ? 'هاتف: ' + info.phone : '', info.address || ''].filter(Boolean).join(' • ') : '';
+      pc.classList.toggle('hidden', !pay.showContact || !pc.textContent);
+    }
     const ph = $('prCustomHeader'); if (ph) { ph.textContent = pay.header || ''; ph.classList.toggle('hidden', !pay.header); }
     const pf = $('prCustomFooter'); if (pf) { pf.textContent = pay.footer || ''; pf.classList.toggle('hidden', !pay.footer); }
     const contact = $('recStorePhone');
