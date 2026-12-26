@@ -265,7 +265,15 @@ async function saveToStorage(options = { touchTime: true }) {
 let backupTimer = null;
 function startAutoBackup() {
   if (backupTimer) clearInterval(backupTimer);
-  backupTimer = setInterval(async () => { if (state && Array.isArray(state.products)) await AshourDB.saveBackup(state); }, 5 * 60 * 1000);
+  if (state && Array.isArray(state.products) && window.AshourDB && typeof AshourDB.saveBackup === 'function') {
+    AshourDB.saveBackup(state).then(ok => { if (ok) window.dispatchEvent(new Event('ashour:backup-updated')); }).catch(() => {});
+  }
+  backupTimer = setInterval(async () => {
+    if (state && Array.isArray(state.products) && window.AshourDB && typeof AshourDB.saveBackup === 'function') {
+      const ok = await AshourDB.saveBackup(state);
+      if (ok) window.dispatchEvent(new Event('ashour:backup-updated'));
+    }
+  }, 5 * 60 * 1000);
 }
 
 async function loadFromStorage() {
