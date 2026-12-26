@@ -45,7 +45,7 @@
     const saleWidth = Number(state.printerWidth) === 58 ? '54mm' : '76mm';
     const payWidth = Number(state.printerWidth) === 58 ? '54mm' : '74mm';
     style.textContent =
-      '@media print {' +
+      '@media print {@page{size:' + (Number(state.printerWidth) === 58 ? '58mm' : '80mm') + ' auto;margin:0}' +
       '#printableReceipt{zoom:' + saleZoom + '!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;}' +
       '#printableReceipt img{display:' + (sale.showLogo ? 'block' : 'none') + '!important;}' +
       '#printablePaymentReceipt{zoom:' + payZoom + '!important;width:' + payWidth + '!important;max-width:' + payWidth + '!important;}' +
@@ -179,6 +179,7 @@
       '<div class="ashour-print-meta"><span>الرقم: ' + esc(data.code || data.id || '-') + '</span><span>التاريخ: ' + esc(data.date || '') + '</span></div>' +
       '<div class="ashour-print-meta"><span>الطرف: ' + esc(data.companyName || data.clientName || data.partyName || '-') + '</span></div>' +
       (data.invoiceId ? '<div class="ashour-print-meta">الفاتورة الأصلية: ' + esc(data.invoiceId) + '</div>' : '') +
+      (data.settlement ? '<div class="ashour-print-meta"><span>طريقة التسوية</span><b>' + esc(data.settlement) + '</b></div>' : '') +
       '<table><thead><tr><th>الصنف</th><th>العدد</th><th>السعر</th><th>المجموع</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
       '<div class="ashour-print-total"><span>الإجمالي</span><b>' + esc(fmt(total)) + '</b></div>' +
       (type === 'purchase' || type === 'sale' ? '<div class="ashour-print-meta"><span>المدفوع: ' + esc(fmt(paid)) + '</span><span>المتبقي: ' + esc(fmt(remaining)) + '</span></div>' : '') +
@@ -257,7 +258,7 @@
       await Swal.fire({
         title: sent ? 'تم إرسال طلب الطباعة' : 'تعذر إرسال طلب الطباعة',
         text: sent
-          ? 'وصل الطلب إلى طابور اللابتوب. يجب أن يكون النظام مفتوحاً واللابتوب متصلاً بالطابعة.'
+          ? 'تم إرسال الطلب عبر الاتصال المتاح. تأكد من ظهوره على اللابتوب وأنه متصل بالطابعة.'
           : 'لم يصل الطلب إلى اللابتوب. تحقق من اتصال الجهازين ثم أعد المحاولة.',
         icon: sent ? 'success' : 'warning',
         confirmButtonText: 'حسناً',
