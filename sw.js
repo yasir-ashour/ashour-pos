@@ -7,7 +7,7 @@ const ASSETS = [
   './index.html', './manifest.json', './logo.png', './icon-192.png', './icon-512.png',
   './tailwind.js', './sweetalert2.js', './fontawesome.css',
   './auth-login.js' + V,
-  './firebase-sync.js' + V, './db.js' + V, './app.js' + V, './updates.js' + V, './upgrade.js' + V, './local-sync.js' + V, './printer-settings.js' + V,
+  './firebase-sync.js' + V, './db.js' + V, './app.js' + V, './updates.js' + V, './upgrade.js' + V, './local-sync.js' + V, './printer-settings.js' + V, './dashboard.js' + V,
   './vendor/html5-qrcode.min.js',
   './vendor/html2canvas.min.js',
   './vendor/qrcode.min.js',
