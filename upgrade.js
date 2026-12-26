@@ -698,7 +698,7 @@ header .theme-toggle{width:46px;height:46px}
   function invNetRatio(inv) {
     if (!inv) return 1;
     const sub = sumList(inv.items || [], (it) => calcLineTotal(n0(it.price), n0(it.qty)));
-    const disc = Math.max(0, n0(inv.manualDiscount));
+    const disc = Math.max(0, n0(inv.manualDiscount != null ? inv.manualDiscount : inv.discount));
     if (!(sub > 0) || !(disc > 0)) return 1;
     return Math.max(0, (sub - disc) / sub);
   }
@@ -812,20 +812,63 @@ header .theme-toggle{width:46px;height:46px}
     const picked = ret.lines.filter((l) => l.take > 0); if (!picked.length) return;
     const sum = sumList(picked, (l) => lineNetTotal(l, l.take)), bal = getClientRawBalance(ret.clientId);
     const r = await Swal.fire({
-      icon: 'question', title: 'تأكيد المرتجع',
-      html: '<div style="text-align:right">' + picked.map((l) => '<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-weight:800"><span>' + fmt(l.take) + ' × ' + esc(l.name) + '</span><span>' + fmtCur(lineNetTotal(l, l.take)) + '</span></div>').join('') +
-        '<hr><div style="display:flex;justify-content:space-between;font-weight:900;font-size:18px"><span>القيمة</span><span>' + fmtCur(sum) + '</span></div><div style="font-size:13px;color:#64748b;margin-top:6px">يُخصم من حساب الزبون: ' + fmtCur(bal) + ' ← ' + fmtCur(roundMoney(bal - sum)) + '</div></div>',
+      icon: 'question', title: 'تأكيد المرتجع — اختر الطريقة والسبب',
+      html: '<div style="text-align:right;font-size:13px">' +
+        picked.map((l) => '<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-weight:800"><span>' + fmt(l.take) + ' × ' + esc(l.name) + '</span><span>' + fmtCur(lineNetTotal(l, l.take)) + '</span></div>').join('') +
+        '<hr style="margin:8px 0">' +
+        '<div style="display:flex;justify-content:space-between;font-weight:900;font-size:17px"><span>القيمة الإجمالية</span><span>' + fmtCur(sum) + '</span></div>' +
+        '<div style="margin-top:10px;font-weight:800">1) كيف يُعاد المبلغ للزبون؟ (إلزامي)</div>' +
+        '<div style="display:grid;gap:6px;margin-top:6px">' +
+        '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:10px;cursor:pointer;min-height:44px"><input type="radio" name="retRefundType" value="debt"> <span><b>خصم من الدين</b> (يُخفَّض رصيد الزبون ولا ينقص الدرج)</span></label>' +
+        '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;cursor:pointer;min-height:44px"><input type="radio" name="retRefundType" value="cash"> <span><b>كاش من الدرج</b> (ينقص الدرج ولا يتغير حساب الزبون)</span></label>' +
+        '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;cursor:pointer;min-height:44px"><input type="radio" name="retRefundType" value="wallet"> <span><b>رصيد دائن لاستخدام لاحق</b> (لا ينقص الدرج الآن)</span></label>' +
+        '</div>' +
+        '<div style="margin-top:10px;font-weight:800">2) سبب المرتجع (إلزامي)</div>' +
+        '<select id="retReasonSelect" style="width:100%;margin-top:4px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font-weight:700;min-height:44px">' +
+        '<option value="">— اختر السبب —</option>' +
+        '<option value="تالف">تالف / عيب مصنعي</option>' +
+        '<option value="خطأ في الطلب">خطأ في الطلب</option>' +
+        '<option value="تبديل صنف">تبديل صنف</option>' +
+        '<option value="انتهاء صلاحية">انتهاء صلاحية</option>' +
+        '<option value="عدم رغبة الزبون">عدم رغبة الزبون</option>' +
+        '<option value="أخرى">أخرى</option>' +
+        '</select>' +
+        '<div id="retPreviewHint" style="font-size:12px;color:#475569;margin-top:8px;background:#f8fafc;padding:6px 8px;border-radius:8px">الرصيد الحالي للزبون: <b>' + fmtCur(bal) + '</b></div>' +
+        '</div>',
+      didOpen: () => {
+        const box = Swal.getHtmlContainer();
+        if (!box) return;
+        const hint = box.querySelector('#retPreviewHint');
+        box.querySelectorAll('input[name="retRefundType"]').forEach((inp) => {
+          inp.addEventListener('change', () => {
+            if (!hint) return;
+            if (inp.value === 'cash') hint.innerHTML = 'إرجاع <b>كاش من الدرج</b>: ينقص الصندوق <b>' + fmtCur(sum) + '</b>، ويبقى رصيد الزبون كما هو <b>' + fmtCur(bal) + '</b>.';
+            else if (inp.value === 'wallet') hint.innerHTML = '<b>رصيد دائن لاحق</b>: رصيد الزبون <b>' + fmtCur(bal) + ' ← ' + fmtCur(roundMoney(bal - sum)) + '</b>، والصندوق لا يتغير.';
+            else hint.innerHTML = '<b>خصم من الدين</b>: رصيد الزبون <b>' + fmtCur(bal) + ' ← ' + fmtCur(roundMoney(bal - sum)) + '</b>، والصندوق لا يتغير.';
+          });
+        });
+      },
+      preConfirm: () => {
+        const box = Swal.getHtmlContainer();
+        const methodEl = box ? box.querySelector('input[name="retRefundType"]:checked') : null;
+        const reasonEl = box ? box.querySelector('#retReasonSelect') : null;
+        if (!methodEl) { Swal.showValidationMessage('يجب اختيار طريقة إرجاع المبلغ (دين / كاش / رصيد لاحق)'); return false; }
+        if (!reasonEl || !reasonEl.value) { Swal.showValidationMessage('يجب اختيار سبب المرتجع'); return false; }
+        return { refundType: methodEl.value, reason: reasonEl.value };
+      },
       showCancelButton: true, confirmButtonText: 'نعم، سجّل المرتجع', cancelButtonText: 'رجوع', confirmButtonColor: '#d97706'
     });
-    if (!r.isConfirmed || !ret) return;
+    if (!r.isConfirmed || !r.value || !ret) return;
+    const { refundType, reason } = r.value;
+    const refundLabel = refundType === 'cash' ? 'كاش من الدرج' : (refundType === 'wallet' ? 'رصيد دائن لاحق' : 'خصم من الدين');
     const c = state.clients.find((x) => x.id === ret.clientId); if (!c) return;
     const ts = Date.now(), batchId = 'retb_' + ts, added = picked.map((l, i) => {
       const amt = lineNetTotal(l, l.take);
-      return { id: 'ret_' + ts + '_' + i, batchId, ts, date: nowStr(), clientId: c.id, clientName: c.name, invoiceId: ret.invId, productId: l.productId, productName: l.name, qty: l.take, unitPrice: l.price, netUnitPrice: l.netPrice, discountRatio: l.ratio, unitCost: l.cost, amount: amt, total: amt, profit: roundMoney(amt - calcLineTotal(l.cost, l.take)), exchangeRate: getRate(), _isDirty: true, _localTs: ts };
+      return { id: 'ret_' + ts + '_' + i, batchId, ts, date: nowStr(), clientId: c.id, clientName: c.name, invoiceId: ret.invId, productId: l.productId, productName: l.name, qty: l.take, unitPrice: l.price, netUnitPrice: l.netPrice, discountRatio: l.ratio, unitCost: l.cost, amount: amt, total: amt, profit: roundMoney(amt - calcLineTotal(l.cost, l.take)), refundType, reason, exchangeRate: getRate(), _isDirty: true, _localTs: ts };
     });
     added.forEach((x) => state.returns.push(x));
     if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(c.id);
-    logAudit('مرتجع زبون', c.name + ' — فاتورة ' + ret.invId + ': ' + added.map((x) => fmt(x.qty) + '×' + x.productName).join('، ') + ' بقيمة ' + fmtCur(sum));
+    logAudit('مرتجع زبون', c.name + ' — فاتورة ' + ret.invId + ' (' + refundLabel + ' | ' + reason + '): ' + added.map((x) => fmt(x.qty) + '×' + x.productName).join('، ') + ' بقيمة ' + fmtCur(sum));
     const ok = await saveToStorage();
     if (!ok) {
       added.forEach((x) => { const i = state.returns.indexOf(x); if (i > -1) state.returns.splice(i, 1); });
@@ -836,7 +879,7 @@ header .theme-toggle{width:46px;height:46px}
     g.renderClientReturnsTab(cid); renderClientLedger(cid); renderClientsGrid(); renderAll(); playSound('success');
     Swal.fire({
       icon: 'success', title: 'تم تسجيل المرتجع',
-      html: added.map((x) => esc(fmt(x.qty) + ' × ' + x.productName)).join('<br>') + '<br><b>' + fmtCur(sum) + '</b><br><small>رصيد الزبون الآن: ' + fmtCur(getClientRawBalance(cid)) + '</small>',
+      html: added.map((x) => esc(fmt(x.qty) + ' × ' + x.productName)).join('<br>') + '<br><b>' + fmtCur(sum) + '</b><br><small>الطريقة: ' + esc(refundLabel) + ' • السبب: ' + esc(reason) + '</small><br><small>رصيد الزبون الآن: ' + fmtCur(getClientRawBalance(cid)) + '</small>',
       showCancelButton: true, confirmButtonText: 'تم', cancelButtonText: 'طباعة إيصال المرتجع', confirmButtonColor: '#0F5C4E', cancelButtonColor: '#d97706'
     }).then((res) => { if (res.dismiss === Swal.DismissReason.cancel && typeof g.printReturnReceipt === 'function') g.printReturnReceipt(batchId); });
   }
