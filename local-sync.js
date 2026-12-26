@@ -385,7 +385,9 @@
       const orig = window.saveToStorage;
       window.saveToStorage = async function (options) {
         const res = await orig.apply(this, arguments);
-        LocalSync.schedulePush();
+        if (!window.__ashourLocalSyncDisabledWhenFirebase || !window.__ashourLocalSyncDisabledWhenFirebase()) {
+          LocalSync.schedulePush();
+        }
         return res;
       };
     },
