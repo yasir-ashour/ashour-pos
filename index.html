@@ -426,6 +426,8 @@ tailwind.config = {
   /* شريط الاختصارات */
   .kbd-hint { background: #fff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 1px 5px; font-size: 10px; font-weight: 800; color: #0f172a; }
   html.dark .kbd-hint { background: #0f172a; border-color: #475569; color: #e2e8f0; }
+.num-tabular{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate;}
+@media(max-width:768px){button,input[type="button"],input[type="submit"],select{min-height:44px;}}
 </style>
 </head>
 <body class="text-slate-800 antialiased min-h-screen flex flex-col">
@@ -1057,11 +1059,14 @@ tailwind.config = {
         <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-slate-700"><span>إلى</span><input type="date" dir="ltr" id="repTo" onchange="renderReports()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
         <button type="button" onclick="openExpenseModal()" class="bg-rose-600 hover:bg-rose-700 text-white px-3 py-1.5 rounded-lg"><i class="fa-solid fa-minus-circle"></i> إضافة مصروف</button>
         <button type="button" onclick="exportReportCSV()" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg"><i class="fa-solid fa-file-csv"></i> CSV</button>
+        <button type="button" onclick="openCashShiftModal()" class="bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 rounded-lg"><i class="fa-solid fa-lock-open"></i> فتح الوردية</button>
         <button type="button" onclick="openDailyCloseModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg"><i class="fa-solid fa-cash-register"></i> إغلاق الصندوق</button>
+        <button type="button" onclick="downloadBackupJSON()" class="bg-slate-700 hover:bg-slate-800 text-white px-3 py-1.5 rounded-lg"><i class="fa-solid fa-download"></i> نسخة احتياطية</button>
       </div>
     </div>
     <div id="reportCards" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 text-center text-sm font-bold num-tabular"></div>
     <div id="expensesListBox" class="bg-white rounded-2xl border shadow-sm p-3 space-y-2 num-tabular hidden"></div>
+    <div id="weeklyReconciliationBox" class="bg-white rounded-2xl border shadow-sm p-3 space-y-3 num-tabular"></div>
     <div id="debtAgingReportBox" class="bg-white rounded-2xl border shadow-sm p-3 space-y-3 num-tabular"></div>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 num-tabular">
       <div class="bg-white rounded-2xl border shadow-sm overflow-hidden">
@@ -1963,14 +1968,14 @@ tailwind.config = {
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=116"></script>
-<script src="firebase-sync.js?v=116"></script>
-<script src="db.js?v=116"></script>
-<script src="app.js?v=116"></script>
-<script src="./store-orders-sync.js?v=116" defer></script>
-<script src="updates.js?v=116"></script>
-<script src="upgrade.js?v=116"></script>
-<script src="local-sync.js?v=116"></script>
+<script src="auth-login.js?v=117"></script>
+<script src="firebase-sync.js?v=117"></script>
+<script src="db.js?v=117"></script>
+<script src="app.js?v=117"></script>
+<script src="./store-orders-sync.js?v=117" defer></script>
+<script src="updates.js?v=117"></script>
+<script src="upgrade.js?v=117"></script>
+<script src="local-sync.js?v=117"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
