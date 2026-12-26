@@ -532,12 +532,17 @@ tailwind.config = {
 
 /* ---------- Cashier phase 2: cart and payment clarity ---------- */
 .cart-count-chip { display:inline-flex; align-items:center; gap:.25rem; padding:.2rem .55rem; border-radius:999px; background:rgba(255,255,255,.14); color:#fff; border:1px solid rgba(255,255,255,.22); font-size:10px; font-weight:800; }
-#cartItemsList .cart-item-row { display:grid !important; grid-template-columns:24px minmax(0,1fr) auto; grid-template-rows:auto auto; align-items:center; gap:.35rem .55rem; padding:.65rem .35rem; border-bottom:1px solid #edf2f1; }
-#cartItemsList .cart-item-row > :nth-child(1) { grid-column:1; grid-row:1; }
-#cartItemsList .cart-item-row > :nth-child(2) { grid-column:2 / 4; grid-row:1; }
-#cartItemsList .cart-item-row > :nth-child(3) { grid-column:2; grid-row:2; justify-self:start; }
-#cartItemsList .cart-item-row > :nth-child(4) { grid-column:3; grid-row:2; justify-self:end; min-width:0; text-align:left; }
-#cartItemsList .cart-item-row > :nth-child(5) { grid-column:1; grid-row:2; }
+#cartItemsList .cart-item-row { display:grid !important; grid-template-columns:minmax(0,1fr) auto auto; grid-template-rows:auto auto; align-items:center; gap:.45rem .55rem; padding:.7rem .4rem; border-bottom:1px solid #edf2f1; }
+#cartItemsList .cart-item-info { grid-column:1 / 4; grid-row:1; min-width:0; }
+#cartItemsList .cart-item-heading { display:flex; align-items:center; justify-content:flex-start; gap:.5rem; min-width:0; direction:rtl; }
+#cartItemsList .cart-item-heading h5 { flex:0 1 auto; min-width:0; margin:0; }
+#cartItemsList .cart-item-qty { flex:0 0 auto; display:inline-flex; align-items:center; padding:.12rem .45rem; border-radius:999px; background:#f1f5f9; color:#475569; font-size:11px; font-weight:800; direction:ltr; }
+#cartItemsList .cart-select-check { flex:0 0 30px; width:30px; height:30px; min-height:30px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; background:#f8fafc; border:1px solid #cbd5e1; }
+#cartItemsList .cart-select-check i { font-size:21px!important; }
+#cartItemsList .cart-item-price-row { margin-top:.35rem; }
+#cartItemsList .cart-item-qty-controls { grid-column:1; grid-row:2; justify-self:start; }
+#cartItemsList .cart-line-total { grid-column:2; grid-row:2; justify-self:end; min-width:0; text-align:left; }
+#cartItemsList .cart-item-row > .cart-remove-btn { grid-column:3; grid-row:2; justify-self:end; }
 #cartItemsList .cart-item-row h5 { white-space:normal; overflow-wrap:anywhere; line-height:1.45; }
 #cartItemsList .qty-btn { min-width:36px; min-height:36px; font-size:19px; }
 #cartItemsList input[type=number] { min-height:36px; width:56px; direction:ltr; }
@@ -560,15 +565,11 @@ tailwind.config = {
   text-align: right !important;
   unicode-bidi: plaintext;
 }
-#cartItemsList .cart-item-row > :nth-child(1) {
-  grid-row: 1 / span 2 !important;
-  align-self: center !important;
-  justify-self: center !important;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+#cartItemsList .cart-item-heading .cart-select-check {
+  align-self: center;
+  justify-self: center;
 }
-#cartItemsList .cart-item-row > :nth-child(2) > div > button:first-of-type {
+#cartItemsList .cart-item-info > .cart-item-price-row > button:first-of-type {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -583,7 +584,7 @@ tailwind.config = {
   text-decoration: none;
   transition: background .15s ease, border-color .15s ease, transform .15s ease;
 }
-#cartItemsList .cart-item-row > :nth-child(2) > div > button:nth-of-type(2) {
+#cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-type(2) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -598,23 +599,23 @@ tailwind.config = {
   box-shadow: 0 2px 5px rgba(15,118,110,.18);
   transition: background .15s ease, transform .15s ease;
 }
-#cartItemsList .cart-item-row > :nth-child(2) > div > button:first-of-type:active,
-#cartItemsList .cart-item-row > :nth-child(2) > div > button:nth-of-type(2):active {
+#cartItemsList .cart-item-info > .cart-item-price-row > button:first-of-type:active,
+#cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-type(2):active {
   transform: scale(.96);
 }
-#cartItemsList .cart-item-row > :nth-child(2) > div > button:first-of-type:hover {
+#cartItemsList .cart-item-info > .cart-item-price-row > button:first-of-type:hover {
   background: #dbeafe;
   border-color: #93c5fd;
 }
-#cartItemsList .cart-item-row > :nth-child(2) > div > button:nth-of-type(2):hover {
+#cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-type(2):hover {
   background: #0a5f56;
 }
-html.dark #cartItemsList .cart-item-row > :nth-child(2) > div > button:first-of-type {
+html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:first-of-type {
   background: #172554;
   border-color: #1e40af;
   color: #bfdbfe;
 }
-html.dark #cartItemsList .cart-item-row > :nth-child(2) > div > button:nth-of-type(2) {
+html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-type(2) {
   background: #0f766e;
   border-color: #0f766e;
   color: #fff;
@@ -2161,15 +2162,15 @@ html.dark #cartItemsList .cart-item-row > :nth-child(2) > div > button:nth-of-ty
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=126"></script>
-<script src="firebase-sync.js?v=126"></script>
-<script src="db.js?v=126"></script>
-<script src="app.js?v=126"></script>
-<script src="updates.js?v=126"></script>
-<script src="upgrade.js?v=126"></script>
-<script src="local-sync.js?v=126"></script>
-<script src="printer-settings.js?v=126"></script>
-<script src="dashboard.js?v=126"></script>
+<script src="auth-login.js?v=127"></script>
+<script src="firebase-sync.js?v=127"></script>
+<script src="db.js?v=127"></script>
+<script src="app.js?v=127"></script>
+<script src="updates.js?v=127"></script>
+<script src="upgrade.js?v=127"></script>
+<script src="local-sync.js?v=127"></script>
+<script src="printer-settings.js?v=127"></script>
+<script src="dashboard.js?v=127"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
