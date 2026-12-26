@@ -3663,141 +3663,20 @@ function printReturnReceipt(retIdOrBatchKey) {
   const totalAmt = sumList(items, x => (x.amount != null ? x.amount : x.total));
   const bal = first.clientId ? getClientRawBalance(first.clientId) : 0;
   const dispNum = String(getReturnBatchKey(first)).replace(/^(retb_|retinv_|ret_)/, '').slice(-8);
-  const logoSrc = (location.origin && location.origin !== 'null' ? location.origin + location.pathname.replace(/[^/]*$/, '') : '') + 'logo.png';
-  const isCash = items.some(x => x.refundType === 'cash');
-  const w = window.open('', '_blank', 'width=420,height=720');
-  if (!w) return warn('تنبيه', 'يرجى السماح بالنوافذ المنبثقة لطباعة الإيصال');
-  w.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>إيصال مرتجع #${esc(dispNum)}</title>
-    <style>
-      @page { size: 80mm auto; margin: 0; }
-      * { box-sizing: border-box; }
-      html, body {
-        width: 74mm;
-        margin: 0 auto;
-        padding: 3mm 2mm 6mm;
-        background: #fff;
-        color: #000;
-        font-family: 'Cairo', Tahoma, Arial, sans-serif;
-        font-size: 12px;
-        line-height: 1.45;
-        direction: rtl;
-        text-align: right;
-      }
-      .center { text-align: center; }
-      .logo { display: block; width: 78%; max-width: 52mm; height: auto; margin: 0 auto 4px; }
-      .title-bar {
-        border-top: 2px solid #000;
-        border-bottom: 2px solid #000;
-        padding: 5px 0;
-        margin: 6px 0 8px;
-        text-align: center;
-        font-size: 15px;
-        font-weight: 900;
-        letter-spacing: 0.2px;
-      }
-      .meta { margin: 6px 0 8px; font-size: 12px; }
-      .meta-row { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 0; border-bottom: 1px dotted #999; }
-      .meta-row:last-child { border-bottom: none; }
-      .meta-row span { font-weight: 700; }
-      .meta-row b { font-weight: 900; }
-      table {
-        width: 100%;
-        border-collapse: collapse;
-        margin: 8px 0;
-        font-size: 11.5px;
-      }
-      th, td {
-        border: 1.5px solid #000;
-        padding: 4px 3px;
-        text-align: center;
-        font-weight: 800;
-        vertical-align: middle;
-      }
-      th {
-        background: #000;
-        color: #fff;
-        font-size: 11.5px;
-        font-weight: 900;
-      }
-      td.name-col, th.name-col { text-align: right; padding-right: 5px; width: 46%; }
-      .total-box {
-        border: 2px solid #000;
-        padding: 7px 8px;
-        margin: 8px 0;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        font-size: 15px;
-        font-weight: 900;
-        background: #f3f4f6;
-      }
-      .bal-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        border-top: 1.5px dashed #000;
-        border-bottom: 1.5px dashed #000;
-        padding: 6px 2px;
-        margin: 6px 0;
-        font-size: 13px;
-        font-weight: 900;
-      }
-      .footer {
-        text-align: center;
-        margin-top: 10px;
-        font-size: 11.5px;
-        font-weight: 800;
-      }
-      .no-print { text-align: center; margin-top: 14px; }
-      @media print {
-        html, body { width: 74mm; margin: 0 auto; padding: 2mm 1.5mm 4mm; }
-        .no-print { display: none !important; }
-      }
-    </style></head><body>
-    <img src="${esc(logoSrc)}" alt="مركز عاشور للتجارة" class="logo" onerror="this.style.display='none'">
-    <div class="title-bar">إيصال مرتجع (${items.length} ${items.length === 1 ? 'صنف' : 'أصناف'})</div>
-    <div class="meta">
-      <div class="meta-row"><span>رقم المرتجع:</span><b>#${esc(dispNum)}</b></div>
-      <div class="meta-row"><span>التاريخ والوقت:</span><b>${esc(first.date || nowStr())}</b></div>
-      <div class="meta-row"><span>الزبون:</span><b>${esc(first.clientName || '-')}</b></div>
-      ${first.invoiceId ? `<div class="meta-row"><span>رقم الفاتورة:</span><b>${esc(first.invoiceId)}</b></div>` : ''}
-      <div class="meta-row"><span>طريقة التسوية:</span><b>${isCash ? 'إرجاع نقدي' : 'خصم من الحساب'}</b></div>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th class="name-col">الصنف</th>
-          <th>العدد</th>
-          <th>السعر</th>
-          <th>المجموع</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${items.map(it => {
-          const uPrice = it.netUnitPrice != null ? it.netUnitPrice : it.unitPrice;
-          const lineAmt = it.amount != null ? it.amount : it.total;
-          return `<tr>
-            <td class="name-col">${esc(it.productName)}</td>
-            <td>${fmt(it.qty)}</td>
-            <td>${fmtCur(uPrice)}</td>
-            <td>${fmtCur(lineAmt)}</td>
-          </tr>`;
-        }).join('')}
-      </tbody>
-    </table>
-    <div class="total-box">
-      <span>إجمالي المرتجع:</span>
-      <span>${fmtCur(totalAmt)}</span>
-    </div>
-    <div class="bal-row">
-      <span>الرصيد الحالي للزبون:</span>
-      <span>${fmtCur(bal)}</span>
-    </div>
-    <div class="footer">شكراً لتعاملكم معنا</div>
-    <div class="no-print"><button onclick="window.print()" style="background:#0F5C4E;color:#fff;border:none;padding:9px 20px;border-radius:8px;cursor:pointer;font-weight:bold;font-size:13px">طباعة الإيصال</button></div>
-    <script>setTimeout(()=>window.print(),350);</script>
-  </body></html>`);
-  w.document.close();
+  const data = {
+    id: getReturnBatchKey(first), code: dispNum, date: first.date || nowStr(),
+    clientName: first.clientName || '-', invoiceId: first.invoiceId || '',
+    items: items.map(x => ({ ...x })), total: totalAmt, balance: bal,
+    notes: items.map(x => x.notes).filter(Boolean).join(' — ')
+  };
+  if (!window.AshourPrinter) return warn('إعدادات الطابعة غير جاهزة', 'أعد تحميل النظام ثم حاول مرة أخرى.', 'warning');
+  if (window.matchMedia('(max-width: 1024px)').matches) {
+    window.AshourPrinter.dispatch('returns', data);
+  } else {
+    window.AshourPrinter.printOnLaptop('returns', data,
+      () => setPrintJobStatus(data.id, 'out', 'printed'),
+      () => warn('تعذرت الطباعة', 'تحقق من نافذة الطباعة والطابعة المتصلة.', 'error'));
+  }
 }
 window.printReturnReceipt = printReturnReceipt;
 
@@ -4874,10 +4753,26 @@ function renderPurchases() {
     <td class="p-3 font-bold text-ashour">${fmtCur(ef.total)}</td>
     <td class="p-3 text-emerald-700 font-bold">${fmtCur(ef.effPaid)}</td>
     <td class="p-3 font-bold ${ef.effRem>0?'text-rose-600':'text-slate-600'}">${fmtCur(ef.effRem)}</td>
-    <td class="p-3 text-center"><button onclick="deletePurchase('${esc(p.id)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-600 hover:text-white px-2.5 py-1 rounded text-xs font-bold"><i class="fa-solid fa-trash"></i></button></td>
+    <td class="p-3 text-center"><div class="flex items-center justify-center gap-1"><button onclick="printPurchaseReceipt('${esc(p.id)}')" class="bg-slate-100 text-slate-700 hover:bg-slate-200 px-2.5 py-1 rounded text-xs font-bold" title="طباعة فاتورة الشراء"><i class="fa-solid fa-print"></i></button><button onclick="deletePurchase('${esc(p.id)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-600 hover:text-white px-2.5 py-1 rounded text-xs font-bold"><i class="fa-solid fa-trash"></i></button></div></td>
   </tr>`;
   }).join('') || `<tr><td colspan="7" class="p-6 text-center text-slate-400 text-sm">لا توجد فواتير شراء</td></tr>`;
 }
+function printPurchaseReceipt(id) {
+  const p = (state.purchases || []).find(x => String(x.id) === String(id) && !x.isDeleted);
+  if (!p) return warn('غير موجودة', 'لم يتم العثور على فاتورة الشراء.', 'warning');
+  const data = { ...p, code: p.code || p.id, items: (p.items || []).map(x => ({ ...x })),
+    total: Number(p.total) || 0, paid: Number(p.paid) || 0, remaining: Number(p.remaining) || 0 };
+  if (!window.AshourPrinter) return warn('إعدادات الطابعة غير جاهزة', 'أعد تحميل النظام ثم حاول مرة أخرى.', 'warning');
+  if (window.matchMedia('(max-width: 1024px)').matches) {
+    window.AshourPrinter.dispatch('purchase', data);
+  } else {
+    window.AshourPrinter.printOnLaptop('purchase', data,
+      () => setPrintJobStatus(p.id, 'out', 'printed'),
+      () => warn('تعذرت الطباعة', 'تحقق من نافذة الطباعة والطابعة المتصلة.', 'error'));
+  }
+}
+window.printPurchaseReceipt = printPurchaseReceipt;
+
 function deletePurchase(id) {
   confirmArchive('أرشفة فاتورة الشراء؟').then(async r => {
     if (!r.isConfirmed) return;
@@ -6183,6 +6078,23 @@ window._recentlyPrinted = window._recentlyPrinted || _recentlyPrinted;
 
 function printInvoiceByRemoteJob(invoiceData, onSuccess, onFail) {
   if (!invoiceData || !invoiceData.id) return;
+
+  if (invoiceData.isAshourDocument && window.AshourPrinter) {
+    logPrintJob(invoiceData, 'in', 'printing');
+    window.AshourPrinter.printOnLaptop(
+      invoiceData.printDocumentType,
+      invoiceData.printDocumentData || {},
+      () => {
+        setPrintJobStatus(invoiceData.id, 'in', 'printed');
+        if (typeof onSuccess === 'function') onSuccess();
+      },
+      () => {
+        setPrintJobStatus(invoiceData.id, 'in', 'failed');
+        if (typeof onFail === 'function') onFail();
+      }
+    );
+    return;
+  }
 
   // دعم طباعة وصولات التسديد (شركات وزبائن) القادمة من الهاتف على طابعة الابتوب بدون إضافتها لقائمة فواتير المبيعات
   if (invoiceData.isPaymentReceipt && invoiceData.paymentReceiptData) {
