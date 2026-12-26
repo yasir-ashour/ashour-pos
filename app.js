@@ -3683,6 +3683,7 @@ function printReturnReceipt(retIdOrBatchKey) {
   if (window.matchMedia('(max-width: 1024px)').matches) {
     window.AshourPrinter.dispatch('returns', data);
   } else {
+    logPrintJob(data, 'out', 'printing');
     window.AshourPrinter.printOnLaptop('returns', data,
       () => setPrintJobStatus(data.id, 'out', 'dialog_closed'),
       () => warn('تعذرت الطباعة', 'تحقق من نافذة الطباعة والطابعة المتصلة.', 'error'));
@@ -4782,6 +4783,7 @@ function printPurchaseReceipt(id) {
   if (window.matchMedia('(max-width: 1024px)').matches) {
     window.AshourPrinter.dispatch('purchase', data);
   } else {
+    logPrintJob(data, 'out', 'printing');
     window.AshourPrinter.printOnLaptop('purchase', data,
       () => setPrintJobStatus(p.id, 'out', 'dialog_closed'),
       () => warn('تعذرت الطباعة', 'تحقق من نافذة الطباعة والطابعة المتصلة.', 'error'));
