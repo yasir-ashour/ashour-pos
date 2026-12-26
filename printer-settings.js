@@ -200,6 +200,8 @@
         const narrow = Number(state.printerWidth) === 58;
         paper.style.width = narrow ? '54mm' : '74mm';
         paper.style.maxWidth = narrow ? '54mm' : '74mm';
+        const style = $('ashourDocumentPrintStyle');
+        if (style) style.textContent = style.textContent.replace(/@page\\{size:[^;]+;/, '@page{size:' + (narrow ? '58mm' : '80mm') + ' auto;');
       }
       document.body.appendChild(root);
       document.body.classList.add('ashour-print-document-mode');
