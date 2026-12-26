@@ -1093,7 +1093,7 @@ function renderPosProducts() {
         <div class="flex items-center justify-between gap-1">
           <span class="text-[10px] text-ashour font-bold bg-ashour/10 px-1.5 py-0.5 rounded w-fit num-tabular">${esc(p.sku||'-')}</span>
         </div>
-        <h4 class="font-bold text-sm md:text-base text-slate-800 line-clamp-2 leading-tight mt-1">${esc(p.name)}</h4>
+        <h4 class="font-extrabold text-[15px] sm:text-base md:text-[17px] text-slate-900 line-clamp-2 leading-snug tracking-tight mt-1.5 min-h-[2.45em]">${esc(p.name)}</h4>
       </div>
       <div class="mt-1.5 flex items-end justify-between border-t border-slate-100 pt-1 num-tabular">
         <span class="text-xs ${price > 0 ? (res.isCustom ? 'text-purple-700 font-bold' : 'text-ashour font-bold') : 'text-rose-500 font-bold text-[10px]'}">${price > 0 ? fmtCur(price) : 'حدد السعر'}</span>
@@ -2746,7 +2746,6 @@ document.addEventListener('keydown', (e) => {
     const { total } = cartTotals();
     if (!(total > 0)) return;
     // منع فقدان الليرات عند العرض بالدولار: ترك الحقل فارغاً يعني دفع كامل المبلغ بالليرة تماماً
-    window._posExactPaidFlag = true;
     $('posPaidAmount').value = '';
     updatePaymentSummaryPreview();
     checkoutPOS(true);
@@ -2858,8 +2857,8 @@ function openClientModal(clientId = null) {
     document.querySelectorAll('input[name="clientTypeRadio"]').forEach(r => r.checked = (r.value === (c.type||'retail')));
     $('clientPhoneInput').value = c.phone || ''; $('clientAddressInput').value = c.address || '';
     // العرض بعملة الواجهة، والقيم المخزنة تبقى بالليرة دائماً
-    $('clientOpeningInput').value = state.displayCurrency === 'USD' ? sypToUsd(c.openingDebt) : toNum(c.openingDebt);
-    $('clientCreditLimitInput').value = state.displayCurrency === 'USD' ? sypToUsd(c.creditLimit) : (toNum(c.creditLimit) || 0);
+    $('clientOpeningInput').value = roundMoney(toNum(c.openingDebt));
+    $('clientCreditLimitInput').value = roundMoney(toNum(c.creditLimit) || 0);
     _clientEditSnapshot = {
       id: String(c.id),
       openingRaw: toNum(c.openingDebt),
@@ -2887,9 +2886,9 @@ async function saveClient() {
   const openingInput = String($('clientOpeningInput').value ?? '');
   const creditInput = String($('clientCreditLimitInput')?.value ?? '');
   const openingRaw = toNum(openingInput);
-  const openingDebt = state.displayCurrency === 'USD' ? usdToSyp(openingRaw) : roundMoney(openingRaw);
+  const openingDebt = roundMoney(openingRaw);
   const creditLimitRaw = Math.max(0, toNum(creditInput));
-  const creditLimit = state.displayCurrency === 'USD' ? usdToSyp(creditLimitRaw) : roundMoney(creditLimitRaw);
+  const creditLimit = roundMoney(creditLimitRaw);
   if (!name) return warn('خطأ', 'أدخل الاسم');
 
   const snapshot = (editId && _clientEditSnapshot && _clientEditSnapshot.id === String(editId)) ? _clientEditSnapshot : null;
@@ -4502,7 +4501,7 @@ function reprintCompanyPaymentReceipt(cpId) {
   const cp = (state.companyPayments || []).find(x => String(x.id) === String(cpId) && !x.isDeleted);
   if (!cp) return warn('تنبيه', 'لم يتم العثور على الدفعة');
   const c = (state.companies || []).find(x => String(x.id) === String(cp.companyId));
-  const rem = cp.balanceAfter != null ? toNum(cp.balanceAfter) : getCompanyDebt(cp.companyId);
+  const rem = cp.balanceAfter != null ? toNum(cp.balanceAfter) : getCompanyRawBalance(cp.companyId);
   const prev = cp.balanceBefore != null ? toNum(cp.balanceBefore) : roundMoney(rem + toNum(cp.amount));
   showPaymentReceiptModal({
     kind: 'company',
@@ -5157,9 +5156,9 @@ async function returnInvoiceToCart(invoiceId) {
     if (inv.clientId && state.clients.some(c => c.id === inv.clientId)) selectClientById(inv.clientId, true);
     state.cart = [];
     const md = toNum(inv.manualDiscount);
-    $('posDiscount').value = md > 0 ? (state.displayCurrency === 'USD' ? sypToUsd(md) : md) : '';
+    $('posDiscount').value = md > 0 ? roundMoney(md) : '';
     const prevPaidSyp = toNum(inv.paid);
-    $('posPaidAmount').value = state.displayCurrency === 'USD' ? sypToUsd(prevPaidSyp) : prevPaidSyp;
+    $('posPaidAmount').value = prevPaidSyp > 0 ? roundMoney(prevPaidSyp) : '';
   }
 
   (inv.items || []).forEach((it, idx) => {
@@ -5414,11 +5413,13 @@ function renderReports() {
   const f = $('repFrom')?.value ? new Date($('repFrom').value + 'T00:00:00').getTime() : 0;
   const t = $('repTo')?.value ? new Date($('repTo').value + 'T23:59:59').getTime() : Infinity;
 
-  const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
-  const dSales = (state.directSales||[]).filter(s => (s.ts||0) >= f && (s.ts||0) <= t);
-  const exps = (state.dailyCloses || []).filter(x => x && !x.isDeleted && x.type === 'expense' && (x.ts || 0) >= f && (x.ts || 0) <= t);
+  const resetTs = (state.settings && toNum(state.settings.reportsResetTs)) || 0;
+  const effFrom = Math.max(f, resetTs);
+  const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= effFrom && (i.ts||0) <= t);
+  const dSales = (state.directSales||[]).filter(s => (s.ts||0) >= effFrom && (s.ts||0) <= t);
+  const exps = (state.dailyCloses || []).filter(x => x && !x.isDeleted && x.type === 'expense' && (x.ts || 0) >= effFrom && (x.ts || 0) <= t);
 
-  const periodReturns = (state.returns || []).filter(r => !r.isDeleted && (r.ts || 0) >= f && (r.ts || 0) <= t);
+  const periodReturns = (state.returns || []).filter(r => !r.isDeleted && (r.ts || 0) >= effFrom && (r.ts || 0) <= t);
   const totalReturns = sumList(periodReturns, r => r.amount != null ? r.amount : r.total);
   const returnsProfit = sumList(periodReturns, r => {
     if (r.profit != null) return r.profit;
@@ -5431,9 +5432,20 @@ function renderReports() {
 
   const allClientsDebt = roundMoney(sumList((state.clients || []).filter(c => c && !c.isDeleted), c => getClientDebt(c.id)));
   const allCompaniesPaid = roundMoney(
-    sumList((state.purchases || []).filter(p => p && !p.isDeleted), p => p.paid || 0)
-    + sumList((state.companyPayments || []).filter(cp => cp && !cp.isDeleted), cp => cp.amount)
+    sumList((state.purchases || []).filter(p => p && !p.isDeleted && (p.ts || 0) >= resetTs), p => p.paid || 0)
+    + sumList((state.companyPayments || []).filter(cp => cp && !cp.isDeleted && (cp.ts || 0) >= resetTs), cp => cp.amount)
   );
+  const resetBanner = $('reportsResetBanner');
+  if (resetBanner) {
+    if (resetTs > 0) {
+      const rDate = new Date(resetTs).toLocaleString('ar-EG');
+      resetBanner.className = 'bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-3 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2';
+      resetBanner.innerHTML = `<span><i class="fa-solid fa-circle-info"></i> تم تصفير عدادات الأرباح والمبيعات والمدفوع للشركات بتاريخ: <b>${esc(rDate)}</b> (الديون والفواتير محفوظة بالكامل)</span><button type="button" onclick="undoResetReportsCounters()" class="bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 px-3 py-1 rounded-lg font-extrabold">عرض الكل (إلغاء التصفير)</button>`;
+    } else {
+      resetBanner.className = 'hidden';
+      resetBanner.innerHTML = '';
+    }
+  }
   const allCompaniesDebt = roundMoney(sumList((state.companies || []).filter(c => c && !c.isDeleted), c => getCompanyDebt(c.id)));
 
   const marginPct = salesTotal > 0 ? ((grossProfit / salesTotal) * 100).toFixed(1) : '0.0';
@@ -5538,7 +5550,7 @@ window.renderWeeklyReconciliationReport = renderWeeklyReconciliationReport;
 
 function downloadBackupJSON() {
   try {
-    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v117', state }, null, 2);
+    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v118', state }, null, 2);
     const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -5813,8 +5825,7 @@ function _calcDailyCloseData(dayStr) {
 
 function updateDailyCloseDiff() {
   const d = state._curDailyCloseData || _calcDailyCloseData();
-  const rawActual = toNum($('dailyCloseActualCash')?.value);
-  const actual = state.displayCurrency === 'USD' ? usdToSyp(rawActual) : roundMoney(rawActual);
+  const actual = roundMoney(toNum($('dailyCloseActualCash')?.value));
   const diff = roundMoney(actual - d.expectedCash);
   const box = $('dailyCloseDiffBox'), val = $('dailyCloseDiffVal');
   if (!box || !val) return;
@@ -5845,7 +5856,7 @@ function openDailyCloseModal() {
     <div class="bg-amber-50 border border-amber-200 rounded-xl p-2 flex justify-between"><span>مرتجع كاش من الصندوق:</span><span class="text-amber-800">-${fmtCur(d.cashOutReturns)}</span></div>
     ${(d.nonCashSales + d.nonCashPays + d.nonCashCompany) > 0 ? `<div class="bg-slate-50 border border-slate-200 rounded-xl p-2 text-[11px] text-slate-600 flex justify-between"><span>حركات غير نقدية (تحويل/شيك — خارج الدرج):</span><span>داخل ${fmtCur((d.nonCashSales||0)+(d.nonCashPays||0))} | خارج ${fmtCur(d.nonCashCompany||0)}</span></div>` : ''}
     <div class="bg-slate-100 border rounded-xl p-2.5 flex justify-between"><span>النقد المتوقع في الدرج الآن:</span><span class="text-ashour font-extrabold">${fmtCur(d.expectedCash)}</span></div>`;
-  $('dailyCloseActualCash').value = state.displayCurrency === 'USD' ? sypToUsd(d.expectedCash) : d.expectedCash;
+  $('dailyCloseActualCash').value = roundMoney(d.expectedCash);
   $('dailyCloseNotes').value = '';
   updateDailyCloseDiff();
   openModal('dailyCloseModal');
@@ -5854,8 +5865,7 @@ window.openDailyCloseModal = openDailyCloseModal;
 
 async function saveDailyClose() {
   const d = state._curDailyCloseData || _calcDailyCloseData();
-  const rawActual = toNum($('dailyCloseActualCash').value);
-  const actualCash = state.displayCurrency === 'USD' ? usdToSyp(rawActual) : roundMoney(rawActual);
+  const actualCash = roundMoney(toNum($('dailyCloseActualCash').value));
   const diff = roundMoney(actualCash - d.expectedCash);
   const notes = $('dailyCloseNotes').value.trim();
   const closeObj = { id: 'dc_' + Date.now(), ts: Date.now(), date: nowStr(), day: d.today, type: 'close', frozen: true, openingCash: d.openingCash || 0, expectedCash: d.expectedCash, actualCash, diff, breakdown: { ...d }, notes, _isDirty: true, _localTs: Date.now() };
@@ -5873,8 +5883,7 @@ window.saveDailyClose = saveDailyClose;
 
 function printDailyCloseThermal() {
   const d = state._curDailyCloseData || _calcDailyCloseData();
-  const rawActual = toNum($('dailyCloseActualCash')?.value);
-  const actual = state.displayCurrency === 'USD' ? usdToSyp(rawActual) : roundMoney(rawActual);
+  const actual = roundMoney(toNum($('dailyCloseActualCash')?.value));
   const diff = roundMoney(actual - d.expectedCash);
   const notes = ($('dailyCloseNotes')?.value || '').trim();
   showPaymentReceiptModal({
@@ -6365,3 +6374,52 @@ async function deletePrintJob(docId) {
     openPrintQueueModal();
   } catch (e) { warn('خطأ', (e && e.message) || String(e), 'error'); }
 }
+
+
+// ==================== تصفير عدادات التقارير (آمن — لا يحذف الديون أو الفواتير) ====================
+async function resetReportsCounters() {
+  if (state.settings && state.settings.role === 'cashier') {
+    return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
+  }
+  const r = await Swal.fire({
+    icon: 'warning',
+    title: 'تصفير الأرباح وإجمالي المبيعات؟',
+    html: `<div class="text-right text-sm leading-relaxed">
+      سيتم تصفير عرض: <b>إجمالي المبيعات، إجمالي الربح، صافي الربح، والمدفوع للشركات</b> بدءاً من الآن.<br>
+      <span class="text-emerald-700 font-bold">✓ لن تُحذف أي فاتورة أو دفعة أو دين زبون أو دين شركة</span> (يمكنك دائماً إلغاء التصفير وعرض السجل الكامل).
+    </div>`,
+    input: 'text',
+    inputPlaceholder: 'اكتب كلمة «تصفير» للتأكيد',
+    inputAttributes: { autocomplete: 'off', autocapitalize: 'off' },
+    showCancelButton: true,
+    confirmButtonText: 'نعم، صفّر العدادات',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#d97706',
+    preConfirm: (v) => {
+      if (String(v || '').trim() !== 'تصفير') {
+        Swal.showValidationMessage('اكتب كلمة «تصفير» بالحرف للتأكيد');
+        return false;
+      }
+      return true;
+    }
+  });
+  if (!r.isConfirmed) return;
+  if (!state.settings) state.settings = {};
+  state.settings.reportsResetTs = Date.now();
+  logAudit('تصفير عدادات التقارير', 'تم تصفير عرض الأرباح والمبيعات والمدفوع للشركات (البيانات الأصلية محفوظة)');
+  await saveToStorage();
+  renderReports();
+  playSound('success');
+  toast('تم تصفير عدادات الأرباح والمبيعات والمدفوع للشركات');
+}
+window.resetReportsCounters = resetReportsCounters;
+
+async function undoResetReportsCounters() {
+  if (!state.settings) return;
+  delete state.settings.reportsResetTs;
+  logAudit('إلغاء تصفير التقارير', 'إعادة عرض جميع المبيعات والأرباح والمدفوع للشركات');
+  await saveToStorage();
+  renderReports();
+  toast('تمت إعادة عرض كامل السجل');
+}
+window.undoResetReportsCounters = undoResetReportsCounters;
