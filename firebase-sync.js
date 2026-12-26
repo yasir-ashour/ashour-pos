@@ -37,14 +37,17 @@ const FireSync = {
     'tombstones'
   ],
   _realtimeCols: ['invoices', 'clients', 'payments', 'returns', 'products', 'directSales', 'personDebts', 'orders', 'tombstones'],
-  _dateBoundedCols: ['invoices', 'purchases', 'directSales'],
+  _dateBoundedCols: ['invoices', 'directSales'],
   _priorityMap: {
     invoices: 1,
     payments: 1,
+    returns: 1,
     clients: 1,
+    companies: 1,
+    purchases: 1,
+    companyPayments: 1,
     tombstones: 1,
     products: 2,
-    returns: 2,
     directSales: 2
   },
 
@@ -217,6 +220,11 @@ const FireSync = {
       }
 
       const merged = { ...remote };
+      // لا يُعتمد حقل settled أو debtClosed من المزامنة كحقيقة نهائية؛ يُعاد حسابهما محلياً من الدفعات والمرتجعات
+      if (collectionName === 'invoices') {
+        merged.settled = Number(local.settled) || 0;
+        merged.debtClosed = !!local.debtClosed;
+      }
       if (remote.isDeleted || local.isDeleted) {
         // الحذف نهائي عبر الأجهزة حتى لا يعيد جهاز آخر إحياء سجل محذوف
         merged.isDeleted = true;
@@ -571,6 +579,9 @@ const FireSync = {
         if (notifyFirst) this._noteFirstCol(k);
       })));
       if (tombChanged) this._applyTombstones();
+      if (anyChanged && typeof window.recalculateAllClientAllocationsLocal === 'function') {
+        try { window.recalculateAllClientAllocationsLocal(); } catch (_) {}
+      }
       if (anyChanged && this._loadedOnce) this._scheduleRemoteRefresh(true);
       return anyChanged;
     } catch (e) {
