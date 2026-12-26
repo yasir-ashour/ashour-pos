@@ -1400,18 +1400,19 @@ function renderCart(animateLast = false) {
     container.innerHTML = state.cart.map((item, idx) => {
       const info = getCartItemInfo(item); if (!info) return '';
       const isNew = info.key === window.lastEditedItemId || (idx === state.cart.length - 1 && animateLast && !window.lastEditedItemId);
-      const priceClass = info.hasCustomEdit ? 'text-purple-700 font-bold' : 'text-slate-500';
       const checked = !!item.isChecked;
       const checkIcon = checked
         ? '<i class="fa-solid fa-circle-check text-emerald-600 text-lg"></i>'
         : '<i class="fa-regular fa-circle text-slate-300 text-lg"></i>';
       return `<div data-cart-key="${esc(info.key)}" class="cart-item-row relative py-2 flex items-center justify-between gap-2 num-tabular rounded-lg ${checked ? 'bg-emerald-50 border border-emerald-300' : ''} ${isNew ? 'cart-item-new' : ''}">
-        <button type="button" onclick="toggleCartItemCheck('${esc(info.key)}')" class="shrink-0 min-h-0 px-0.5" title="تعليم الصنف">${checkIcon}</button>
+        <button type="button" onclick="toggleCartItemCheck('${esc(info.key)}')" class="cart-select-check" aria-pressed="${checked}" title="${checked ? 'إلغاء تحديد الصنف' : 'تحديد الصنف'}">${checkIcon}</button>
         <div class="flex-grow min-w-0">
           <h5 class="font-bold text-sm truncate ${checked ? 'text-slate-500 line-through' : 'text-slate-800'}">${esc(info.name)} ${info.isCustom ? '<span class="text-[10px] bg-purple-100 text-purple-800 px-1 rounded">خاص</span>' : ''}</h5>
-          <div class="flex items-center gap-1">
-            <button onclick="editCartItemPrice('${esc(info.key)}')" class="text-[11px] ${priceClass} font-semibold hover:underline cursor-pointer" title="تعديل السعر لهذه الفاتورة فقط">${fmtCur(info.unitPrice)}</button>
-            <button onclick="editCartItemPrice('${esc(info.key)}')" class="text-blue-500 hover:text-blue-700 mx-1" title="تعديل السعر لهذه الفاتورة فقط"><i class="fa-solid fa-pen text-xs"></i></button>
+          <div class="flex items-center gap-1 flex-wrap">
+            <button type="button" onclick="editCartItemPrice('${esc(info.key)}')" class="cart-price-edit ${info.hasCustomEdit ? 'is-custom' : ''}" title="تعديل السعر لهذه الفاتورة فقط">
+              <span class="cart-price-value">${fmtCur(info.unitPrice)}</span>
+              <span class="cart-price-action"><i class="fa-solid fa-pen"></i> تعديل السعر</span>
+            </button>
             ${info.hasCustomEdit ? `<span class="text-[10px] text-slate-400 line-through">${fmtCur(info.originalPrice)}</span><button onclick="resetCartItemPrice('${esc(info.key)}')" class="text-[9px] text-rose-500 hover:text-rose-700" title="استرجاع"><i class="fa-solid fa-rotate-left"></i></button>` : ''}
             <span class="text-[11px] text-slate-500">× ${item.qty}</span>
           </div>
@@ -6079,6 +6080,8 @@ function toggleMobileCart(force) {
   if (!window.matchMedia('(max-width: 1024px)').matches) return;
   const wasOpen = cart.classList.contains('mobile-cart-open');
   const open = force === true ? true : force === false ? false : !wasOpen;
+  const layout = cart.closest('.pos-v2-layout');
+  if (layout) layout.classList.toggle('pos-mobile-split', open);
   cart.classList.toggle('mobile-cart-open', open);
   if (open && !wasOpen && typeof pushNavStep === 'function') pushNavStep('mobileCart');
   let backdrop = document.getElementById('mobileCartBackdrop');
