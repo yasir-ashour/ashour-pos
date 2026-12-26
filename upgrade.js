@@ -1,3 +1,4 @@
+
 /* upgrade.js — ترقية واجهة مركز عاشور (v79)
    ملف مستقل يُحمَّل بعد app.js مباشرة. لا يغيّر منطق الحفظ والمزامنة الموجود،
    ويستبدل فقط الواجهات والدوال المذكورة أدناه.
@@ -5,8 +6,8 @@
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v113';
-  const g = window, BUILD = 'v113';
+  window.__ashourUpgradeLock = 'v116';
+  const g = window, BUILD = 'v116';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -750,7 +751,26 @@ header .theme-toggle{width:46px;height:46px}
     }).join('') || '<div class="text-center py-6 text-slate-400 text-sm font-bold">' + (q ? 'لا توجد فاتورة مطابقة للبحث' : 'لا توجد فواتير لهذا الزبون') + '</div>';
     if (hist) {
       const rs = state.returns.filter((r) => !r.isDeleted && r.clientId === clientId).sort((a, b) => (b.ts || 0) - (a.ts || 0));
-      hist.innerHTML = rs.length ? rs.map((r) => '<div class="flex justify-between items-center gap-2 border-b border-slate-200/70 pb-1.5"><span>' + esc(r.date) + ' — <b>' + esc(r.productName) + '</b> (' + fmt(r.qty) + ')' + (r.invoiceId ? ' • ' + esc(r.invoiceId) : '') + '</span><span class="flex items-center gap-2"><b class="text-emerald-700">-' + fmtCur(r.amount) + '</b><button type="button" onclick="printReturnReceipt(\'' + esc(r.id) + '\')" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-2 py-1 rounded text-[11px] font-bold"><i class="fa-solid fa-print"></i> إيصال</button></span></div>').join('') : '<div class="text-slate-400 text-xs">لا توجد مرتجعات</div>';
+      const keyFn = typeof g.getReturnBatchKey === 'function' ? g.getReturnBatchKey : ((r) => r.batchId || r.id);
+      const groupsMap = new Map();
+      rs.forEach((r) => {
+        const k = keyFn(r);
+        if (!groupsMap.has(k)) groupsMap.set(k, { key: k, ts: r.ts || 0, date: r.date || '', invoiceId: r.invoiceId || '', items: [], total: 0 });
+        const grp = groupsMap.get(k);
+        grp.items.push(r);
+        grp.total = roundMoney(grp.total + (r.amount != null ? Number(r.amount) : Number(r.total || 0)));
+        if ((r.ts || 0) > grp.ts) grp.ts = r.ts || 0;
+      });
+      const groups = Array.from(groupsMap.values()).sort((a, b) => b.ts - a.ts);
+      hist.innerHTML = groups.length ? groups.map((grp) => {
+        const summary = grp.items.slice(0, 3).map((x) => esc(x.productName) + ' (' + fmt(x.qty) + ')').join('، ') + (grp.items.length > 3 ? '…' : '');
+        const countBadge = '<span class="bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded text-[10px] font-extrabold">' + grp.items.length + (grp.items.length === 1 ? ' صنف' : ' أصناف') + '</span>';
+        return '<div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-200/80 pb-2 pt-1">' +
+          '<div class="min-w-0 flex-1"><div class="flex items-center gap-1.5 flex-wrap"><span class="text-xs font-extrabold text-slate-800">' + esc(grp.date) + '</span>' + (grp.invoiceId ? '<span class="text-[11px] font-bold text-slate-500">• ' + esc(grp.invoiceId) + '</span>' : '') + countBadge + '</div><div class="text-[11px] text-slate-600 font-bold truncate mt-0.5">' + summary + '</div></div>' +
+          '<div class="flex items-center gap-1.5 shrink-0"><b class="text-emerald-700 text-xs num-tabular">-' + fmtCur(grp.total) + '</b>' +
+          '<button type="button" onclick="printReturnReceipt(\'' + esc(grp.key) + '\')" class="bg-slate-800 hover:bg-slate-900 text-white px-2.5 py-1 rounded-lg text-[11px] font-bold"><i class="fa-solid fa-print"></i> إيصال</button>' +
+          '<button type="button" onclick="deleteReturnBatch(\'' + esc(grp.key) + '\',\'' + esc(clientId) + '\')" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-2 py-1 rounded-lg text-[11px] font-bold"><i class="fa-solid fa-trash"></i> حذف</button></div></div>';
+      }).join('') : '<div class="text-slate-400 text-xs">لا توجد مرتجعات</div>';
     }
   };
   function buildRet() {
@@ -799,9 +819,9 @@ header .theme-toggle{width:46px;height:46px}
     });
     if (!r.isConfirmed || !ret) return;
     const c = state.clients.find((x) => x.id === ret.clientId); if (!c) return;
-    const ts = Date.now(), added = picked.map((l, i) => {
+    const ts = Date.now(), batchId = 'retb_' + ts, added = picked.map((l, i) => {
       const amt = lineNetTotal(l, l.take);
-      return { id: 'ret_' + ts + '_' + i, ts, date: nowStr(), clientId: c.id, clientName: c.name, invoiceId: ret.invId, productId: l.productId, productName: l.name, qty: l.take, unitPrice: l.price, netUnitPrice: l.netPrice, discountRatio: l.ratio, unitCost: l.cost, amount: amt, total: amt, profit: roundMoney(amt - calcLineTotal(l.cost, l.take)), exchangeRate: getRate(), _isDirty: true, _localTs: ts };
+      return { id: 'ret_' + ts + '_' + i, batchId, ts, date: nowStr(), clientId: c.id, clientName: c.name, invoiceId: ret.invId, productId: l.productId, productName: l.name, qty: l.take, unitPrice: l.price, netUnitPrice: l.netPrice, discountRatio: l.ratio, unitCost: l.cost, amount: amt, total: amt, profit: roundMoney(amt - calcLineTotal(l.cost, l.take)), exchangeRate: getRate(), _isDirty: true, _localTs: ts };
     });
     added.forEach((x) => state.returns.push(x));
     if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(c.id);
@@ -818,7 +838,7 @@ header .theme-toggle{width:46px;height:46px}
       icon: 'success', title: 'تم تسجيل المرتجع',
       html: added.map((x) => esc(fmt(x.qty) + ' × ' + x.productName)).join('<br>') + '<br><b>' + fmtCur(sum) + '</b><br><small>رصيد الزبون الآن: ' + fmtCur(getClientRawBalance(cid)) + '</small>',
       showCancelButton: true, confirmButtonText: 'تم', cancelButtonText: 'طباعة إيصال المرتجع', confirmButtonColor: '#0F5C4E', cancelButtonColor: '#d97706'
-    }).then((res) => { if (res.dismiss === Swal.DismissReason.cancel && added[0] && typeof g.printReturnReceipt === 'function') g.printReturnReceipt(added[0].id); });
+    }).then((res) => { if (res.dismiss === Swal.DismissReason.cancel && typeof g.printReturnReceipt === 'function') g.printReturnReceipt(batchId); });
   }
 
   /* ====================== حذف زبون وحذف فاتورة ====================== */
