@@ -304,10 +304,10 @@ tailwind.config = {
     /* صفوف بيانات الفاتورة: شبكة ثابتة تمنع اختفاء النص عند اختلاف طول القيمة */
     #printableReceipt .receipt-meta-row {
       display: grid !important;
-      grid-template-columns: minmax(0, 48%) minmax(0, 52%) !important;
+      grid-template-columns: minmax(0, 60%) minmax(0, 40%) !important;
       direction: rtl !important;
-      align-items: start !important;
-      column-gap: 1mm !important;
+      align-items: center !important;
+      column-gap: 0 !important;
       width: 100% !important;
       min-width: 0 !important;
       box-sizing: border-box !important;
@@ -330,8 +330,9 @@ tailwind.config = {
       direction: rtl !important;
     }
     #printableReceipt .receipt-meta-row > span:last-child {
-      text-align: left !important;
+      text-align: right !important;
       direction: rtl !important;
+      padding-right: 1mm !important;
     }
     #printableReceipt table {
       direction: rtl !important;
