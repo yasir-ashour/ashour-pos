@@ -1015,7 +1015,17 @@ const FireSync = {
     };
     publishHostPresence();
     this._printHostHeartbeatTimer = setInterval(publishHostPresence, 15000);
-    this._printHostVisibilityHandler = publishHostPresence;
+    this._printHostVisibilityHandler = () => {
+      publishHostPresence();
+      if (document.visibilityState === 'visible') {
+        setTimeout(() => {
+          if (this.currentUser && this.currentUser.uid === uid) {
+            if (this._unsubscribePrint) { try { this._unsubscribePrint(); } catch (_) {} this._unsubscribePrint = null; }
+            this.startPrintListener(uid);
+          }
+        }, 250);
+      }
+    };
     this._printHostPageHideHandler = () => {
       hostRef.set({ status: 'host_offline', lastSeen: Date.now(), visibility: 'hidden' }, { merge: true }).catch(() => {});
     };
