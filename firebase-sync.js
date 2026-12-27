@@ -1707,7 +1707,16 @@ const FireSync = {
       this.stopRealtimeListener();
       let resumeListener = true;
       let lockSet = false;
+      let maintenanceStarted = false;
       try {
+        if (!window.firebaseFunctions || typeof window.askForArchivePin !== 'function') {
+          throw new Error('خدمة حماية الاستعادة غير متاحة. حدّث التطبيق ثم حاول مجدداً.');
+        }
+        const maintenancePin = await window.askForArchivePin();
+        if (!maintenancePin) return false;
+        await window.firebaseFunctions.httpsCallable('beginMaintenance')({ pin: maintenancePin, mode: 'replace' });
+        maintenanceStarted = true;
+
         const epoch = Number(data.cloudEpoch) || 1;
         data.cloudEpoch = epoch;
         try {
@@ -1809,12 +1818,26 @@ const FireSync = {
         delete cleanSettings.wipeLock;
         delete cleanSettings.wipeMode;
         await this._settingsRef(uid).set(cleanSettings);
+        try {
+          await window.firebaseFunctions.httpsCallable('endMaintenance')({});
+          maintenanceStarted = false;
+        } catch (maintenanceError) {
+          console.warn('تعذر إغلاق قفل الصيانة بعد الاستبدال المكتمل:', maintenanceError);
+        }
         try { localStorage.removeItem(recoveryKey); } catch (_) {}
         this._wipingRemote = false;
         this._lastError = '';
         resumeListener = true;
         return true;
       } finally {
+        if (!lockSet && maintenanceStarted) {
+          try {
+            await window.firebaseFunctions.httpsCallable('endMaintenance')({});
+            maintenanceStarted = false;
+          } catch (maintenanceError) {
+            console.warn('تعذر إغلاق قفل الصيانة بعد فشل بدء الاستبدال:', maintenanceError);
+          }
+        }
         if (!lockSet) {
           if (hasPendingRecovery) {
             this._wipingRemote = true;
@@ -1864,6 +1887,25 @@ const FireSync = {
       if (prev && prev.exists) epoch = (Number((prev.data() || {}).cloudEpoch) || 0) + 1;
     } catch (_) {}
 
+    if (!window.firebaseFunctions || typeof window.askForArchivePin !== 'function') {
+      this._wiping = false;
+      this.startRealtimeListener(uid);
+      throw new Error('خدمة حماية التصفير غير متاحة. حدّث التطبيق ثم حاول مجدداً.');
+    }
+    const maintenancePin = await window.askForArchivePin();
+    if (!maintenancePin) {
+      this._wiping = false;
+      this.startRealtimeListener(uid);
+      return { cancelled: true };
+    }
+    try {
+      await window.firebaseFunctions.httpsCallable('beginMaintenance')({ pin: maintenancePin, mode: 'clear' });
+    } catch (maintenanceError) {
+      this._wiping = false;
+      this.startRealtimeListener(uid);
+      throw maintenanceError;
+    }
+
     const blank = {
       cloudEpoch: epoch,
       wipeLock: true,
@@ -1905,6 +1947,8 @@ const FireSync = {
     delete finalDoc.wipeLock;
     delete finalDoc.wipeMode;
     await this._settingsRef(uid).set(finalDoc);
+    await window.firebaseFunctions.httpsCallable('endMaintenance')({});
+    this._wiping = false;
     return { ok: true, epoch };
   }
 };
