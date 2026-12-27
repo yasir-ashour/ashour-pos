@@ -2139,6 +2139,8 @@ async function askForArchivePin() {
   return result.isConfirmed ? String(result.value || '') : '';
 }
 
+window.askForArchivePin = askForArchivePin;
+
 function savePendingArchiveRequest(request) {
   if (!Array.isArray(state.pendingArchiveRequests)) state.pendingArchiveRequests = [];
   const key = String(request.requestId || ('arq_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8)));
