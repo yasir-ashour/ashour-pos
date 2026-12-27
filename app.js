@@ -179,7 +179,7 @@ let tempPurchaseItems = [];
 
 function defaultState() {
   return {
-    pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0, pinChangedByUser: false,
+    pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0, pinChangedByUser: false, pendingArchiveOps: [],
     settings: { role: 'admin' },
     storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
     displayCurrency: 'SYP', exchangeRate: 15000, printerWidth: 80, darkMode: false,
@@ -301,9 +301,11 @@ async function loadFromStorage() {
   if (typeof state.storeInfo.taxNumber === 'undefined') state.storeInfo.taxNumber = '';
   if (typeof state.storeInfo.branchNumber === 'undefined') state.storeInfo.branchNumber = '';
   if (typeof state.storeInfo.showTaxInInvoice === 'undefined') state.storeInfo.showTaxInInvoice = false;
-  if (!state.pinSalt) state.pinSalt = generateSalt();
-  if (!state.pinHash) { state.pinHash = await hashPin('1234', state.pinSalt); state.pinLength = 4; }
+  // لا نعيد إنشاء الرمز الافتراضي 1234. يعيّن المالك رمزاً جديداً عبر الخادم.
+  if (!state.pinChangedByUser) { state.pinHash = null; state.pinSalt = null; state.pinAttempts = 0; state.pinLockUntil = 0; }
+  if (!Array.isArray(state.pendingArchiveOps)) state.pendingArchiveOps = [];
   if (!state.pinLength) state.pinLength = 4;
+  if (!state.pinHash && $('pinOverlay')) $('pinOverlay').classList.add('hidden');
   if (result && result.readFailed) {
     Swal.fire({ icon: 'error', title: 'تعذرت قراءة البيانات', text: 'تم إيقاف الحفظ لحماية بياناتك. أعد تحميل الصفحة، وإذا تكرر ذلك استعد نسخة احتياطية.', confirmButtonColor: '#d33' });
   } else {
@@ -331,12 +333,10 @@ function generateSalt() {
   catch (_) { return 'salt_' + Date.now() + '_' + Math.random().toString(36).slice(2); }
 }
 async function applyCloudPinReset() {
-  state.pinSalt = generateSalt();
-  state.pinHash = await hashPin('1234', state.pinSalt);
-  state.pinLength = 4;
-  state.pinChangedByUser = false;
-  state.pinAttempts = 0;
-  state.pinLockUntil = 0;
+  // لا نعيد الرمز المعروف 1234 بعد إعادة الضبط.
+  state.pinSalt = null; state.pinHash = null; state.pinLength = 4;
+  state.pinChangedByUser = false; state.pinAttempts = 0; state.pinLockUntil = 0;
+  if ($('pinOverlay')) $('pinOverlay').classList.add('hidden');
 }
 window.applyCloudPinReset = applyCloudPinReset;
 async function hashPin(pin, salt) {
@@ -424,6 +424,7 @@ window.lockApp = lockApp;
 
 let autoLockTimer = null, lastActivity = 0;
 function resetAutoLock() {
+  if (!state.pinHash || !state.pinChangedByUser) { clearTimeout(autoLockTimer); return; }
   const now = Date.now();
   if (now - lastActivity < 1500) return;
   lastActivity = now;
@@ -2051,14 +2052,156 @@ async function loadOrderToPOS(orderId) {
 }
 window.loadOrderToPOS = loadOrderToPOS;
 
+/* ---------- Server-authorized archive PIN ---------- */
+function ensurePendingArchiveQueue() {
+  if (!Array.isArray(state.pendingArchiveOps)) state.pendingArchiveOps = [];
+  return state.pendingArchiveOps;
+}
+
+function applyServerArchiveResult(op, result) {
+  const now = Number(result && result.archivedAt) || Date.now();
+  const update = (collection, id, action) => {
+    const item = (state[collection] || []).find(x => String(x.id) === String(id));
+    if (!item) return;
+    if (action === 'cancel') { item.status = 'cancelled'; item.cancelledAt = now; }
+    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = 'pin_authorized_archive'; }
+    item._localTs = now; item._isDirty = true;
+  };
+  update(op.collection, op.docId, op.action);
+  if (result && result.relatedIds) {
+    (result.relatedIds.returns || []).forEach(id => update('returns', id, 'archive'));
+    (result.relatedIds.payments || []).forEach(id => update('payments', id, 'archive'));
+  }
+  if (op.collection === 'invoices') {
+    const inv = (state.invoices || []).find(x => String(x.id) === String(op.docId));
+    if (inv && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(inv.clientId);
+  }
+  if (op.collection === 'payments') {
+    const pay = (state.payments || []).find(x => String(x.id) === String(op.docId));
+    if (pay && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(pay.clientId);
+  }
+  if (op.collection === 'returns') {
+    const ret = (state.returns || []).find(x => String(x.id) === String(op.docId));
+    if (ret && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(ret.clientId);
+  }
+}
+
+async function askArchivePin() {
+  const r = await Swal.fire({
+    title: 'تأكيد الأرشفة برمز PIN',
+    input: 'password',
+    inputPlaceholder: 'أدخل رمز الحماية المكوّن من 4 أرقام',
+    inputAttributes: { maxlength: 4, inputmode: 'numeric', autocomplete: 'current-password' },
+    showCancelButton: true, confirmButtonText: 'تحقق وأرشف', cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#0F5C4E',
+    inputValidator: value => !/^\d{4}$/.test(String(value || '')) ? 'أدخل أربعة أرقام صحيحة' : null
+  });
+  return r.isConfirmed ? String(r.value) : null;
+}
+
+async function enqueuePendingArchive(op) {
+  const queue = ensurePendingArchiveQueue();
+  if (!queue.some(x => x.collection === op.collection && String(x.docId) === String(op.docId) && x.action === op.action)) {
+    queue.push({ ...op, id: 'pending_archive_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), requestedAt: Date.now() });
+    await saveToStorage({ touchTime: false });
+  }
+  toast('انقطع الإنترنت: حُفظ طلب الأرشفة محلياً، وسيُطلب رمز PIN عند عودة الاتصال.');
+  return { queued: true };
+}
+
+async function executePendingArchive(op, pin) {
+  const call = firebase.functions('us-central1').httpsCallable('archiveRecord');
+  const response = await call({ collection: op.collection, docId: String(op.docId), action: op.action || 'archive', pin });
+  const result = response && response.data ? response.data : {};
+  applyServerArchiveResult(op, result);
+  logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
+  const ok = await saveToStorage({ touchTime: false });
+  if (!ok) throw new Error('اعتمد الخادم الأرشفة، لكن تعذر حفظ النسخة المحلية. أعد تحميل التطبيق للمزامنة.');
+  return result;
+}
+
+async function requestSecureArchive(collection, docId, options = {}) {
+  const op = { collection, docId: String(docId), action: options.action || 'archive', auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
+  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return enqueuePendingArchive(op);
+  const pin = await askArchivePin();
+  if (!pin) return { cancelled: true };
+  try {
+    return { ok: true, result: await executePendingArchive(op, pin) };
+  } catch (e) {
+    const code = String(e && e.code || '');
+    if (!navigator.onLine || /unavailable|deadline-exceeded|network-request-failed/.test(code)) return enqueuePendingArchive(op);
+    console.error('requestSecureArchive', e);
+    const msg = code === 'functions/failed-precondition' ? 'يجب تعيين رمز PIN جديد من إعدادات المتجر أولاً.' : ((e && e.message) || 'رفض الخادم عملية الأرشفة.');
+    await warn('تعذر الأرشفة', msg, 'error');
+    return { ok: false, error: e };
+  }
+}
+
+async function requestSecureArchiveBatch(collection, ids, options = {}) {
+  const uniqueIds = [...new Set((ids || []).map(String))];
+  if (!uniqueIds.length) return { ok: true };
+  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
+    for (const id of uniqueIds) await enqueuePendingArchive({ collection, docId: id, action: 'archive', auditType: options.auditType || 'أرشفة سجلات', auditDetails: options.auditDetails || '' });
+    return { queued: true };
+  }
+  const pin = await askArchivePin();
+  if (!pin) return { cancelled: true };
+  try {
+    const results = [];
+    for (const id of uniqueIds) {
+      const op = { collection, docId: id, action: 'archive', auditType: options.auditType || 'أرشفة سجلات', auditDetails: options.auditDetails || '' };
+      results.push(await executePendingArchive(op, pin));
+    }
+    return { ok: true, results };
+  } catch (e) {
+    console.error('requestSecureArchiveBatch', e);
+    await warn('تعذر الأرشفة', (e && e.message) || 'رفض الخادم عملية الأرشفة.', 'error');
+    return { ok: false, error: e };
+  }
+}
+
+let _flushingArchiveQueue = false;
+async function flushPendingArchives() {
+  if (_flushingArchiveQueue || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
+  const queue = ensurePendingArchiveQueue();
+  if (!queue.length) return;
+  _flushingArchiveQueue = true;
+  try {
+    while (queue.length && navigator.onLine) {
+      const op = queue[0];
+      const pin = await askArchivePin();
+      if (!pin) break;
+      try {
+        await executePendingArchive(op, pin);
+        queue.shift();
+        await saveToStorage({ touchTime: false });
+        toast('تم اعتماد طلب الأرشفة المعلّق من الخادم.');
+      } catch (e) {
+        console.error('flushPendingArchives', e);
+        await warn('تعذر تنفيذ الطلب المعلّق', (e && e.message) || 'تحقق من رمز PIN والاتصال ثم أعد المحاولة.', 'error');
+        break;
+      }
+    }
+  } finally {
+    _flushingArchiveQueue = false;
+  }
+}
+window.flushPendingArchives = flushPendingArchives;
+window.addEventListener('online', () => setTimeout(flushPendingArchives, 800));
+if (window.firebaseAuth && typeof window.firebaseAuth.onAuthStateChanged === 'function') {
+  window.firebaseAuth.onAuthStateChanged(user => { if (user) setTimeout(flushPendingArchives, 1200); });
+}
+setTimeout(flushPendingArchives, 2500);
+/* ---------- End server-authorized archive PIN ---------- */
+
 async function softDeleteItem(arrName, id, auditType, describe) {
   const item = (state[arrName] || []).find(x => String(x.id) === String(id));
   if (!item || item.isDeleted) return false;
-  item.isDeleted = true; item.deletedAt = Date.now(); item._localTs = Date.now(); item._isDirty = true;
-  logAudit(auditType, describe(item));
-  const ok = await saveToStorage();
-  if (!ok) { delete item.isDeleted; delete item.deletedAt; return false; }
-  return true;
+  const result = await requestSecureArchive(arrName, id, {
+    auditType,
+    auditDetails: typeof describe === 'function' ? describe(item) : String(describe || '')
+  });
+  return !!(result && (result.ok || result.queued));
 }
 
 function confirmArchive(title) {
@@ -3507,22 +3650,13 @@ recordDebtPayment = async function () {
   finally { _recordDebtPaymentBusy = false; }
 };
 window.recordDebtPayment = recordDebtPayment;
-function deletePayment(payId) {
-  Swal.fire({ title: 'أرشفة الدفعة؟', text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' }).then(async r => {
-    if (!r.isConfirmed) return;
-    const pay = state.payments.find(p => String(p.id) === String(payId));
-    if (!pay || pay.isDeleted) return;
-    pay.isDeleted = true; pay.deletedAt = Date.now(); pay._localTs = Date.now(); pay._isDirty = true;
-    recalculateClientAllocations(pay.clientId);
-    logAudit('أرشفة تسديد', `${pay.clientName} (${fmtCur(pay.amount)})`);
-    const ok = await saveToStorage();
-    if (!ok) {
-      delete pay.isDeleted; delete pay.deletedAt;
-      recalculateClientAllocations(pay.clientId);
-      return;
-    }
-    renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تمت الأرشفة');
-  });
+async function deletePayment(payId) {
+  const pay = (state.payments || []).find(p => String(p.id) === String(payId));
+  if (!pay || pay.isDeleted) return;
+  const confirm = await Swal.fire({ title: 'أرشفة الدفعة؟', text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
+  if (!confirm.isConfirmed) return;
+  const result = await requestSecureArchive('payments', payId, { auditType: 'أرشفة تسديد', auditDetails: `${pay.clientName} (${fmtCur(pay.amount)})` });
+  if (result && result.ok) { renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تمت الأرشفة بعد تحقق الخادم'); }
 }
 window.deletePayment = deletePayment;
 function getClientReturnableRows(clientId) {
@@ -3884,25 +4018,17 @@ async function deleteReturnBatch(batchKey, clientId) {
     cancelButtonColor: '#64748b'
   });
   if (!res.isConfirmed) return;
-  const ts = Date.now();
-  const backups = items.map(x => ({ ref: x, isDeleted: x.isDeleted, deletedAt: x.deletedAt, _localTs: x._localTs, _isDirty: x._isDirty }));
-  items.forEach(x => { x.isDeleted = true; x.deletedAt = ts; x._localTs = ts; x._isDirty = true; });
-  if (cid && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(cid);
-  logAudit('حذف مرتجع', `${items[0].clientName || ''} — ${items.length} صنف بقيمة ${fmtCur(totalAmt)}`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    backups.forEach(b => { b.ref.isDeleted = b.isDeleted; b.ref.deletedAt = b.deletedAt; b.ref._localTs = b._localTs; b.ref._isDirty = b._isDirty; });
-    if (cid && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(cid);
-    return;
+  const result = await requestSecureArchiveBatch('returns', items.map(x => x.id), {
+    auditType: 'أرشفة مرتجع',
+    auditDetails: `${items[0].clientName || ''} — ${items.length} صنف بقيمة ${fmtCur(totalAmt)}`
+  });
+  if (result && result.ok) {
+    if (cid) {
+      if (typeof renderClientReturnsTab === 'function') renderClientReturnsTab(cid);
+      renderClientLedger(cid);
+    }
+    renderClientsGrid(); renderAll(); playSound('success'); toast('تمت أرشفة المرتجع بعد تحقق الخادم');
   }
-  if (cid) {
-    if (typeof renderClientReturnsTab === 'function') renderClientReturnsTab(cid);
-    renderClientLedger(cid);
-  }
-  renderClientsGrid();
-  renderAll();
-  playSound('success');
-  toast('تم حذف المرتجع وتحديث رصيد الزبون');
 }
 window.deleteReturnBatch = deleteReturnBatch;
 
@@ -4684,13 +4810,8 @@ async function deleteCompanyPayment(cpId) {
     cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  cp.isDeleted = true; cp.deletedAt = Date.now(); cp._localTs = Date.now(); cp._isDirty = true;
-  logAudit('أرشفة دفعة شركة', `${cp.companyName}: ${fmtCur(cp.amount)}`);
-  const ok = await saveToStorage();
-  if (!ok) { delete cp.isDeleted; delete cp.deletedAt; return; }
-  openCompanyDetail(cp.companyId);
-  renderCompaniesGrid();
-  toast('تم حذف الدفعة');
+  const result = await requestSecureArchive('companyPayments', cpId, { auditType: 'أرشفة دفعة شركة', auditDetails: `${cp.companyName}: ${fmtCur(cp.amount)}` });
+  if (result && result.ok) { openCompanyDetail(cp.companyId); renderCompaniesGrid(); toast('تمت أرشفة الدفعة بعد تحقق الخادم'); }
 }
 window.deleteCompanyPayment = deleteCompanyPayment;
 
@@ -4709,13 +4830,8 @@ async function deleteCompanyPurchaseDebt(purId) {
     cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  pur.isDeleted = true; pur.deletedAt = Date.now(); pur._localTs = Date.now(); pur._isDirty = true;
-  logAudit('أرشفة دين/مشتريات شركة', `${pur.companyName}: ${fmtCur(pur.total != null ? pur.total : pur.remaining)}`);
-  const ok = await saveToStorage();
-  if (!ok) { delete pur.isDeleted; delete pur.deletedAt; return; }
-  openCompanyDetail(pur.companyId);
-  renderCompaniesGrid();
-  toast(`تم حذف ${label}`);
+  const result = await requestSecureArchive('purchases', purId, { auditType: 'أرشفة دين/مشتريات شركة', auditDetails: `${pur.companyName}: ${fmtCur(pur.total != null ? pur.total : pur.remaining)}` });
+  if (result && result.ok) { openCompanyDetail(pur.companyId); renderCompaniesGrid(); toast(`تم اعتماد أرشفة ${label} من الخادم`); }
 }
 window.deleteCompanyPurchaseDebt = deleteCompanyPurchaseDebt;
 
@@ -5610,24 +5726,8 @@ async function deleteInvoice(invId) {
     cancelButtonText: 'إلغاء'
   });
   if (!confirm.isConfirmed) return;
-  const returnChanges = archiveReturnsForInvoice(inv, 'invoice_archived');
-  const excessPaymentChanges = archiveExcessPaymentsForInvoice(inv, 'invoice_archived');
-  inv.isDeleted = true;
-  inv.deletedAt = Date.now();
-  inv._localTs = Date.now();
-  inv._isDirty = true;
-  recalculateClientAllocations(inv.clientId);
-  logAudit('أرشفة فاتورة', `${inv.id} (${fmtCur(inv.total)})`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    delete inv.isDeleted; delete inv.deletedAt; delete inv._isDirty;
-    restoreArchivedReturns(returnChanges);
-    restoreArchivedExcessPayments(excessPaymentChanges);
-    recalculateClientAllocations(inv.clientId);
-    return;
-  }
-  renderAll();
-  Swal.fire('تم', 'تم أرشفة الفاتورة', 'success');
+  const result = await requestSecureArchive('invoices', invId, { action: 'archive', auditType: 'أرشفة فاتورة', auditDetails: `${inv.id} (${fmtCur(inv.total)})` });
+  if (result && result.ok) { renderAll(); Swal.fire('تم', 'تم اعتماد أرشفة الفاتورة من الخادم', 'success'); }
 }
 window.deleteInvoice = deleteInvoice;
 
@@ -5638,20 +5738,8 @@ async function cancelInvoice(invId) {
   const invoice = state.invoices.find(x => x.id === invId); if (!invoice || invoice.status === 'cancelled') return;
   const r = await Swal.fire({ title: `إلغاء ${invoice.id}؟`, text: 'ستُعلَّم الفاتورة كملغاة ولن تُحسب في الديون.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
   if (!r.isConfirmed) return;
-  const returnChanges = archiveReturnsForInvoice(invoice, 'invoice_cancelled');
-  const excessPaymentChanges = archiveExcessPaymentsForInvoice(invoice, 'invoice_cancelled');
-  invoice.status = 'cancelled'; invoice.cancelledAt = nowStr(); invoice._localTs = Date.now(); invoice._isDirty = true;
-  recalculateClientAllocations(invoice.clientId);
-  logAudit('إلغاء فاتورة', `${invoice.id} (${fmtCur(invoice.total)})`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    invoice.status = 'active'; delete invoice.cancelledAt; delete invoice._isDirty;
-    restoreArchivedReturns(returnChanges);
-    restoreArchivedExcessPayments(excessPaymentChanges);
-    recalculateClientAllocations(invoice.clientId);
-    return;
-  }
-  renderAll(); playSound('success'); toast('تم الإلغاء');
+  const result = await requestSecureArchive('invoices', invId, { action: 'cancel', auditType: 'إلغاء فاتورة', auditDetails: `${invoice.id} (${fmtCur(invoice.total)})` });
+  if (result && result.ok) { renderAll(); playSound('success'); toast('تم اعتماد إلغاء الفاتورة من الخادم'); }
 }
 window.cancelInvoice = cancelInvoice;
 
@@ -6106,10 +6194,8 @@ async function deleteExpense(id) {
   if (!e) return;
   const r = await confirmArchive('حذف هذا المصروف؟');
   if (!r.isConfirmed) return;
-  e.isDeleted = true; e.deletedAt = Date.now(); e._localTs = Date.now(); e._isDirty = true;
-  await saveToStorage();
-  renderReports();
-  toast('تم حذف المصروف');
+  const result = await requestSecureArchive('dailyCloses', id, { auditType: 'أرشفة مصروف', auditDetails: `${e.title || e.description || 'مصروف'} — ${fmtCur(e.amount)}` });
+  if (result && result.ok) { renderReports(); toast('تم اعتماد أرشفة المصروف من الخادم'); }
 }
 window.deleteExpense = deleteExpense;
 
@@ -6362,30 +6448,28 @@ async function changePinCode() {
   const oldPin = ($('oldPinInput')?.value || '').trim();
   const newPin = ($('newPinInput')?.value || '').trim();
   if (!/^\d{4}$/.test(newPin)) return warn('رمز غير صالح', 'يجب أن يتكون رمز PIN من 4 أرقام');
-  const oldH = await hashPin(oldPin, state.pinSalt);
-  if (oldH !== state.pinHash) return warn('خطأ', 'الرمز الحالي غير صحيح', 'error');
-  const prev = {
-    pinSalt: state.pinSalt,
-    pinHash: state.pinHash,
-    pinLength: state.pinLength,
-    pinChangedByUser: state.pinChangedByUser
-  };
-  state.pinSalt = generateSalt();
-  state.pinHash = await hashPin(newPin, state.pinSalt);
-  state.pinLength = 4;
-  state.pinChangedByUser = true;
-  logAudit('تغيير رمز PIN', 'تم تحديث رمز الدخول');
-  const ok = await saveToStorage();
-  if (!ok) {
-    state.pinSalt = prev.pinSalt;
-    state.pinHash = prev.pinHash;
-    state.pinLength = prev.pinLength;
-    state.pinChangedByUser = prev.pinChangedByUser;
-    return;
+  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
+    return warn('الاتصال مطلوب', 'يجب الاتصال بالإنترنت وتسجيل الدخول لتعيين رمز الحماية على الخادم.');
   }
-  $('oldPinInput').value = ''; $('newPinInput').value = '';
-  playSound('success'); toast('تم تغيير رمز PIN');
+  try {
+    const setPin = firebase.functions('us-central1').httpsCallable('setArchivePin');
+    await setPin({ newPin, oldPin: oldPin || null });
+    state.pinSalt = generateSalt();
+    state.pinHash = await hashPin(newPin, state.pinSalt);
+    state.pinLength = 4; state.pinChangedByUser = true;
+    state.pinAttempts = 0; state.pinLockUntil = 0;
+    await saveToStorage({ touchTime: false });
+    $('oldPinInput').value = ''; $('newPinInput').value = '';
+    if ($('pinOverlay')) $('pinOverlay').classList.add('hidden');
+    resetAutoLock();
+    playSound('success'); toast('تم تعيين رمز الحماية على الخادم بنجاح');
+  } catch (e) {
+    console.error('setArchivePin', e);
+    const msg = e && e.code === 'functions/permission-denied' ? 'رمز PIN الحالي غير صحيح.' : ((e && e.message) || 'تعذر حفظ رمز الحماية.');
+    warn('تعذر تغيير الرمز', msg, 'error');
+  }
 }
+
 window.saveStoreSettings = saveStoreSettings;
 window.saveTaxSettings = saveTaxSettings;
 window.saveExchangeRateSetting = saveExchangeRateSetting;
