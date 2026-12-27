@@ -2185,6 +2185,44 @@ async function requestSecureArchiveBatch(collection, ids, options = {}) {
   }
 }
 
+async function ensureArchivePinConfigured() {
+  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return false;
+  try {
+    const statusCall = firebase.functions('us-central1').httpsCallable('getArchivePinStatus');
+    const status = await statusCall({});
+    if (status && status.data && status.data.configured) return true;
+    const r = await Swal.fire({
+      title: 'تعيين رمز الحماية مطلوب',
+      text: 'أزلنا الرمز الافتراضي. عيّن الآن رمزاً جديداً من أربعة أرقام لحماية الأرشفة والدفعات.',
+      input: 'password',
+      inputPlaceholder: 'رمز جديد من 4 أرقام',
+      inputAttributes: { maxlength: 4, inputmode: 'numeric', autocomplete: 'new-password' },
+      confirmButtonText: 'تعيين رمز الحماية',
+      confirmButtonColor: '#0F5C4E',
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      showCancelButton: false,
+      inputValidator: value => !/^\d{4}$/.test(String(value || '')) ? 'يجب إدخال أربعة أرقام' : null
+    });
+    if (!r.isConfirmed) return false;
+    const setCall = firebase.functions('us-central1').httpsCallable('setArchivePin');
+    await setCall({ newPin: String(r.value), oldPin: null });
+    state.pinSalt = generateSalt();
+    state.pinHash = await hashPin(String(r.value), state.pinSalt);
+    state.pinLength = 4; state.pinChangedByUser = true;
+    state.pinAttempts = 0; state.pinLockUntil = 0;
+    await saveToStorage({ touchTime: false });
+    resetAutoLock();
+    toast('تم تعيين رمز الحماية بنجاح.');
+    return true;
+  } catch (e) {
+    console.error('ensureArchivePinConfigured', e);
+    warn('تعذر تعيين رمز الحماية', (e && e.message) || 'تحقق من الاتصال ثم أعد المحاولة.', 'error');
+    return false;
+  }
+}
+window.ensureArchivePinConfigured = ensureArchivePinConfigured;
+
 let _flushingArchiveQueue = false;
 async function flushPendingArchives() {
   if (_flushingArchiveQueue || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
@@ -2214,9 +2252,19 @@ async function flushPendingArchives() {
 window.flushPendingArchives = flushPendingArchives;
 window.addEventListener('online', () => setTimeout(flushPendingArchives, 800));
 if (window.firebaseAuth && typeof window.firebaseAuth.onAuthStateChanged === 'function') {
-  window.firebaseAuth.onAuthStateChanged(user => { if (user) setTimeout(flushPendingArchives, 1200); });
+  window.firebaseAuth.onAuthStateChanged(user => {
+    if (user) setTimeout(async () => {
+      await ensureArchivePinConfigured();
+      await flushPendingArchives();
+    }, 1200);
+  });
 }
-setTimeout(flushPendingArchives, 2500);
+setTimeout(async () => {
+  if (window.firebaseAuth && window.firebaseAuth.currentUser) {
+    await ensureArchivePinConfigured();
+    await flushPendingArchives();
+  }
+}, 2500);
 /* ---------- End server-authorized archive PIN ---------- */
 
 async function softDeleteItem(arrName, id, auditType, describe) {
