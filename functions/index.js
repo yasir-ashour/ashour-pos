@@ -264,7 +264,14 @@ exports.restoreFailedInvoiceEdit = onCall({ region: REGION, timeoutSeconds: 45 }
       });
     }
     for (const doc of paymentsSnap.docs) {
-      if (doc.data().deletedReason === 'invoice_edited') tx.update(doc.ref, { isDeleted: false, restoredAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+      if (doc.data().deletedReason === 'invoice_edited') tx.update(doc.ref, {
+        isDeleted: false,
+        deletedAt: admin.firestore.FieldValue.delete(),
+        deletedReason: admin.firestore.FieldValue.delete(),
+        restoredAt: now,
+        _localTs: now,
+        _serverTs: admin.firestore.FieldValue.serverTimestamp()
+      });
     }
     return { ok: true, restoredAt: now };
   });
