@@ -2433,6 +2433,8 @@ async function executePendingArchive(op, pin) {
         archiveApplyLocalSnapshot('payments', data, patch);
       });
 
+      // حدّث بصمة النسخة السحابية قبل إعادة احتساب الأرصدة المحلية.
+      if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
       if (typeof recalculateClientAllocations === 'function') {
         recalculateClientAllocations(invoiceTarget.clientId);
       }
@@ -2495,6 +2497,7 @@ async function executePendingArchive(op, pin) {
       await batch.commit();
     }
     archiveApplyLocalSnapshot(op.collection, target, localPatch);
+    if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
     logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
     const saved = await saveToStorage({ touchTime: false });
     if (!saved) {
@@ -2552,6 +2555,7 @@ async function flushPendingInvoiceEditRestores() {
     if (!FieldValue) throw new Error('مكتبة Firestore غير جاهزة للاستعادة.');
     const pending = state.pendingInvoiceEditRestores.slice();
     let changedLocal = false;
+    const restoredClientIds = new Set();
 
     for (const op of pending) {
       const invoiceId = String(op.invoiceId || '');
@@ -2673,10 +2677,15 @@ async function flushPendingInvoiceEditRestores() {
 
       state.pendingInvoiceEditRestores = state.pendingInvoiceEditRestores.filter(x => !(String(x.invoiceId) === invoiceId && String(x.replacementId) === replacementId));
       changedLocal = true;
-      if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(original.clientId);
+      if (original.clientId != null && original.clientId !== '') restoredClientIds.add(String(original.clientId));
     }
 
     if (changedLocal) {
+      // اعتمد السجلات التي استعيدت من السحابة كبصمة أساس قبل إعادة بناء التوزيعات المحلية.
+      if (typeof captureCloudFingerprint === 'function') captureCloudFingerprint();
+      if (typeof recalculateClientAllocations === 'function') {
+        restoredClientIds.forEach(clientId => recalculateClientAllocations(clientId));
+      }
       const saved = await saveToStorage({ touchTime: false });
       if (!saved) await warn('تم اعتماد الاستعادة سحابياً', 'تمت الاستعادة في السحابة، لكن تعذر حفظ النسخة المحلية. أعد تحميل الصفحة.', 'warning');
       if (typeof renderAll === 'function') renderAll();
