@@ -324,6 +324,7 @@ tailwind.config = {
       unicode-bidi: plaintext !important;
       box-sizing: border-box !important;
     }
+    #printableReceipt .receipt-meta-row.hidden { display: none !important; }
     #printableReceipt .receipt-meta-row > span:first-child {
       text-align: right !important;
       direction: rtl !important;
@@ -1983,7 +1984,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       <div class="space-y-0.5 text-[11px] font-bold">
         <div class="receipt-meta-row"><span>الدين السابق:</span><span id="recPrevBalance">0</span></div>
         <div class="receipt-meta-row"><span>مجموع الفاتورة:</span><span id="recSubtotal">0</span></div>
-        <div id="recDiscountRow" class="flex justify-between gap-2 hidden"><span>الخصم:</span><span id="recDiscount">0</span></div>
+        <div id="recDiscountRow" class="receipt-meta-row hidden"><span>الخصم:</span><span id="recDiscount">0</span></div>
         <div class="receipt-meta-row"><span>الصافي:</span><span id="recTotal">0</span></div>
         <div class="receipt-meta-row"><span>المدفوع:</span><span id="recPaid">0</span></div>
         <div class="receipt-meta-row"><span>الباقي:</span><span id="recRemaining">0</span></div>
