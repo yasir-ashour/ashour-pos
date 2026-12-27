@@ -257,7 +257,6 @@ exports.authorizeCloudWipe = onCall({ region: REGION, timeoutSeconds: 30 }, asyn
       tx.set(securityRef, { attempts: lockedUntil ? 0 : attempts, lockedUntil, updatedAt: now }, { merge: true });
       return { error: 'invalid-pin' };
     }
-    const current = settingsSnap.exists ? settingsSnap.data() || {} : {};
     tx.set(securityRef, { attempts: 0, lockedUntil: 0, lastVerifiedAt: now, updatedAt: now }, { merge: true });
     tx.set(settingsRef, {
       wipeLock: true,
