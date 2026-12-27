@@ -1865,7 +1865,6 @@ const FireSync = {
     if (this._activeSave) { try { await this._activeSave; } catch (_) {} }
     if (this._tail) { try { await this._tail; } catch (_) {} }
 
-    const uid = this.currentUser.uid;
     try { localStorage.removeItem(this._syncMapKey(uid)); } catch (_) {}
     try { localStorage.removeItem('ashour_archive_cursor_' + uid); } catch (_) {}
     try { localStorage.removeItem('ashour_bundle_loaded_' + uid); } catch (_) {}
