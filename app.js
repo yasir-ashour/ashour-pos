@@ -309,6 +309,9 @@ async function loadFromStorage() {
   if (result && result.readFailed) {
     Swal.fire({ icon: 'error', title: 'تعذرت قراءة البيانات', text: 'تم إيقاف الحفظ لحماية بياناتك. أعد تحميل الصفحة، وإذا تكرر ذلك استعد نسخة احتياطية.', confirmButtonColor: '#d33' });
   } else {
+    if (typeof recalculateAllClientAllocationsLocal === 'function') {
+      try { recalculateAllClientAllocationsLocal(); } catch (e) { console.error('recalculate local receivables', e); }
+    }
     await AshourDB.save(state);
   }
   applyTheme(state.darkMode);
@@ -679,6 +682,9 @@ function getClientRawBalance(clientId) {
     sumList(state.returns.filter(r => !r.isDeleted && same(r.clientId)), r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount)));
 }
 function getClientDebt(clientId) { return Math.max(0, getClientRawBalance(clientId)); }
+function getClientBalanceAfterPayment(rawBalanceBefore, amount) {
+  return roundMoney(toNum(rawBalanceBefore) - toNum(amount));
+}
 function getClientCustomPrice(client, productId) {
   if (!client || !client.customPrices || typeof client.customPrices !== 'object') return 0;
   const p = toNum(client.customPrices[productId]); return p > 0 ? roundMoney(p) : 0;
@@ -3179,9 +3185,23 @@ function buildClientGridStats() {
   const invoiceSums = new Map(), directSums = new Map(), paymentSums = new Map(), returnSums = new Map();
   const openCounts = new Map(), oldestDebt = new Map(), lastInvoiceTs = new Map(), lastPaymentTs = new Map();
   const add = (map, id, value) => { const key = String(id); map.set(key, roundMoney((map.get(key) || 0) + toNum(value))); };
-  const setMin = (map, id, value) => { const key = String(id), v = Number(value) || Infinity; map.set(key, Math.min(map.get(key) || Infinity, v)); };
+  const setMin = (map, id, value) => {
+    const key = String(id);
+    const parsed = Number(value);
+    const v = Number.isFinite(parsed) ? parsed : Infinity;
+    const current = map.has(key) ? map.get(key) : Infinity;
+    map.set(key, Math.min(current, v));
+  };
   const setMax = (map, id, value) => { const key = String(id), v = Number(value) || 0; map.set(key, Math.max(map.get(key) || 0, v)); };
 
+  (state.clients || []).forEach(client => {
+    if (!client || client.isDeleted || client.id == null) return;
+    const id = String(client.id);
+    if (Math.max(0, roundMoney(toNum(client.openingDebt) - toNum(client.openingDebtSettled))) > 0) {
+      openCounts.set(id, (openCounts.get(id) || 0) + 1);
+      setMin(oldestDebt, id, 0);
+    }
+  });
   (state.invoices || []).forEach(inv => {
     if (!inv || inv.isDeleted || inv.clientId == null) return;
     const id = String(inv.clientId);
@@ -3199,7 +3219,10 @@ function buildClientGridStats() {
     if (!sale || sale.isDeleted || sale.clientId == null) return;
     const id = String(sale.clientId);
     add(directSums, id, sale.remaining);
-    if (toNum(sale.remaining) > 0) setMin(oldestDebt, id, sale.ts);
+    if (directSaleOutstanding(sale) > 0) {
+      openCounts.set(id, (openCounts.get(id) || 0) + 1);
+      setMin(oldestDebt, id, sale.ts);
+    }
   });
   (state.payments || []).forEach(payment => {
     if (!payment || payment.isDeleted || payment.clientId == null) return;
@@ -3248,8 +3271,8 @@ function renderClientsGrid(expand = false) {
     const aBal = balanceOf(a.id), bBal = balanceOf(b.id);
     const aDebt = aBal > 0, bDebt = bBal > 0;
     if (aDebt !== bDebt) return aDebt ? -1 : 1;
-    const aAge = stats.oldestDebt.get(String(a.id)) || Infinity;
-    const bAge = stats.oldestDebt.get(String(b.id)) || Infinity;
+    const aAge = stats.oldestDebt.has(String(a.id)) ? stats.oldestDebt.get(String(a.id)) : Infinity;
+    const bAge = stats.oldestDebt.has(String(b.id)) ? stats.oldestDebt.get(String(b.id)) : Infinity;
     if (aAge !== bAge) return aAge - bAge;
     return bBal - aBal;
   });
@@ -3273,7 +3296,7 @@ function renderClientsGrid(expand = false) {
         </div>
         <div class="grid grid-cols-2 gap-2 text-xs font-bold mb-3 border-t pt-2">
           <div><span class="text-slate-500 block text-[10px]">الدين</span><span class="${debtClass}">${fmtCur(balance)}</span></div>
-          <div><span class="text-slate-500 block text-[10px]">فواتير مفتوحة</span><span class="text-amber-600">${openInvs}</span></div>
+          <div><span class="text-slate-500 block text-[10px]">مستحقات مفتوحة</span><span class="text-amber-600">${openInvs}</span></div>
           <div><span class="text-slate-500 block text-[10px]">آخر فاتورة</span><span>${esc(lastInv)}</span></div>
           <div><span class="text-slate-500 block text-[10px]">آخر دفعة</span><span>${esc(lastPay)}</span></div>
         </div>
@@ -3457,9 +3480,11 @@ function updateDebtRemainingPreview() {
   const raw = toNum($('payDebtAmount')?.value);
   if (!(raw > 0)) { el.textContent = ''; return; }
   const amt = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
-  const curDebt = getClientDebt(state.currentLedgerClientId);
-  const rem = roundMoney(Math.max(0, curDebt - amt));
-  el.textContent = `المتبقي بعد الدفعة: ${fmtCur(rem)}`;
+  const rawBalanceBefore = getClientRawBalance(state.currentLedgerClientId);
+  const rem = getClientBalanceAfterPayment(rawBalanceBefore, amt);
+  el.textContent = rem < 0
+    ? `رصيد دائن بعد الدفعة: ${fmtCur(Math.abs(rem))}`
+    : `المتبقي بعد الدفعة: ${fmtCur(rem)}`;
 }
 window.updateDebtRemainingPreview = updateDebtRemainingPreview;
 
@@ -3541,8 +3566,15 @@ function renderClientLedger(clientId) {
   // 3.1 تبويب نظرة عامة
   if ($('ledgerOverviewPanel')) {
     const unpaidInvs = invs.filter(i => invOutstanding(i) > 0);
-    const oldestUnpaidTs = unpaidInvs.length ? Math.min(...unpaidInvs.map(i => i.ts || Date.now())) : 0;
-    const overdueDays = oldestUnpaidTs ? Math.floor((Date.now() - oldestUnpaidTs) / 86400000) : 0;
+    const unpaidDirectSales = dSales.filter(s => directSaleOutstanding(s) > 0);
+    const openingDebtOutstanding = Math.max(0, roundMoney(toNum(c.openingDebt) - toNum(c.openingDebtSettled)));
+    const receivableTimes = [
+      ...unpaidInvs.map(i => toNum(i.ts) || Date.now()),
+      ...unpaidDirectSales.map(s => toNum(s.ts) || Date.now()),
+      ...(openingDebtOutstanding > 0 ? [0] : [])
+    ];
+    const oldestUnpaidTs = receivableTimes.length ? Math.min(...receivableTimes) : 0;
+    const overdueDays = oldestUnpaidTs > 0 ? Math.floor((Date.now() - oldestUnpaidTs) / 86400000) : 0;
     $('ledgerOverviewPanel').innerHTML = `
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs sm:text-sm">
         <div class="bg-slate-50 border rounded-xl p-3 space-y-1">
@@ -3554,12 +3586,14 @@ function renderClientLedger(clientId) {
         <div class="bg-slate-50 border rounded-xl p-3 space-y-1">
           <div class="font-bold text-ashour"><i class="fa-solid fa-chart-simple"></i> ملخص النشاط</div>
           <div>عدد الفواتير: <b>${invs.length}</b> (مفتوحة: <b class="text-rose-600">${unpaidInvs.length}</b>)</div>
+          <div>المبيعات المباشرة المفتوحة: <b class="text-rose-600">${unpaidDirectSales.length}</b></div>
+          <div>الرصيد الافتتاحي المتبقي: <b class="text-rose-600">${fmtCur(openingDebtOutstanding)}</b></div>
           <div>عدد الدفعات: <b>${pays.length}</b></div>
           <div>عدد المرتجعات: <b>${rets.length}</b></div>
         </div>
         <div class="bg-slate-50 border rounded-xl p-3 space-y-1">
           <div class="font-bold text-ashour"><i class="fa-solid fa-clock-rotate-left"></i> حالة الذمة</div>
-          <div>أقدم فاتورة غير مسددة: <b class="${overdueDays > 30 ? 'text-rose-600' : 'text-slate-700'}">${unpaidInvs.length ? overdueDays + ' يوم' : 'لا يوجد'}</b></div>
+          <div>أقدم مستحق غير مسدد: <b class="${overdueDays > 30 ? 'text-rose-600' : 'text-slate-700'}">${openingDebtOutstanding > 0 ? 'رصيد افتتاحي' : (receivableTimes.length ? overdueDays + ' يوم' : 'لا يوجد')}</b></div>
           <div>الرصيد الافتتاحي: <b>${fmtCur(c.openingDebt || 0)}</b></div>
         </div>
       </div>`;
@@ -3582,20 +3616,22 @@ function renderClientLedger(clientId) {
     }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
     $('ledgerInvoicesBody').innerHTML = fInvs.map(inv => {
       const out = invOutstanding(inv);
+      const paidTotal = invoicePaidTotal(inv);
       const itemsSummary = (inv.items || []).slice(0, 3).map(x => `${esc(x.name)} (${fmt(x.qty)})`).join('، ') + ((inv.items || []).length > 3 ? '...' : '');
       return `<tr class="hover:bg-slate-50">
         <td class="p-2.5 text-slate-500 whitespace-nowrap">${esc(inv.date || '')}</td>
         <td class="p-2.5 font-bold text-ashour">${esc(inv.id)}</td>
         <td class="p-2.5 text-xs text-slate-600">${itemsSummary}</td>
         <td class="p-2.5 font-bold">${fmtCur(inv.total)}</td>
-        <td class="p-2.5 text-emerald-700">${fmtCur(inv.paid)}</td>
+        <td class="p-2.5 text-emerald-700">${fmtCur(paidTotal)}</td>
+        <td class="p-2.5 text-amber-700">${fmtCur(inv.returnSettled)}</td>
         <td class="p-2.5 font-bold ${out > 0 ? 'text-rose-600' : 'text-emerald-600'}">${out > 0 ? fmtCur(out) : 'مسددة'}</td>
         <td class="p-2.5 text-center whitespace-nowrap">
           <button type="button" onclick="reprintInvoice('${esc(inv.id)}')" class="bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg text-xs font-bold"><i class="fa-solid fa-print"></i></button>
           <button type="button" onclick="returnInvoiceToCart('${esc(inv.id)}')" class="bg-amber-100 text-amber-800 hover:bg-amber-200 px-2.5 py-1 rounded-lg text-xs font-bold"><i class="fa-solid fa-pen"></i></button>
         </td>
       </tr>`;
-    }).join('') || `<tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد فواتير مطابقة</td></tr>`;
+    }).join('') || `<tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد فواتير مطابقة</td></tr>`;
   }
 
   // 3.3 + 3.9 تبويب الدفعات
@@ -3607,7 +3643,9 @@ function renderClientLedger(clientId) {
       return true;
     }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
     $('ledgerPaymentsBody').innerHTML = fPays.map(p => {
-      const remAfter = p.balanceAfter != null ? fmtCur(p.balanceAfter) : '—';
+      const remAfter = p.balanceAfter != null
+        ? (toNum(p.balanceAfter) < 0 ? 'رصيد دائن ' + fmtCur(Math.abs(toNum(p.balanceAfter))) : fmtCur(p.balanceAfter))
+        : '—';
       return `<tr class="hover:bg-slate-50">
         <td class="p-2.5 text-slate-500 whitespace-nowrap">${esc(p.date || '')}</td>
         <td class="p-2.5 font-bold text-emerald-700">${fmtCur(p.amount)}</td>
@@ -3622,9 +3660,23 @@ function renderClientLedger(clientId) {
     }).join('') || `<tr><td colspan="6" class="p-6 text-center text-slate-400">لا توجد دفعات مسجلة</td></tr>`;
   }
   const rows = [];
-  if (toNum(c.openingDebt) !== 0) { const od = toNum(c.openingDebt); rows.push({ ts: 0, date: 'افتتاحي', details: 'رصيد افتتاحي', debit: od>0?od:0, credit: od<0?-od:0, canDelete: false }); }
-  invs.forEach(i => rows.push({ ts: i.ts, date: i.date, details: `فاتورة ${i.id} (${i.items.length} صنف) — إجمالي ${fmtCur(i.total)}، مدفوع ${fmtCur(i.paid)}`, debit: toNum(i.remaining), credit: 0, canDelete: false, invoiceId: i.id }));
-  dSales.forEach(s => rows.push({ ts: s.ts, date: s.date, details: `بيع سريع: ${s.name} (${s.qty}) — إجمالي ${fmtCur(s.total)}، مدفوع ${fmtCur(s.paid)}`, debit: toNum(s.remaining), credit: 0, canDelete: false }));
+  if (toNum(c.openingDebt) !== 0) {
+    const od = toNum(c.openingDebt);
+    const odPaid = Math.min(Math.max(0, od), toNum(c.openingDebtSettled));
+    const odRemaining = Math.max(0, roundMoney(od - odPaid));
+    rows.push({
+      ts: 0,
+      date: 'افتتاحي',
+      details: od < 0
+        ? `رصيد افتتاحي دائن ${fmtCur(Math.abs(od))}`
+        : `رصيد افتتاحي — مسدد ${fmtCur(odPaid)} — متبقي ${fmtCur(odRemaining)}`,
+      debit: od > 0 ? od : 0,
+      credit: od < 0 ? -od : 0,
+      canDelete: false
+    });
+  }
+  invs.forEach(i => rows.push({ ts: i.ts, date: i.date, details: `فاتورة ${i.id} (${(i.items || []).length} صنف) — إجمالي ${fmtCur(i.total)}، مدفوع ${fmtCur(invoicePaidTotal(i))}`, debit: toNum(i.remaining), credit: 0, canDelete: false, invoiceId: i.id }));
+  dSales.forEach(s => rows.push({ ts: s.ts, date: s.date, details: `بيع سريع: ${s.name} (${s.qty}) — إجمالي ${fmtCur(s.total)}، مدفوع ${fmtCur(directSalePaidTotal(s))}`, debit: toNum(s.remaining), credit: 0, canDelete: false }));
   pays.forEach(p => rows.push({ ts: p.ts, date: p.date, details: `تسديد: ${p.notes||''}`, debit: 0, credit: toNum(p.amount), canDelete: true, payId: p.id }));
   rets.forEach(r => {
     const isCashRet = r.refundType === 'cash';
@@ -3703,21 +3755,81 @@ function invOutstanding(inv) {
   return Math.max(0, roundMoney(toNum(inv.remaining) - toNum(inv.settled)));
 }
 
-function allocatePaymentToInvoices(clientId, amount) {
+function directSaleOutstanding(sale) {
+  return Math.max(0, roundMoney(toNum(sale.remaining) - toNum(sale.settled)));
+}
+
+function allocatedPaymentAmount(receivableId, isDirectSale = false) {
+  return sumList((state.payments || []).filter(p => p && !p.isDeleted), p =>
+    sumList((p.allocations || []).filter(a => a && String(isDirectSale ? a.directSaleId : a.invoiceId) === String(receivableId)), a => a.amount)
+  );
+}
+function invoicePaidTotal(inv) {
+  return roundMoney(toNum(inv.paid) + Math.max(toNum(inv.paymentSettled), allocatedPaymentAmount(inv.id, false)));
+}
+function directSalePaidTotal(sale) {
+  return roundMoney(toNum(sale.paid) + Math.max(toNum(sale.paymentSettled), allocatedPaymentAmount(sale.id, true)));
+}
+
+// توزيع FIFO موحد على الفواتير وسجلات البيع المباشر القديمة للزبون.
+function allocatePaymentToInvoices(clientId, amount, markDirty = true, allocationSource = 'payment') {
+  if (!clientId || String(clientId) === 'c1') return [];
   let left = roundMoney(amount);
   const allocs = [];
-  state.invoices
-    .filter(i => !i.isDeleted && i.status === 'active' && String(i.clientId) === String(clientId) && invOutstanding(i) > 0)
-    .sort((a, b) => (a.ts || 0) - (b.ts || 0))
-    .forEach(inv => {
-      if (left <= 0) return;
-      const take = Math.min(left, invOutstanding(inv));
-      inv.settled = roundMoney(toNum(inv.settled) + take);
-      inv.debtClosed = invOutstanding(inv) <= 0;
-      inv._isDirty = true; inv._localTs = Date.now();
-      allocs.push({ invoiceId: inv.id, amount: take });
-      left = roundMoney(left - take);
-    });
+  const now = Date.now();
+  const receivables = [];
+  const client = (state.clients || []).find(c => String(c.id) === String(clientId));
+  if (client && Math.max(0, roundMoney(toNum(client.openingDebt) - toNum(client.openingDebtSettled))) > 0) {
+    receivables.push({ kind: 'openingDebt', record: client, ts: 0 });
+  }
+
+  (state.invoices || []).forEach(inv => {
+    if (inv && !inv.isDeleted && inv.status === 'active' &&
+        String(inv.clientId) === String(clientId) && invOutstanding(inv) > 0) {
+      receivables.push({ kind: 'invoice', record: inv, ts: toNum(inv.ts) });
+    }
+  });
+  (state.directSales || []).forEach(sale => {
+    if (sale && !sale.isDeleted && String(sale.clientId) === String(clientId) &&
+        directSaleOutstanding(sale) > 0) {
+      receivables.push({ kind: 'directSale', record: sale, ts: toNum(sale.ts) });
+    }
+  });
+
+  receivables.sort((a, b) => a.ts - b.ts).forEach(entry => {
+    if (left <= 0) return;
+    const record = entry.record;
+    const outstanding = entry.kind === 'invoice'
+      ? invOutstanding(record)
+      : entry.kind === 'directSale'
+        ? directSaleOutstanding(record)
+        : Math.max(0, roundMoney(toNum(record.openingDebt) - toNum(record.openingDebtSettled)));
+    const take = Math.min(left, outstanding);
+    if (!(take > 0)) return;
+
+    const sourceField = allocationSource === 'return' ? 'returnSettled' : 'paymentSettled';
+    if (entry.kind === 'openingDebt') {
+      record.openingDebtSettled = roundMoney(toNum(record.openingDebtSettled) + take);
+      record.openingDebtPaymentSettled = roundMoney(toNum(record.openingDebtPaymentSettled) + (allocationSource === 'payment' ? take : 0));
+      record.openingDebtReturnSettled = roundMoney(toNum(record.openingDebtReturnSettled) + (allocationSource === 'return' ? take : 0));
+      allocs.push({ clientId: String(clientId), openingDebt: true, amount: take, source: allocationSource });
+    } else {
+      record.settled = roundMoney(toNum(record.settled) + take);
+      record[sourceField] = roundMoney(toNum(record[sourceField]) + take);
+      if (entry.kind === 'invoice') {
+        record.debtClosed = invOutstanding(record) <= 0;
+        allocs.push({ invoiceId: record.id, amount: take, source: allocationSource });
+      } else {
+        record.debtClosed = directSaleOutstanding(record) <= 0;
+        allocs.push({ directSaleId: record.id, type: 'directSale', amount: take, source: allocationSource });
+      }
+    }
+    if (markDirty) {
+      record._isDirty = true;
+      record._localTs = now;
+    }
+    left = roundMoney(left - take);
+  });
   return allocs;
 }
 
@@ -3725,26 +3837,50 @@ function recalculateClientAllocations(clientId) {
   if (!clientId || String(clientId) === 'c1') return;
   const same = (id) => String(id) === String(clientId);
   const now = Date.now();
+  const client = (state.clients || []).find(c => same(c.id));
+  if (client) {
+    const hadOpeningAllocations = toNum(client.openingDebtSettled) !== 0 ||
+      toNum(client.openingDebtPaymentSettled) !== 0 ||
+      toNum(client.openingDebtReturnSettled) !== 0;
+    client.openingDebtSettled = 0;
+    client.openingDebtPaymentSettled = 0;
+    client.openingDebtReturnSettled = 0;
+    if (hadOpeningAllocations) {
+      client._isDirty = true;
+      client._localTs = now;
+    }
+  }
   (state.invoices || []).forEach(inv => {
-    if (!inv || !same(inv.clientId)) return;
-    if (inv.isDeleted || inv.status !== 'active') return;
-    if (toNum(inv.settled) !== 0 || inv.debtClosed) {
+    if (!inv || !same(inv.clientId) || inv.isDeleted || inv.status !== 'active') return;
+    if (toNum(inv.settled) !== 0 || toNum(inv.paymentSettled) !== 0 || toNum(inv.returnSettled) !== 0 || inv.debtClosed) {
       inv.settled = 0;
+      inv.paymentSettled = 0;
+      inv.returnSettled = 0;
       inv.debtClosed = false;
       inv._isDirty = true;
       inv._localTs = now;
+    }
+  });
+  (state.directSales || []).forEach(sale => {
+    if (!sale || !same(sale.clientId) || sale.isDeleted) return;
+    if (toNum(sale.settled) !== 0 || toNum(sale.paymentSettled) !== 0 || toNum(sale.returnSettled) !== 0 || sale.debtClosed) {
+      sale.settled = 0;
+      sale.paymentSettled = 0;
+      sale.returnSettled = 0;
+      sale.debtClosed = false;
+      sale._isDirty = true;
+      sale._localTs = now;
     }
   });
   (state.payments || [])
     .filter(p => p && !p.isDeleted && same(p.clientId))
     .sort((a, b) => (a.ts || 0) - (b.ts || 0))
     .forEach(p => {
-      const allocs = allocatePaymentToInvoices(clientId, toNum(p.amount));
-      p.allocations = allocs;
+      p.allocations = allocatePaymentToInvoices(clientId, toNum(p.amount));
       p._isDirty = true;
       p._localTs = now;
     });
-  // المرتجعات تُخصم من متبقي الفواتير أيضاً (عبر settled) حتى لا تبقى الفاتورة مفتوحة بعد إرجاع كامل قيمتها
+  // المرتجعات تُخصم من المتبقي FIFO، مع احترام الفاتورة المرتبطة إن وُجدت.
   (state.returns || [])
     .filter(r => r && !r.isDeleted && same(r.clientId) && (r.refundType !== 'cash' || toNum(r.debtApplied) > 0))
     .sort((a, b) => (a.ts || 0) - (b.ts || 0))
@@ -3758,17 +3894,17 @@ function recalculateClientAllocations(clientId) {
         const take = Math.min(returnDebtAmount, invOutstanding(linked));
         if (take > 0) {
           linked.settled = roundMoney(toNum(linked.settled) + take);
+          linked.returnSettled = roundMoney(toNum(linked.returnSettled) + take);
           linked.debtClosed = invOutstanding(linked) <= 0;
-          linked._isDirty = true; linked._localTs = now;
-          allocs.push({ invoiceId: linked.id, amount: take });
+          linked._isDirty = true;
+          linked._localTs = now;
+          allocs.push({ invoiceId: linked.id, amount: take, source: 'return' });
         }
       } else {
-        // مرتجع قديم غير مرتبط بفاتورة: يوزّع أثره المحاسبي على أقدم الفواتير المفتوحة
         const unlinkedReturnDebt = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
-        allocs = allocatePaymentToInvoices(clientId, unlinkedReturnDebt);
+        allocs = allocatePaymentToInvoices(clientId, unlinkedReturnDebt, true, 'return');
       }
-      const before = JSON.stringify(r.allocations || []);
-      if (before !== JSON.stringify(allocs)) {
+      if (JSON.stringify(r.allocations || []) !== JSON.stringify(allocs)) {
         r.allocations = allocs;
         r._isDirty = true;
         r._localTs = now;
@@ -3785,49 +3921,88 @@ function recalculateAllClientAllocationsLocal() {
 function recalculateClientAllocationsLocalOnly(clientId) {
   if (!clientId || String(clientId) === 'c1') return;
   const same = (id) => String(id) === String(clientId);
+  const client = (state.clients || []).find(c => same(c.id));
+  if (client) {
+    client.openingDebtSettled = 0;
+    client.openingDebtPaymentSettled = 0;
+    client.openingDebtReturnSettled = 0;
+  }
   (state.invoices || []).forEach(inv => {
     if (!inv || !same(inv.clientId) || inv.isDeleted || inv.status !== 'active') return;
     inv.settled = 0;
+    inv.paymentSettled = 0;
+    inv.returnSettled = 0;
     inv.debtClosed = false;
   });
-  const allocLocal = (amt) => {
-    let left = roundMoney(amt);
-    (state.invoices || [])
-      .filter(i => i && !i.isDeleted && i.status === 'active' && same(i.clientId) && invOutstanding(i) > 0)
-      .sort((a, b) => (a.ts || 0) - (b.ts || 0))
-      .forEach(inv => {
-        if (left <= 0) return;
-        const take = Math.min(left, invOutstanding(inv));
-        inv.settled = roundMoney(toNum(inv.settled) + take);
-        inv.debtClosed = invOutstanding(inv) <= 0;
-        left = roundMoney(left - take);
-      });
-  };
-  (state.payments || []).filter(p => p && !p.isDeleted && same(p.clientId)).sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach(p => allocLocal(toNum(p.amount)));
-  (state.returns || []).filter(r => r && !r.isDeleted && same(r.clientId) && (r.refundType !== 'cash' || toNum(r.debtApplied) > 0)).sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach(r => {
-    const linked = r.invoiceId ? (state.invoices || []).find(i => i && String(i.id) === String(r.invoiceId) && !i.isDeleted && i.status === 'active' && same(i.clientId)) : null;
-    if (linked) {
-      const returnDebtAmount = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
-      const take = Math.min(returnDebtAmount, invOutstanding(linked));
-      if (take > 0) {
-        linked.settled = roundMoney(toNum(linked.settled) + take);
-        linked.debtClosed = invOutstanding(linked) <= 0;
-      }
-    } else {
-      allocLocal(r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
-    }
+  (state.directSales || []).forEach(sale => {
+    if (!sale || !same(sale.clientId) || sale.isDeleted) return;
+    sale.settled = 0;
+    sale.paymentSettled = 0;
+    sale.returnSettled = 0;
+    sale.debtClosed = false;
   });
+  (state.payments || [])
+    .filter(p => p && !p.isDeleted && same(p.clientId))
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0))
+    .forEach(p => { p.allocations = allocatePaymentToInvoices(clientId, toNum(p.amount), false); });
+  (state.returns || [])
+    .filter(r => r && !r.isDeleted && same(r.clientId) && (r.refundType !== 'cash' || toNum(r.debtApplied) > 0))
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0))
+    .forEach(r => {
+      let allocations = [];
+      const linked = r.invoiceId
+        ? (state.invoices || []).find(i => i && String(i.id) === String(r.invoiceId) && !i.isDeleted && i.status === 'active' && same(i.clientId))
+        : null;
+      if (linked) {
+        const amount = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
+        const take = Math.min(amount, invOutstanding(linked));
+        if (take > 0) {
+          linked.settled = roundMoney(toNum(linked.settled) + take);
+          linked.returnSettled = roundMoney(toNum(linked.returnSettled) + take);
+          linked.debtClosed = invOutstanding(linked) <= 0;
+          allocations.push({ invoiceId: linked.id, amount: take, source: 'return' });
+        }
+      } else {
+        allocations = allocatePaymentToInvoices(clientId, r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount), false, 'return');
+      }
+      r.allocations = allocations;
+    });
 }
 window.recalculateAllClientAllocationsLocal = recalculateAllClientAllocationsLocal;
 
 // sign = -1 للتراجع عن التوزيع، +1 لإعادته
 function shiftAllocations(allocs, sign) {
   (allocs || []).forEach(a => {
-    const inv = state.invoices.find(i => String(i.id) === String(a.invoiceId));
+    const amount = sign * toNum(a.amount);
+    if (a.openingDebt === true) {
+      const client = (state.clients || []).find(c => String(c.id) === String(a.clientId));
+      if (!client) return;
+      client.openingDebtSettled = Math.max(0, roundMoney(toNum(client.openingDebtSettled) + amount));
+      const sourceField = a.source === 'return' ? 'openingDebtReturnSettled' : 'openingDebtPaymentSettled';
+      client[sourceField] = Math.max(0, roundMoney(toNum(client[sourceField]) + amount));
+      client._isDirty = true;
+      client._localTs = Date.now();
+      return;
+    }
+    if (a.directSaleId != null || a.type === 'directSale') {
+      const sale = (state.directSales || []).find(s => String(s.id) === String(a.directSaleId));
+      if (!sale) return;
+      sale.settled = Math.max(0, roundMoney(toNum(sale.settled) + amount));
+      const sourceField = a.source === 'return' ? 'returnSettled' : 'paymentSettled';
+      sale[sourceField] = Math.max(0, roundMoney(toNum(sale[sourceField]) + amount));
+      sale.debtClosed = toNum(sale.remaining) > 0 && directSaleOutstanding(sale) <= 0;
+      sale._isDirty = true;
+      sale._localTs = Date.now();
+      return;
+    }
+    const inv = (state.invoices || []).find(i => String(i.id) === String(a.invoiceId));
     if (!inv) return;
-    inv.settled = Math.max(0, roundMoney(toNum(inv.settled) + sign * toNum(a.amount)));
+    inv.settled = Math.max(0, roundMoney(toNum(inv.settled) + amount));
+    const sourceField = a.source === 'return' ? 'returnSettled' : 'paymentSettled';
+    inv[sourceField] = Math.max(0, roundMoney(toNum(inv[sourceField]) + amount));
     inv.debtClosed = toNum(inv.remaining) > 0 && invOutstanding(inv) <= 0;
-    inv._isDirty = true; inv._localTs = Date.now();
+    inv._isDirty = true;
+    inv._localTs = Date.now();
   });
 }
 
@@ -3837,19 +4012,27 @@ async function recordDebtPayment() {
   const raw = toNum($('payDebtAmount').value);
   const amt = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
   if (!(amt > 0)) return warn('خطأ', 'أدخل مبلغاً صحيحاً');
-  const curDebt = getClientDebt(clientId);
+  const rawBalanceBefore = roundMoney(getClientRawBalance(clientId));
+  const curDebt = Math.max(0, rawBalanceBefore);
   if (curDebt <= 0) {
-    const r = await Swal.fire({ title: 'لا يوجد دين مسجل', text: `تسجيل ${fmtCur(amt)} كدفعة مقدمة لـ ${c.name}؟`, icon: 'info', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
+    const hasCredit = rawBalanceBefore < -0.009;
+    const r = await Swal.fire({
+      title: hasCredit ? 'لدى الزبون رصيد دائن' : 'لا يوجد دين مسجل',
+      text: hasCredit
+        ? `الرصيد الدائن الحالي ${fmtCur(Math.abs(rawBalanceBefore))}. هل تريد تسجيل ${fmtCur(amt)} كدفعة مقدمة إضافية؟`
+        : `تسجيل ${fmtCur(amt)} كدفعة مقدمة لـ ${c.name}؟`,
+      icon: 'info', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء'
+    });
     if (!r.isConfirmed) return;
   } else if (amt > curDebt) {
     const r = await Swal.fire({ title: 'المبلغ أكبر من الدين', text: `الدين ${fmtCur(curDebt)} والمدفوع ${fmtCur(amt)}. تسجيل الفائض كرصيد دائن؟`, icon: 'question', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
     if (!r.isConfirmed) return;
   }
-  // إغلاق أقدم الفواتير بقدر الدين الفعلي فقط (الفائض يبقى رصيداً دائناً)
+  // تسديد أقدم المستحقات (الرصيد الافتتاحي ثم البيع المباشر ثم الفواتير) والفائض يبقى رصيداً دائناً.
   const payMethod = $('payDebtMethod')?.value || 'نقدي';
-  const balAfter = roundMoney(Math.max(0, curDebt - amt));
+  const balAfter = getClientBalanceAfterPayment(rawBalanceBefore, amt);
   const allocs = allocatePaymentToInvoices(clientId, Math.min(amt, curDebt));
-  const p = { id: 'pay_' + Date.now(), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: curDebt, balanceAfter: balAfter, notes: amt > curDebt && curDebt > 0 ? 'تسديد + رصيد دائن' : (curDebt <= 0 ? 'دفعة مقدمة' : 'تسديد دفعة من الدين'), exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
+  const p = { id: 'pay_' + Date.now(), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: rawBalanceBefore, balanceAfter: balAfter, notes: amt > curDebt && curDebt > 0 ? 'تسديد + رصيد دائن' : (curDebt <= 0 ? 'دفعة مقدمة' : 'تسديد دفعة من الدين'), exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
   state.payments.push(p);
   if (c) { c._isDirty = true; c._localTs = Date.now(); }
   logAudit('تسديد دين', `${c.name} سدد ${fmtCur(amt)}`);
@@ -3864,7 +4047,7 @@ async function recordDebtPayment() {
     partyName: c ? c.name : '',
     partyPhone: c ? (c.phone || '') : '',
     method: p.method || 'نقدي',
-    prevBalance: curDebt,
+    prevBalance: rawBalanceBefore,
     paidAmount: amt,
     remBalance: balAfter,
     notes: p.notes || '',
@@ -4105,11 +4288,12 @@ function printClientStatementPDF() {
   if (!c) return;
   const same = (id) => String(id) === String(clientId);
   const invs = state.invoices.filter(i => !i.isDeleted && same(i.clientId) && i.status === 'active').sort((a,b) => (a.ts||0) - (b.ts||0));
+  const dSales = (state.directSales || []).filter(s => s && !s.isDeleted && same(s.clientId)).sort((a,b) => (a.ts||0) - (b.ts||0));
   const pays = state.payments.filter(p => !p.isDeleted && same(p.clientId)).sort((a,b) => (a.ts||0) - (b.ts||0));
   const rets = state.returns.filter(r => !r.isDeleted && same(r.clientId)).sort((a,b) => (a.ts||0) - (b.ts||0));
   const opening = toNum(c.openingDebt);
-  const salesSum = sumList(invs, i => i.total);
-  const paidSum = sumList(invs, i => i.paid) + sumList(pays, p => p.amount);
+  const salesSum = sumList(invs, i => i.total) + sumList(dSales, s => s.total);
+  const paidSum = sumList(invs, i => i.paid) + sumList(dSales, s => s.paid) + sumList(pays, p => p.amount);
   const retsSum = sumList(rets, r => r.amount != null ? r.amount : r.total);
   const bal = getClientRawBalance(clientId);
   const info = state.storeInfo || {};
@@ -4168,20 +4352,30 @@ function printClientStatementPDF() {
     </div>
 
     <div class="cards">
-      <div class="card"><small>إجمالي الفواتير</small><b>${fmtCur(salesSum)}</b></div>
+      <div class="card"><small>إجمالي المبيعات</small><b>${fmtCur(salesSum)}</b></div>
       <div class="card"><small>إجمالي المدفوعات</small><b style="color:#047857">${fmtCur(paidSum)}</b></div>
       <div class="card"><small>إجمالي المرتجعات</small><b style="color:#b45309">${fmtCur(retsSum)}</b></div>
       <div class="card bal"><small>${bal < 0 ? 'رصيد دائن للزبون' : 'الرصيد الحالي المستحق'}</small><b style="color:${bal > 0 ? '#be123c' : '#047857'}">${fmtCur(Math.abs(bal))}</b></div>
     </div>
 
+    ${opening !== 0 ? `<h3>الرصيد الافتتاحي</h3>
+    <table><thead><tr><th>الرصيد عند البداية</th><th>المسدد</th><th>المرتجعات/التسويات</th><th>المتبقي</th></tr></thead><tbody>
+      <tr><td>${fmtCur(opening)}</td><td>${fmtCur(c.openingDebtPaymentSettled)}</td><td>${fmtCur(c.openingDebtReturnSettled)}</td><td>${opening < 0 ? 'رصيد دائن ' + fmtCur(Math.abs(opening)) : fmtCur(Math.max(0, roundMoney(opening - toNum(c.openingDebtSettled))))}</td></tr>
+    </tbody></table>` : ''}
+
     <h3>الفواتير (${invs.length})</h3>
-    <table><thead><tr><th>التاريخ</th><th>رقم الفاتورة</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th></tr></thead><tbody>
-      ${invs.map(i => `<tr><td>${esc(i.date)}</td><td>${esc(i.id)}</td><td>${fmtCur(i.total)}</td><td>${fmtCur(i.paid)}</td><td style="font-weight:700;color:${invOutstanding(i)>0?'#be123c':'#047857'}">${fmtCur(invOutstanding(i))}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد فواتير</td></tr>'}
+    <table><thead><tr><th>التاريخ</th><th>رقم الفاتورة</th><th>الإجمالي</th><th>المدفوع</th><th>المرتجعات/التسويات</th><th>المتبقي</th></tr></thead><tbody>
+      ${invs.map(i => `<tr><td>${esc(i.date)}</td><td>${esc(i.id)}</td><td>${fmtCur(i.total)}</td><td>${fmtCur(invoicePaidTotal(i))}</td><td>${fmtCur(i.returnSettled)}</td><td style="font-weight:700;color:${invOutstanding(i)>0?'#be123c':'#047857'}">${fmtCur(invOutstanding(i))}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#64748b">لا توجد فواتير</td></tr>'}
     </tbody></table>
+
+    ${dSales.length ? `<h3>المبيعات المباشرة (${dSales.length})</h3>
+    <table><thead><tr><th>التاريخ</th><th>البيان</th><th>الإجمالي</th><th>إجمالي المدفوع</th><th>المرتجعات/التسويات</th><th>المتبقي</th></tr></thead><tbody>
+      ${dSales.map(s => `<tr><td>${esc(s.date || '')}</td><td>${esc(s.name || 'بيع مباشر')}</td><td>${fmtCur(s.total)}</td><td>${fmtCur(directSalePaidTotal(s))}</td><td>${fmtCur(s.returnSettled)}</td><td>${fmtCur(directSaleOutstanding(s))}</td></tr>`).join('')}
+    </tbody></table>` : ''}
 
     <h3>الدفعات المسجلة (${pays.length})</h3>
     <table><thead><tr><th>التاريخ</th><th>المبلغ</th><th>طريقة الدفع</th><th>الرصيد بعد الدفعة</th><th>ملاحظات</th></tr></thead><tbody>
-      ${pays.map(p => `<tr><td>${esc(p.date)}</td><td style="font-weight:700;color:#047857">${fmtCur(p.amount)}</td><td>${esc(p.method || 'نقدي')}</td><td>${p.balanceAfter != null ? fmtCur(p.balanceAfter) : '—'}</td><td>${esc(p.notes || '')}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد دفعات</td></tr>'}
+      ${pays.map(p => `<tr><td>${esc(p.date)}</td><td style="font-weight:700;color:#047857">${fmtCur(p.amount)}</td><td>${esc(p.method || 'نقدي')}</td><td>${p.balanceAfter != null ? (toNum(p.balanceAfter) < 0 ? 'رصيد دائن ' + fmtCur(Math.abs(toNum(p.balanceAfter))) : fmtCur(p.balanceAfter)) : '—'}</td><td>${esc(p.notes || '')}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد دفعات</td></tr>'}
     </tbody></table>
 
     ${rets.length ? `<h3>المرتجعات (${rets.length})</h3>
@@ -5076,7 +5270,17 @@ function showPaymentReceiptModal(data) {
   if ($('prPartyLabel')) $('prPartyLabel').textContent = isCompany ? 'اسم الشركة:' : 'اسم الزبون:';
   if ($('prPartyName')) $('prPartyName').textContent = data.partyName || '-';
   if ($('prMethod')) $('prMethod').textContent = data.method || 'نقدي';
-  if ($('prPrevBalance')) $('prPrevBalance').textContent = fmtSypVal(data.prevBalance || 0);
+  if ($('prPrevBalance')) {
+    const previous = toNum(data.prevBalance);
+    if (!isCompany && previous < 0) {
+      if ($('prPrevBalance').previousElementSibling) $('prPrevBalance').previousElementSibling.textContent = 'رصيد دائن سابق:';
+      $('prPrevBalance').textContent = fmtSypVal(Math.abs(previous));
+      $('prPrevBalance').style.color = '#047857';
+    } else {
+      $('prPrevBalance').textContent = fmtSypVal(previous);
+      $('prPrevBalance').style.color = '';
+    }
+  }
   if ($('prPaidAmount')) $('prPaidAmount').textContent = fmtSypVal(data.paidAmount || 0);
   if ($('prRemBalance')) {
     const rb = toNum(data.remBalance);
@@ -5117,7 +5321,7 @@ function reprintClientPaymentReceipt(payId) {
   const p = (state.payments || []).find(x => String(x.id) === String(payId) && !x.isDeleted);
   if (!p) return warn('تنبيه', 'لم يتم العثور على الدفعة');
   const c = (state.clients || []).find(x => String(x.id) === String(p.clientId));
-  const rem = p.balanceAfter != null ? toNum(p.balanceAfter) : getClientDebt(p.clientId);
+  const rem = p.balanceAfter != null ? toNum(p.balanceAfter) : getClientRawBalance(p.clientId);
   const prev = p.balanceBefore != null ? toNum(p.balanceBefore) : roundMoney(rem + toNum(p.amount));
   showPaymentReceiptModal({
     kind: 'client',
@@ -6201,17 +6405,87 @@ function renderReports() {
 // ==================== تقرير المطابقة الأسبوعي والنسخ الاحتياطي ====================
 function computeWeeklyReconciliation() {
   const clients = (state.clients || []).filter(c => c && c.id !== 'c1' && !c.isDeleted);
-  const sumOpening = sumList(clients, c => toNum(c.openingDebt));
   const clientIds = new Set(clients.map(c => String(c.id)));
-  const sumCreditInvoices = sumList((state.invoices || []).filter(i => !i.isDeleted && i.status === 'active' && clientIds.has(String(i.clientId))), i => toNum(i.remaining));
-  const sumDirectSales = sumList((state.directSales || []).filter(s => s && !s.isDeleted && clientIds.has(String(s.clientId))), s => toNum(s.remaining));
-  const sumPayments = sumList((state.payments || []).filter(p => !p.isDeleted && clientIds.has(String(p.clientId))), p => toNum(p.amount));
-  const sumNonCashReturns = sumList((state.returns || []).filter(r => !r.isDeleted && clientIds.has(String(r.clientId))), r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
-  const expectedTotal = roundMoney(sumOpening + sumCreditInvoices + sumDirectSales - sumPayments - sumNonCashReturns);
+  const sumOpening = sumList(clients, c => toNum(c.openingDebt));
+  const activeInvoices = (state.invoices || []).filter(i => i && !i.isDeleted && i.status === 'active' && clientIds.has(String(i.clientId)));
+  const activeDirectSales = (state.directSales || []).filter(s => s && !s.isDeleted && clientIds.has(String(s.clientId)));
+  const activePayments = (state.payments || []).filter(p => p && !p.isDeleted && clientIds.has(String(p.clientId)));
+  const activeReturns = (state.returns || []).filter(r => r && !r.isDeleted && clientIds.has(String(r.clientId)));
+  const sumCreditInvoices = sumList(activeInvoices, i => toNum(i.remaining));
+  const sumDirectSales = sumList(activeDirectSales, s => toNum(s.remaining));
+  const sumPayments = sumList(activePayments, p => toNum(p.amount));
+  const sumReturnDebtAdjustments = sumList(activeReturns, r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
+  const expectedTotal = roundMoney(sumOpening + sumCreditInvoices + sumDirectSales - sumPayments - sumReturnDebtAdjustments);
   const actualSumBalances = roundMoney(sumList(clients, c => getClientRawBalance(c.id)));
   const diff = roundMoney(actualSumBalances - expectedTotal);
-  const balanced = Math.abs(diff) < 0.01;
-  return { sumOpening, sumCreditSales: roundMoney(sumCreditInvoices + sumDirectSales), sumPayments, sumNonCashReturns, expectedTotal, actualSumBalances, diff, balanced };
+
+  // فحص مستقل لسلامة بيانات التوزيع المخزنة، وليس مجرد إعادة حساب الرصيد بالمعادلة نفسها.
+  const allocatedPayments = new Map();
+  const allocatedReturns = new Map();
+  let missingAllocationRecords = 0;
+  const addAllocation = (map, key, amount) => {
+    if (!key) return;
+    map.set(key, roundMoney((map.get(key) || 0) + toNum(amount)));
+  };
+  const collectAllocations = (records, targetMap, shouldCountMissing) => {
+    records.forEach(record => {
+      if (!Array.isArray(record.allocations)) {
+        if (shouldCountMissing) missingAllocationRecords++;
+        return;
+      }
+      record.allocations.forEach(a => {
+        if (!a) return;
+        if (a.openingDebt === true) addAllocation(targetMap, 'openingDebt:' + String(a.clientId), a.amount);
+        else if (a.invoiceId != null) addAllocation(targetMap, 'invoice:' + String(a.invoiceId), a.amount);
+        else if (a.directSaleId != null) addAllocation(targetMap, 'directSale:' + String(a.directSaleId), a.amount);
+      });
+    });
+  };
+  collectAllocations(activePayments, allocatedPayments, true);
+  collectAllocations(
+    activeReturns.filter(r => r.refundType !== 'cash' || toNum(r.debtApplied) > 0),
+    allocatedReturns,
+    true
+  );
+
+  let allocationMismatchCount = 0;
+  const checkAllocation = (key, record) => {
+    const paid = allocatedPayments.get(key) || 0;
+    const returned = allocatedReturns.get(key) || 0;
+    const total = roundMoney(paid + returned);
+    if (
+      Math.abs(roundMoney(toNum(record.settled) - total)) >= 0.01 ||
+      Math.abs(roundMoney(toNum(record.paymentSettled) - paid)) >= 0.01 ||
+      Math.abs(roundMoney(toNum(record.returnSettled) - returned)) >= 0.01
+    ) allocationMismatchCount++;
+  };
+  activeInvoices.forEach(inv => checkAllocation('invoice:' + String(inv.id), inv));
+  activeDirectSales.forEach(sale => checkAllocation('directSale:' + String(sale.id), sale));
+  clients.forEach(client => {
+    const key = 'openingDebt:' + String(client.id);
+    const paid = allocatedPayments.get(key) || 0;
+    const returned = allocatedReturns.get(key) || 0;
+    const total = roundMoney(paid + returned);
+    if (
+      Math.abs(roundMoney(toNum(client.openingDebtSettled) - total)) >= 0.01 ||
+      Math.abs(roundMoney(toNum(client.openingDebtPaymentSettled) - paid)) >= 0.01 ||
+      Math.abs(roundMoney(toNum(client.openingDebtReturnSettled) - returned)) >= 0.01
+    ) allocationMismatchCount++;
+  });
+
+  const balanced = Math.abs(diff) < 0.01 && missingAllocationRecords === 0 && allocationMismatchCount === 0;
+  return {
+    sumOpening,
+    sumCreditSales: roundMoney(sumCreditInvoices + sumDirectSales),
+    sumPayments,
+    sumReturnDebtAdjustments,
+    expectedTotal,
+    actualSumBalances,
+    diff,
+    allocationMismatchCount,
+    missingAllocationRecords,
+    balanced
+  };
 }
 window.computeWeeklyReconciliation = computeWeeklyReconciliation;
 
@@ -6223,14 +6497,18 @@ function renderWeeklyReconciliationReport() {
     <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
       <h3 class="text-sm font-bold text-ashour"><i class="fa-solid fa-scale-balanced ${rec.balanced ? 'text-emerald-600' : 'text-rose-600'}"></i> تقرير المطابقة الأسبوعي لحسابات الزبائن</h3>
       <span class="text-xs font-extrabold px-2.5 py-1 rounded-lg border ${rec.balanced ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-rose-50 border-rose-300 text-rose-700'}">
-        ${rec.balanced ? 'مطابق تماماً ✓ (فرق: 0)' : `⚠️ يوجد فرق مالي: ${fmtCur(rec.diff)}`}
+        ${rec.missingAllocationRecords > 0
+          ? `⚠️ تعذر فحص توزيع ${rec.missingAllocationRecords} حركة قديمة`
+          : rec.allocationMismatchCount > 0
+            ? `⚠️ اختلاف في توزيع ${rec.allocationMismatchCount} سجل`
+            : (Math.abs(rec.diff) >= 0.01 ? `⚠️ يوجد فرق مالي: ${fmtCur(rec.diff)}` : 'مطابق حسابياً وتوزيعاً ✓')}
       </span>
     </div>
     <div class="grid grid-cols-2 md:grid-cols-6 gap-2 text-center text-xs font-bold num-tabular">
       <div class="bg-slate-50 border rounded-xl p-2"><span class="block text-slate-500">الافتتاحي</span><span>${fmtCur(rec.sumOpening)}</span></div>
       <div class="bg-rose-50 border border-rose-200 rounded-xl p-2"><span class="block text-rose-700">+ المبيعات الآجلة</span><span>${fmtCur(rec.sumCreditSales)}</span></div>
       <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2"><span class="block text-emerald-700">− القبض</span><span>${fmtCur(rec.sumPayments)}</span></div>
-      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><span class="block text-amber-700">− المرتجعات (غير الكاش)</span><span>${fmtCur(rec.sumNonCashReturns)}</span></div>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><span class="block text-amber-700">− خصم الدين من المرتجعات</span><span>${fmtCur(rec.sumReturnDebtAdjustments)}</span></div>
       <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2"><span class="block text-indigo-700">= المتوقع</span><span>${fmtCur(rec.expectedTotal)}</span></div>
       <div class="bg-slate-100 border rounded-xl p-2"><span class="block text-slate-700">مجموع أرصدة الزبائن</span><span>${fmtCur(rec.actualSumBalances)}</span></div>
     </div>`;
@@ -6278,37 +6556,57 @@ function computeDebtAging() {
   (state.clients || []).filter(c => c && c.id !== 'c1' && !c.isDeleted).forEach(c => {
     const rawBal = getClientRawBalance(c.id);
     if (!(rawBal > 0)) return;
+
+    const receivables = [];
+    const openingOutstanding = Math.max(0, roundMoney(toNum(c.openingDebt) - toNum(c.openingDebtSettled)));
+    if (openingOutstanding > 0) {
+      const parsedOpeningTs = Number(c.openingDebtTs) || (c.openingDebtDate ? new Date(c.openingDebtDate).getTime() : 0);
+      receivables.push({ amount: openingOutstanding, ts: Number.isFinite(parsedOpeningTs) && parsedOpeningTs > 0 ? parsedOpeningTs : null });
+    }
+
+    (state.invoices || []).filter(i =>
+      i && !i.isDeleted && i.status === 'active' &&
+      String(i.clientId) === String(c.id) && invOutstanding(i) > 0
+    ).forEach(inv => {
+      const ts = Number(inv.ts);
+      receivables.push({ amount: invOutstanding(inv), ts: Number.isFinite(ts) && ts > 0 ? ts : null });
+    });
+
+    (state.directSales || []).filter(s =>
+      s && !s.isDeleted && String(s.clientId) === String(c.id) && directSaleOutstanding(s) > 0
+    ).forEach(sale => {
+      const ts = Number(sale.ts);
+      receivables.push({ amount: directSaleOutstanding(sale), ts: Number.isFinite(ts) && ts > 0 ? ts : null });
+    });
+
+    // السجلات بلا تاريخ تُخصّص أولاً إلى خانة غير مصنّف، ثم تُرتّب السجلات المؤرخة من الأقدم.
+    receivables.sort((a, b) => {
+      if (a.ts == null && b.ts == null) return 0;
+      if (a.ts == null) return -1;
+      if (b.ts == null) return 1;
+      return a.ts - b.ts;
+    });
+
     let rem = rawBal;
     let c30 = 0, c60 = 0, c90 = 0, c90p = 0, cUnclass = 0, maxAge = 0;
-    const invs = (state.invoices || [])
-      .filter(i => !i.isDeleted && i.status === 'active' && String(i.clientId) === String(c.id) && invOutstanding(i) > 0)
-      .sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    invs.forEach(inv => {
+    receivables.forEach(item => {
       if (rem <= 0) return;
-      const take = Math.min(rem, invOutstanding(inv));
-      const days = Math.max(0, Math.floor((now - (inv.ts || now)) / 86400000));
-      if (days > maxAge) maxAge = days;
-      if (days <= 30) c30 += take;
-      else if (days <= 60) c60 += take;
-      else if (days <= 90) c90 += take;
-      else c90p += take;
+      const take = Math.min(rem, item.amount);
+      if (!(take > 0)) return;
+      if (item.ts == null) {
+        cUnclass = roundMoney(cUnclass + take);
+      } else {
+        const days = Math.max(0, Math.floor((now - item.ts) / 86400000));
+        if (days > maxAge) maxAge = days;
+        if (days <= 30) c30 = roundMoney(c30 + take);
+        else if (days <= 60) c60 = roundMoney(c60 + take);
+        else if (days <= 90) c90 = roundMoney(c90 + take);
+        else c90p = roundMoney(c90p + take);
+      }
       rem = roundMoney(rem - take);
     });
-    // الرصيد الافتتاحي يُصنّف بتاريخه إن وُجد، وما تبقى بدون ربط يذهب لخانة "غير مصنّف" لا +90
-    if (rem > 0 && toNum(c.openingDebt) > 0 && (c.openingDebtDate || c.openingDebtTs)) {
-      const odTs = Number(c.openingDebtTs) || new Date(c.openingDebtDate).getTime();
-      if (Number.isFinite(odTs) && odTs > 0) {
-        const odTake = Math.min(rem, toNum(c.openingDebt));
-        const odDays = Math.max(0, Math.floor((now - odTs) / 86400000));
-        if (odDays > maxAge) maxAge = odDays;
-        if (odDays <= 30) c30 += odTake;
-        else if (odDays <= 60) c60 += odTake;
-        else if (odDays <= 90) c90 += odTake;
-        else c90p += odTake;
-        rem = roundMoney(rem - odTake);
-      }
-    }
-    if (rem > 0) cUnclass += rem;
+    if (rem > 0) cUnclass = roundMoney(cUnclass + rem);
+
     buckets.d30 = roundMoney(buckets.d30 + c30);
     buckets.d60 = roundMoney(buckets.d60 + c60);
     buckets.d90 = roundMoney(buckets.d90 + c90);
@@ -6339,7 +6637,7 @@ function renderDebtAgingReport() {
       <div class="bg-rose-50 border border-rose-200 rounded-xl p-2"><span class="block text-rose-700">+90 يوم</span><span class="text-sm text-rose-900">${fmtCur(ag.d90p)}</span></div>
       <div class="bg-slate-100 border border-slate-300 rounded-xl p-2"><span class="block text-slate-700">غير مصنّف</span><span class="text-sm text-slate-900">${fmtCur(ag.unclassified)}</span></div>
     </div>
-    ${ag.clients.length ? `<div class="overflow-x-auto max-h-64 overflow-y-auto border border-slate-200 rounded-xl"><table class="w-full text-right text-xs"><thead class="bg-slate-100 text-slate-700 font-bold"><tr><th class="p-2">الزبون</th><th class="p-2">إجمالي الدين</th><th class="p-2">المتأخر (+30 يوم)</th><th class="p-2">أقدم فاتورة</th></tr></thead><tbody class="divide-y divide-slate-100">${ag.clients.slice(0, 20).map(cl => `<tr class="hover:bg-slate-50 cursor-pointer" onclick="openClientLedger('${esc(cl.id)}')"><td class="p-2 font-bold text-ashour underline">${esc(cl.name)}</td><td class="p-2 font-bold">${fmtCur(cl.total)}</td><td class="p-2 font-bold ${cl.overdue > 0 ? 'text-rose-600' : 'text-slate-400'}">${fmtCur(cl.overdue)}</td><td class="p-2 text-slate-500">${cl.maxAge} يوم</td></tr>`).join('')}</tbody></table></div>` : `<div class="text-center text-xs text-slate-400 py-2">لا توجد ديون مفتوحة حالياً</div>`}`;
+    ${ag.clients.length ? `<div class="overflow-x-auto max-h-64 overflow-y-auto border border-slate-200 rounded-xl"><table class="w-full text-right text-xs"><thead class="bg-slate-100 text-slate-700 font-bold"><tr><th class="p-2">الزبون</th><th class="p-2">إجمالي الدين</th><th class="p-2">المتأخر (+30 يوم)</th><th class="p-2">أقدم مستحق مؤرخ</th></tr></thead><tbody class="divide-y divide-slate-100">${ag.clients.slice(0, 20).map(cl => `<tr class="hover:bg-slate-50 cursor-pointer" onclick="openClientLedger('${esc(cl.id)}')"><td class="p-2 font-bold text-ashour underline">${esc(cl.name)}</td><td class="p-2 font-bold">${fmtCur(cl.total)}</td><td class="p-2 font-bold ${cl.overdue > 0 ? 'text-rose-600' : 'text-slate-400'}">${fmtCur(cl.overdue)}</td><td class="p-2 text-slate-500">${cl.maxAge} يوم</td></tr>`).join('')}</tbody></table></div>` : `<div class="text-center text-xs text-slate-400 py-2">لا توجد ديون مفتوحة حالياً</div>`}`;
 }
 
 // 3.10 تنبيهات الديون المتأخرة عند فتح التطبيق
@@ -6372,16 +6670,26 @@ window.addEventListener('DOMContentLoaded', () => { setTimeout(checkOverdueDebts
 function exportReportCSV() {
   const f = $('repFrom')?.value ? new Date($('repFrom').value + 'T00:00:00').getTime() : 0;
   const t = $('repTo')?.value ? new Date($('repTo').value + 'T23:59:59').getTime() : Infinity;
-  const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
+  const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts || 0) >= f && (i.ts || 0) <= t);
+  const dSales = (state.directSales || []).filter(s => s && !s.isDeleted && (s.ts || 0) >= f && (s.ts || 0) <= t);
   const escapeCSV = (v) => {
     if (v === null || v === undefined) return '';
     let s = String(v);
     if (/[",\r\n;]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
     return s;
   };
-  let csv = '\uFEFFid,date,client,total,paid,remaining,profit\n';
+  let csv = '\uFEFFtype,id,date,client,total,paid,returns,remaining,profit\n';
   invs.forEach(i => {
-    csv += [escapeCSV(i.id), escapeCSV(i.date), escapeCSV(i.clientName), toNum(i.total), toNum(i.paid), toNum(i.remaining), toNum(i.profit)].join(',') + '\n';
+    csv += [
+      escapeCSV('فاتورة'), escapeCSV(i.id), escapeCSV(i.date), escapeCSV(i.clientName),
+      toNum(i.total), invoicePaidTotal(i), toNum(i.returnSettled), invOutstanding(i), toNum(i.profit)
+    ].join(',') + '\n';
+  });
+  dSales.forEach(s => {
+    csv += [
+      escapeCSV('بيع مباشر'), escapeCSV(s.id), escapeCSV(s.date), escapeCSV(s.clientName),
+      toNum(s.total), directSalePaidTotal(s), toNum(s.returnSettled), directSaleOutstanding(s), toNum(s.profit)
+    ].join(',') + '\n';
   });
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `sales_report_${dayKey(Date.now())}.csv`; a.click();
