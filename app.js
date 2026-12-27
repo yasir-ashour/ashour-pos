@@ -179,7 +179,7 @@ let tempPurchaseItems = [];
 
 function defaultState() {
   return {
-    pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0, pinChangedByUser: false,
+    pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0, pinChangedByUser: false, pendingArchiveOps: [], pendingInvoiceEditRestores: [],
     settings: { role: 'admin' },
     storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
     displayCurrency: 'SYP', exchangeRate: 15000, printerWidth: 80, darkMode: false,
@@ -301,9 +301,11 @@ async function loadFromStorage() {
   if (typeof state.storeInfo.taxNumber === 'undefined') state.storeInfo.taxNumber = '';
   if (typeof state.storeInfo.branchNumber === 'undefined') state.storeInfo.branchNumber = '';
   if (typeof state.storeInfo.showTaxInInvoice === 'undefined') state.storeInfo.showTaxInInvoice = false;
-  if (!state.pinSalt) state.pinSalt = generateSalt();
-  if (!state.pinHash) { state.pinHash = await hashPin('1234', state.pinSalt); state.pinLength = 4; }
+  // لا نعيد إنشاء الرمز الافتراضي 1234. يعيّن المالك رمزاً جديداً عبر الخادم.
+  if (!state.pinChangedByUser) { state.pinHash = null; state.pinSalt = null; state.pinAttempts = 0; state.pinLockUntil = 0; }
+  if (!Array.isArray(state.pendingArchiveOps)) state.pendingArchiveOps = [];
   if (!state.pinLength) state.pinLength = 4;
+  if (!state.pinHash && $('pinOverlay')) $('pinOverlay').classList.add('hidden');
   if (result && result.readFailed) {
     Swal.fire({ icon: 'error', title: 'تعذرت قراءة البيانات', text: 'تم إيقاف الحفظ لحماية بياناتك. أعد تحميل الصفحة، وإذا تكرر ذلك استعد نسخة احتياطية.', confirmButtonColor: '#d33' });
   } else {
@@ -331,12 +333,10 @@ function generateSalt() {
   catch (_) { return 'salt_' + Date.now() + '_' + Math.random().toString(36).slice(2); }
 }
 async function applyCloudPinReset() {
-  state.pinSalt = generateSalt();
-  state.pinHash = await hashPin('1234', state.pinSalt);
-  state.pinLength = 4;
-  state.pinChangedByUser = false;
-  state.pinAttempts = 0;
-  state.pinLockUntil = 0;
+  // لا نعيد الرمز المعروف 1234 بعد إعادة الضبط.
+  state.pinSalt = null; state.pinHash = null; state.pinLength = 4;
+  state.pinChangedByUser = false; state.pinAttempts = 0; state.pinLockUntil = 0;
+  if ($('pinOverlay')) $('pinOverlay').classList.add('hidden');
 }
 window.applyCloudPinReset = applyCloudPinReset;
 async function hashPin(pin, salt) {
@@ -419,11 +419,12 @@ async function submitPin() {
 }
 window.submitPin = submitPin;
 
-function lockApp() { $('pinOverlay').classList.remove('hidden'); clearPin(); $('pinError').classList.add('hidden'); }
+function lockApp() { if (!state.pinHash || !state.pinChangedByUser) return; $('pinOverlay').classList.remove('hidden'); clearPin(); $('pinError').classList.add('hidden'); }
 window.lockApp = lockApp;
 
 let autoLockTimer = null, lastActivity = 0;
 function resetAutoLock() {
+  if (!state.pinHash || !state.pinChangedByUser) { clearTimeout(autoLockTimer); return; }
   const now = Date.now();
   if (now - lastActivity < 1500) return;
   lastActivity = now;
@@ -1355,9 +1356,11 @@ function verifyCartItem() {
 }
 window.verifyCartItem = verifyCartItem;
 
-function setPaidExact() { $('posPaidAmount').value = ''; updatePaymentSummaryPreview(); }
-function setCreditMode() { $('posPaidAmount').value = 0; updatePaymentSummaryPreview(); }
+let selectedPosPaymentMode = 'cash';
+function setPaidExact() { selectedPosPaymentMode = 'cash'; const input = $('posPaidAmount'); input.value = ''; input.placeholder = 'المبلغ المدفوع'; updatePaymentSummaryPreview(); }
+function setCreditMode() { selectedPosPaymentMode = 'credit'; const input = $('posPaidAmount'); input.value = 0; input.placeholder = 'المبلغ المدفوع'; updatePaymentSummaryPreview(); }
 function setPartialMode() {
+  selectedPosPaymentMode = 'partial';
   const input = $('posPaidAmount');
   if (!input) return;
   input.value = '0';
@@ -1590,8 +1593,29 @@ setInterval(() => {
 }, 15000);
 
 function updatePaymentSummaryPreview() {
-  const { total } = cartTotals();
-  const paid = parseEnteredSyp($('posPaidAmount').value, total);
+  const totals = cartTotals();
+  const total = toNum(totals.total);
+  const discount = toNum(totals.discount);
+  const paid = parseEnteredSyp($('posPaidAmount')?.value, total);
+  const paidRecorded = roundMoney(Math.min(paid, total));
+  const remaining = Math.max(0, roundMoney(total - paidRecorded));
+  const summaryValues = { posSummaryTotal: total, posSummaryDiscount: discount, posSummaryPaid: paid, posSummaryRemaining: remaining };
+  Object.entries(summaryValues).forEach(([id, value]) => { const el = $(id); if (el) el.textContent = fmtCur(value); });
+  if (paid >= total && total > 0) selectedPosPaymentMode = 'cash';
+  else if (paid > 0) selectedPosPaymentMode = 'partial';
+  else if (selectedPosPaymentMode !== 'partial') selectedPosPaymentMode = 'credit';
+  const mode = selectedPosPaymentMode;
+  const modeButtons = {
+    cash: ['posPayCashBtn', 'bg-emerald-700 text-white ring-2 ring-emerald-300', 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'],
+    partial: ['posPayPartialBtn', 'bg-amber-700 text-white ring-2 ring-amber-300', 'bg-amber-50 text-amber-800 hover:bg-amber-100'],
+    credit: ['posPayCreditBtn', 'bg-rose-700 text-white ring-2 ring-rose-300', 'bg-rose-50 text-rose-800 hover:bg-rose-100']
+  };
+  Object.entries(modeButtons).forEach(([key, cfg]) => {
+    const btn = $(cfg[0]); if (!btn) return;
+    const base = 'flex-1 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1';
+    btn.className = base + ' ' + (mode === key ? cfg[1] : cfg[2]);
+    btn.setAttribute('aria-pressed', mode === key ? 'true' : 'false');
+  });
   const labelEl = $('posBalanceLabel'), valEl = $('posBalanceValue');
   if (!labelEl || !valEl) return;
   if (paid > total) {
@@ -1615,9 +1639,8 @@ function updatePaymentSummaryPreview() {
       valEl.className = 'text-emerald-700 font-bold';
     }
   } else {
-    const rem = roundMoney(total - paid);
-    labelEl.textContent = 'المتبقي (دين):'; valEl.textContent = fmtCur(rem);
-    valEl.className = rem > 0 ? 'text-rose-600 font-bold' : 'text-slate-700 font-bold';
+    labelEl.textContent = 'المتبقي (دين):'; valEl.textContent = fmtCur(remaining);
+    valEl.className = remaining > 0 ? 'text-rose-600 font-bold' : 'text-slate-700 font-bold';
   }
 }
 window.updatePaymentSummaryPreview = updatePaymentSummaryPreview;
@@ -1680,20 +1703,9 @@ async function _checkoutPOSInner(shouldPrint = true) {
       return warn('الطلب لم يعد متاحاً', 'الطلب حُذف أو حُوّل بالفعل. لم نحفظ فاتورة جديدة لتجنب البيع المكرر.', 'error');
     }
   }
+  // نوع التسعيرة ظاهر على الشاشة ويُحفظ في الفاتورة دون نافذة تأكيد متكررة.
   const priceModeBadge = document.getElementById('posPriceTypeBadge');
   const currentPriceMode = priceModeBadge ? priceModeBadge.textContent.trim() : 'تجزئة';
-  const confirmMode = await Swal.fire({
-    title: 'تأكيد نوع التسعيرة',
-    html: `أنت تقوم بحفظ الفاتورة بناءً على تسعيرة: <br><b class="text-2xl text-indigo-600 mt-2 block">${esc(currentPriceMode)}</b><br><span class="text-xs text-slate-500">إذا كانت التسعيرة خاطئة، اضغط إلغاء وبدّل التسعيرة أولاً.</span>`,
-    icon: 'question',
-    showCancelButton: true,
-    confirmButtonText: 'نعم، التسعيرة صحيحة (متابعة)',
-    cancelButtonText: 'إلغاء (تعديل التسعيرة)',
-    confirmButtonColor: '#0F5C4E',
-    cancelButtonColor: '#d33',
-    reverseButtons: true
-  });
-  if (!confirmMode.isConfirmed) return;
   const client = getSelectedPosClient();
   const { subtotal, total, discount, cost, priceDiscount, manualDiscount } = cartTotals();
 
@@ -1768,14 +1780,47 @@ async function _checkoutPOSInner(shouldPrint = true) {
     const priceModeLabel = getActivePriceType() === 'wholesale' ? 'جملة' : 'تجزئة';
     const invId = nextInvoiceNumber();
 
-    // أرشفة الفاتورة الأصلية قبل حساب رصيد الزبون حتى لا تُحسب مرتين
+    // لا نسمح بتعديل فاتورة قائمة قبل اعتماد أرشفة نسختها السابقة على الخادم.
     if (oldInv) {
+      if (!navigator.onLine) { warn('الاتصال مطلوب', 'تعديل الفاتورة يتطلب اتصالاً لاعتماد أرشفة النسخة السابقة بأمان. لم يتم حفظ أي تغيير.'); return; }
+      const archiveResult = await requestSecureArchive('invoices', oldInv.id, {
+        action: 'replace', replacementId: invId,
+        auditType: 'تعديل فاتورة', auditDetails: `${oldInv.id} ← ${invId}`
+      });
+      if (!archiveResult || !archiveResult.ok) return;
       oldInv.isDeleted = true; oldInv.deletedAt = Date.now(); oldInv.replacedBy = invId;
       oldInv._localTs = Date.now(); oldInv._isDirty = true;
       archivedOld = true;
     }
 
     const balanceSnapshotBefore = getClientRawBalance(client.id || 'c1');
+    const cashEditTs = Date.now();
+    let cashBaselineInvoice = oldInv;
+    const cashBaselineSeen = new Set();
+    while (cashBaselineInvoice && cashBaselineInvoice.editedFrom && !cashBaselineSeen.has(String(cashBaselineInvoice.id))) {
+      cashBaselineSeen.add(String(cashBaselineInvoice.id));
+      const parentInvoice = state.invoices.find(x => String(x.id) === String(cashBaselineInvoice.editedFrom));
+      if (!parentInvoice) break;
+      cashBaselineInvoice = parentInvoice;
+    }
+    const cashPaidAtOriginal = oldInv
+      ? roundMoney(oldInv.cashPaidAtOriginal != null ? toNum(oldInv.cashPaidAtOriginal) : (cashBaselineInvoice && cashBaselineInvoice.cashPaidAtOriginal != null ? toNum(cashBaselineInvoice.cashPaidAtOriginal) : toNum(cashBaselineInvoice ? cashBaselineInvoice.paid : oldInv.paid)))
+      : paidRecorded;
+    const cashAdjustments = oldInv && Array.isArray(oldInv.cashAdjustments)
+      ? oldInv.cashAdjustments.slice()
+      : [];
+    const cashAdjustmentDelta = oldInv ? roundMoney(paidRecorded - toNum(oldInv.paid)) : 0;
+    if (oldInv && Math.abs(cashAdjustmentDelta) >= 0.01) {
+      cashAdjustments.push({
+        id: 'cash_adj_' + invId + '_' + cashEditTs,
+        ts: cashEditTs,
+        date: nowStr(),
+        amount: cashAdjustmentDelta,
+        sourceInvoiceId: String(oldInv.id),
+        reason: 'invoice_edit'
+      });
+      logAudit('تسوية نقدية لتعديل فاتورة', oldInv.id + ' ← ' + invId + ': ' + (cashAdjustmentDelta > 0 ? '+' : '') + fmtCur(cashAdjustmentDelta));
+    }
     const inv = {
       id: invId, ts: Date.now(), date: nowStr(),
       clientId: String(client.id), clientName: client.name, priceMode: priceModeLabel, paymentType,
@@ -1785,8 +1830,11 @@ async function _checkoutPOSInner(shouldPrint = true) {
       debtClosed: remaining <= 0,
       profit: roundMoney(total - cost), status: 'active',
       exchangeRate: getRate(), exchangeRateUsd: sypToUsd(total),
+      priceMode: currentPriceMode,
       clientBalanceSnapshot: balanceSnapshotBefore,
       originalCashTs: oldInv ? (oldInv.originalCashTs || oldInv.ts || Date.now()) : Date.now(),
+      cashPaidAtOriginal,
+      cashAdjustments,
       isAdjustment: !!oldInv,
       _isDirty: true,
       _localTs: Date.now(),
@@ -1803,11 +1851,14 @@ async function _checkoutPOSInner(shouldPrint = true) {
     }
     let excessPayment = null;
     if (debtPayFromExcess > 0) {
+      const excessPaymentUid = window.crypto && typeof window.crypto.randomUUID === 'function'
+        ? window.crypto.randomUUID()
+        : Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12);
       const balBeforePay = getClientDebt(client.id);
       const balAfterPay = roundMoney(Math.max(0, balBeforePay - debtPayFromExcess));
       const allocs = allocatePaymentToInvoices(client.id, debtPayFromExcess);
       excessPayment = {
-        id: 'pay_' + Date.now() + '_ex',
+        id: 'pay_' + invId + '_ex_' + excessPaymentUid,
         ts: Date.now() + 1,
         date: nowStr(),
         clientId: String(client.id),
@@ -1850,18 +1901,40 @@ async function _checkoutPOSInner(shouldPrint = true) {
         s.inv.settled = s.settled;
         s.inv.debtClosed = s.debtClosed;
       });
-      retChanges.forEach(ch => {
-        Object.keys(ch.prev).forEach(k => {
-          if (ch.prev[k] === undefined) delete ch.ret[k];
-          else ch.ret[k] = ch.prev[k];
+      let serverOriginalRestored = false;
+      if (archivedOld && navigator.onLine && window.firebase && firebase.functions && firebase.auth().currentUser) {
+        try {
+          const restoreOriginal = firebase.functions('us-central1').httpsCallable('restoreFailedInvoiceEdit');
+          await restoreOriginal({ invoiceId: String(oldInv.id), replacementId: String(inv.id) });
+          serverOriginalRestored = true;
+        } catch (restoreError) {
+          console.error('restoreFailedInvoiceEdit', restoreError);
+          const code = String(restoreError && restoreError.code || '');
+          if (/unavailable|deadline-exceeded|network-request-failed/.test(code) || !navigator.onLine) {
+            queuePendingInvoiceEditRestore(oldInv.id, inv.id);
+            warn('تم تعليق الاستعادة', 'حُفظ طلب استعادة الفاتورة الأصلية محلياً، وسيُعاد تنفيذه عند عودة الاتصال.');
+          } else {
+            warn('تنبيه مهم', 'تعذر استعادة الفاتورة الأصلية تلقائياً بعد فشل الحفظ. بقيت مؤرشفة على الخادم، راجع الأرشيف قبل إعادة المحاولة.', 'warning');
+          }
+        }
+      } else if (archivedOld) {
+        queuePendingInvoiceEditRestore(oldInv.id, inv.id);
+        warn('تم تعليق الاستعادة', 'حُفظ طلب استعادة الفاتورة الأصلية محلياً، وسيُعاد تنفيذه عند عودة الاتصال.');
+      }
+      if (serverOriginalRestored) {
+        const restoreLinked = (arr) => (arr || []).forEach(item => {
+          if (!item || String(item.invoiceId) !== String(oldInv.id) || item.deletedReason !== 'invoice_edited') return;
+          delete item.isDeleted; delete item.deletedAt; delete item.deletedReason;
+          item._localTs = Date.now(); item._isDirty = true;
         });
-      });
-      restoreArchivedExcessPayments(excessPaymentChanges);
+        restoreLinked(state.returns);
+        restoreLinked(state.payments);
+      }
       if (excessPayment) {
         if (typeof shiftAllocations === 'function') shiftAllocations(excessPayment.allocations, -1);
         state.payments.pop();
       }
-      if (archivedOld) { delete oldInv.isDeleted; delete oldInv.deletedAt; delete oldInv.replacedBy; }
+      if (archivedOld && serverOriginalRestored) { delete oldInv.isDeleted; delete oldInv.deletedAt; delete oldInv.deletedReason; delete oldInv.replacedBy; }
       if (convertedOrder && convertedOrderSnapshot) {
         Object.keys(convertedOrderSnapshot).forEach(k => {
           if (convertedOrderSnapshot[k] === undefined) delete convertedOrder[k];
@@ -2019,14 +2092,312 @@ async function loadOrderToPOS(orderId) {
 }
 window.loadOrderToPOS = loadOrderToPOS;
 
+/* ---------- Server-authorized archive PIN ---------- */
+function ensurePendingArchiveQueue() {
+  if (!Array.isArray(state.pendingArchiveOps)) state.pendingArchiveOps = [];
+  return state.pendingArchiveOps;
+}
+
+function applyServerArchiveResult(op, result) {
+  const now = Number(result && result.archivedAt) || Date.now();
+  const update = (collection, id, action) => {
+    const item = (state[collection] || []).find(x => String(x.id) === String(id));
+    if (!item) return;
+    if (action === 'cancel') { item.status = 'cancelled'; item.cancelledAt = now; }
+    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = op.action === 'replace' ? 'invoice_edited' : (result && result.relatedReason && op.collection === 'invoices' ? result.relatedReason : 'pin_authorized_archive'); if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
+    item._localTs = now; item._isDirty = true;
+  };
+  if (op.action === 'archive-company-product') {
+    const company = (state.companies || []).find(x => String(x.id) === String(op.docId));
+    if (company) {
+      const ids = new Set((Array.isArray(company.archivedProductIds) ? company.archivedProductIds : []).map(String));
+      ids.add(String(op.productId));
+      company.archivedProductIds = Array.from(ids);
+      company._localTs = now; company._isDirty = true;
+    }
+  } else {
+    update(op.collection, op.docId, op.action);
+  }
+  if (result && result.relatedIds) {
+    (result.relatedIds.returns || []).forEach(id => update('returns', id, 'archive'));
+    (result.relatedIds.payments || []).forEach(id => update('payments', id, 'archive'));
+    const reason = result.relatedReason;
+    if (reason) {
+      (result.relatedIds.returns || []).forEach(id => { const x = (state.returns || []).find(v => String(v.id) === String(id)); if (x) x.deletedReason = reason; });
+      (result.relatedIds.payments || []).forEach(id => { const x = (state.payments || []).find(v => String(v.id) === String(id)); if (x) x.deletedReason = reason; });
+    }
+  }
+  if (op.collection === 'invoices') {
+    const inv = (state.invoices || []).find(x => String(x.id) === String(op.docId));
+    if (inv && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(inv.clientId);
+  }
+  if (op.collection === 'payments') {
+    const pay = (state.payments || []).find(x => String(x.id) === String(op.docId));
+    if (pay && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(pay.clientId);
+  }
+  if (op.collection === 'returns') {
+    const ret = (state.returns || []).find(x => String(x.id) === String(op.docId));
+    if (ret && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(ret.clientId);
+  }
+}
+
+async function askArchivePin() {
+  const r = await Swal.fire({
+    title: 'تأكيد الأرشفة برمز PIN',
+    input: 'password',
+    inputPlaceholder: 'أدخل رمز الحماية المكوّن من 4 أرقام',
+    inputAttributes: { maxlength: 4, inputmode: 'numeric', autocomplete: 'current-password' },
+    showCancelButton: true, confirmButtonText: 'تحقق وأرشف', cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#0F5C4E',
+    inputValidator: value => !/^\d{4}$/.test(String(value || '')) ? 'أدخل أربعة أرقام صحيحة' : null
+  });
+  return r.isConfirmed ? String(r.value) : null;
+}
+window.askArchivePin = askArchivePin;
+
+async function enqueuePendingArchive(op) {
+  const queue = ensurePendingArchiveQueue();
+  if (!queue.some(x => x.collection === op.collection && String(x.docId) === String(op.docId) && x.action === op.action && String(x.productId || '') === String(op.productId || ''))) {
+    queue.push({ ...op, id: 'pending_archive_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), requestedAt: Date.now() });
+    await saveToStorage({ touchTime: false });
+  }
+  toast('انقطع الإنترنت: حُفظ طلب الأرشفة محلياً، وسيُطلب رمز PIN عند عودة الاتصال.');
+  return { queued: true };
+}
+
+async function executePendingArchive(op, pin) {
+  const call = firebase.functions('us-central1').httpsCallable('archiveRecord');
+  const response = await call({ collection: op.collection, docId: String(op.docId), action: op.action || 'archive', replacementId: op.replacementId || null, productId: op.productId || null, productIndex: op.productIndex == null ? null : op.productIndex, pin });
+  const result = response && response.data ? response.data : {};
+  applyServerArchiveResult(op, result);
+  logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
+  const ok = await saveToStorage({ touchTime: false });
+  if (!ok) throw new Error('اعتمد الخادم الأرشفة، لكن تعذر حفظ النسخة المحلية. أعد تحميل التطبيق للمزامنة.');
+  if (typeof renderAll === 'function') renderAll();
+  if (op.collection === 'heldInvoices' && typeof updateHeldInvoicesBadge === 'function') updateHeldInvoicesBadge();
+  if (op.collection === 'companies' && typeof renderCompaniesGrid === 'function') renderCompaniesGrid();
+  if (op.action === 'archive-company-product' && typeof renderCompanyProducts === 'function') renderCompanyProducts((state.companies || []).find(x => String(x.id) === String(op.docId)));
+  if (op.collection === 'dailyCloses' && typeof renderReports === 'function') renderReports();
+  return result;
+}
+
+async function requestSecureArchive(collection, docId, options = {}) {
+  const op = { collection, docId: String(docId), action: options.action || 'archive', replacementId: options.replacementId || null, productId: options.productId || null, productIndex: options.productIndex == null ? null : options.productIndex, auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
+  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
+    if (op.action === 'replace') {
+      warn('الاتصال مطلوب', 'لا يمكن أرشفة الفاتورة الأصلية للتعديل دون اتصال. لم يتم حفظ أي تغيير.');
+      return { ok: false, offline: true };
+    }
+    return enqueuePendingArchive(op);
+  }
+  const pin = await askArchivePin();
+  if (!pin) return { cancelled: true };
+  try {
+    return { ok: true, result: await executePendingArchive(op, pin) };
+  } catch (e) {
+    const code = String(e && e.code || '');
+    if (op.action === 'replace') {
+      const definitelyRejected = /functions\/(permission-denied|invalid-argument|failed-precondition|not-found|resource-exhausted|unauthenticated)/.test(code);
+      if (!definitelyRejected) {
+        queuePendingInvoiceEditRestore(op.docId, op.replacementId);
+        warn('تعذر إكمال تعديل الفاتورة', 'حُفظ طلب استعادة النسخة الأصلية محلياً احتياطياً. سيُتحقق منه عند عودة الاتصال حتى لا تختفي الفاتورة.');
+      } else {
+        warn('تعذر تعديل الفاتورة', (e && e.message) || 'رفض الخادم تعديل الفاتورة.');
+      }
+      return { ok: false, offline: !navigator.onLine };
+    }
+    if (!navigator.onLine || /unavailable|deadline-exceeded|network-request-failed/.test(code)) return enqueuePendingArchive(op);
+    console.error('requestSecureArchive', e);
+    const msg = code === 'functions/failed-precondition' ? 'يجب تعيين رمز PIN جديد من إعدادات المتجر أولاً.' : ((e && e.message) || 'رفض الخادم عملية الأرشفة.');
+    await warn('تعذر الأرشفة', msg, 'error');
+    return { ok: false, error: e };
+  }
+}
+
+async function requestSecureArchiveBatch(collection, ids, options = {}) {
+  const uniqueIds = [...new Set((ids || []).map(String))];
+  if (!uniqueIds.length) return { ok: true };
+  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
+    for (const id of uniqueIds) await enqueuePendingArchive({ collection, docId: id, action: 'archive', auditType: options.auditType || 'أرشفة سجلات', auditDetails: options.auditDetails || '' });
+    return { queued: true };
+  }
+  const pin = await askArchivePin();
+  if (!pin) return { cancelled: true };
+  try {
+    const results = [];
+    for (const id of uniqueIds) {
+      const op = { collection, docId: id, action: 'archive', auditType: options.auditType || 'أرشفة سجلات', auditDetails: options.auditDetails || '' };
+      results.push(await executePendingArchive(op, pin));
+    }
+    return { ok: true, results };
+  } catch (e) {
+    console.error('requestSecureArchiveBatch', e);
+    await warn('تعذر الأرشفة', (e && e.message) || 'رفض الخادم عملية الأرشفة.', 'error');
+    return { ok: false, error: e };
+  }
+}
+
+async function ensureArchivePinConfigured() {
+  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return false;
+  try {
+    const statusCall = firebase.functions('us-central1').httpsCallable('getArchivePinStatus');
+    const status = await statusCall({});
+    if (status && status.data && status.data.configured) {
+      if (status.data.companyProductArchiveMigrationDone) window._companyArchiveMarkerMigrationDone = true;
+      if (!window._companyArchiveMarkerMigrationDone) {
+        const migrationPin = await askArchivePin();
+        if (!migrationPin) return false;
+        const migrate = firebase.functions('us-central1').httpsCallable('migrateCompanyProductArchiveMarkers');
+        await migrate({ pin: migrationPin });
+        window._companyArchiveMarkerMigrationDone = true;
+      }
+      return true;
+    }
+    const r = await Swal.fire({
+      title: 'تعيين رمز الحماية مطلوب',
+      text: 'أزلنا الرمز الافتراضي. عيّن الآن رمزاً جديداً من أربعة أرقام لحماية الأرشفة والدفعات.',
+      input: 'password',
+      inputPlaceholder: 'رمز جديد من 4 أرقام',
+      inputAttributes: { maxlength: 4, inputmode: 'numeric', autocomplete: 'new-password' },
+      confirmButtonText: 'تعيين رمز الحماية',
+      confirmButtonColor: '#0F5C4E',
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      showCancelButton: false,
+      inputValidator: value => !/^\d{4}$/.test(String(value || '')) ? 'يجب إدخال أربعة أرقام' : null
+    });
+    if (!r.isConfirmed) return false;
+    const setCall = firebase.functions('us-central1').httpsCallable('setArchivePin');
+    await setCall({ newPin: String(r.value), oldPin: null });
+    state.pinSalt = generateSalt();
+    state.pinHash = await hashPin(String(r.value), state.pinSalt);
+    state.pinLength = 4; state.pinChangedByUser = true;
+    state.pinAttempts = 0; state.pinLockUntil = 0;
+    await saveToStorage({ touchTime: false });
+    if (!window._companyArchiveMarkerMigrationDone) {
+      const migrate = firebase.functions('us-central1').httpsCallable('migrateCompanyProductArchiveMarkers');
+      await migrate({ pin: String(r.value) });
+      window._companyArchiveMarkerMigrationDone = true;
+    }
+    resetAutoLock();
+    toast('تم تعيين رمز الحماية بنجاح.');
+    return true;
+  } catch (e) {
+    console.error('ensureArchivePinConfigured', e);
+    warn('تعذر تعيين رمز الحماية', (e && e.message) || 'تحقق من الاتصال ثم أعد المحاولة.', 'error');
+    return false;
+  }
+}
+window.ensureArchivePinConfigured = ensureArchivePinConfigured;
+
+function queuePendingInvoiceEditRestore(invoiceId, replacementId) {
+  if (!Array.isArray(state.pendingInvoiceEditRestores)) state.pendingInvoiceEditRestores = [];
+  const id = String(invoiceId), replacement = String(replacementId);
+  if (!state.pendingInvoiceEditRestores.some(x => String(x.invoiceId) === id && String(x.replacementId) === replacement)) {
+    state.pendingInvoiceEditRestores.push({ invoiceId: id, replacementId: replacement, requestedAt: Date.now() });
+  }
+  if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state).catch(() => {});
+}
+
+let _flushingInvoiceEditRestores = false;
+async function flushPendingInvoiceEditRestores() {
+  if (_flushingInvoiceEditRestores || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
+  if (!Array.isArray(state.pendingInvoiceEditRestores) || !state.pendingInvoiceEditRestores.length) return;
+  _flushingInvoiceEditRestores = true;
+  try {
+    const restore = firebase.functions('us-central1').httpsCallable('restoreFailedInvoiceEdit');
+    while (state.pendingInvoiceEditRestores.length && navigator.onLine) {
+      const op = state.pendingInvoiceEditRestores[0];
+      try {
+        await restore({ invoiceId: String(op.invoiceId), replacementId: String(op.replacementId) });
+        const invoice = (state.invoices || []).find(x => String(x.id) === String(op.invoiceId));
+        if (invoice) {
+          delete invoice.isDeleted; delete invoice.deletedAt; delete invoice.deletedReason; delete invoice.replacedBy;
+          invoice._localTs = Date.now(); invoice._isDirty = true;
+        }
+        ['returns', 'payments'].forEach(collection => {
+          (state[collection] || []).forEach(item => {
+            if (!item || String(item.invoiceId) !== String(op.invoiceId) || item.deletedReason !== 'invoice_edited') return;
+            delete item.isDeleted; delete item.deletedAt; delete item.deletedReason;
+            item._localTs = Date.now(); item._isDirty = true;
+          });
+        });
+        if (invoice) recalculateClientAllocations(invoice.clientId);
+        state.pendingInvoiceEditRestores.shift();
+        await saveToStorage({ touchTime: false });
+        if (typeof renderAll === 'function') renderAll();
+      } catch (e) {
+        const code = String(e && e.code || '');
+        if (code === 'functions/failed-precondition' && (/الفاتورة البديلة موجودة|لا تنطبق شروط استعادة الفاتورة الأصلية/.test(String(e.message || '')))) {
+          // البديل موجود بالفعل أو لم ينجح أرشيف الأصل؛ لا حاجة إلى استعادة إضافية.
+          state.pendingInvoiceEditRestores.shift();
+          await saveToStorage({ touchTime: false });
+          continue;
+        }
+        console.error('flushPendingInvoiceEditRestores', e);
+        break;
+      }
+    }
+  } finally {
+    _flushingInvoiceEditRestores = false;
+  }
+}
+window.flushPendingInvoiceEditRestores = flushPendingInvoiceEditRestores;
+
+let _flushingArchiveQueue = false;
+async function flushPendingArchives() {
+  if (_flushingArchiveQueue || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
+  const queue = ensurePendingArchiveQueue();
+  if (!queue.length) return;
+  _flushingArchiveQueue = true;
+  try {
+    while (queue.length && navigator.onLine) {
+      const op = queue[0];
+      const pin = await askArchivePin();
+      if (!pin) break;
+      try {
+        await executePendingArchive(op, pin);
+        queue.shift();
+        await saveToStorage({ touchTime: false });
+        toast('تم اعتماد طلب الأرشفة المعلّق من الخادم.');
+      } catch (e) {
+        console.error('flushPendingArchives', e);
+        await warn('تعذر تنفيذ الطلب المعلّق', (e && e.message) || 'تحقق من رمز PIN والاتصال ثم أعد المحاولة.', 'error');
+        break;
+      }
+    }
+  } finally {
+    _flushingArchiveQueue = false;
+  }
+}
+window.flushPendingArchives = flushPendingArchives;
+window.addEventListener('online', () => setTimeout(async () => { await ensureArchivePinConfigured(); await flushPendingInvoiceEditRestores(); await flushPendingArchives(); }, 800));
+if (window.firebaseAuth && typeof window.firebaseAuth.onAuthStateChanged === 'function') {
+  window.firebaseAuth.onAuthStateChanged(user => {
+    if (user) setTimeout(async () => {
+      await ensureArchivePinConfigured();
+      await flushPendingInvoiceEditRestores();
+      await flushPendingArchives();
+    }, 1200);
+  });
+}
+setTimeout(async () => {
+  if (window.firebaseAuth && window.firebaseAuth.currentUser) {
+    await ensureArchivePinConfigured();
+    await flushPendingInvoiceEditRestores();
+    await flushPendingArchives();
+  }
+}, 2500);
+/* ---------- End server-authorized archive PIN ---------- */
+
 async function softDeleteItem(arrName, id, auditType, describe) {
   const item = (state[arrName] || []).find(x => String(x.id) === String(id));
   if (!item || item.isDeleted) return false;
-  item.isDeleted = true; item.deletedAt = Date.now(); item._localTs = Date.now(); item._isDirty = true;
-  logAudit(auditType, describe(item));
-  const ok = await saveToStorage();
-  if (!ok) { delete item.isDeleted; delete item.deletedAt; return false; }
-  return true;
+  const result = await requestSecureArchive(arrName, id, {
+    auditType,
+    auditDetails: typeof describe === 'function' ? describe(item) : String(describe || '')
+  });
+  return !!(result && result.ok);
 }
 
 function confirmArchive(title) {
@@ -2425,27 +2796,12 @@ async function deleteProduct(id) {
   if (!confirm.isConfirmed) return;
 
   const deletedProduct = state.products[pIndex];
+  const secureResult = await requestSecureArchive('products', id, { auditType: 'أرشفة منتج', auditDetails: deletedProduct ? deletedProduct.name : id });
+  if (!secureResult || !secureResult.ok) return;
   const prevCart = [...(state.cart || [])];
-  deletedProduct.isDeleted = true;
-  deletedProduct.deletedAt = Date.now();
-  deletedProduct._localTs = Date.now();
-  deletedProduct._isDirty = true;
   state.cart = state.cart.filter(i => i.productId !== id);
-  logAudit('أرشفة منتج', deletedProduct ? deletedProduct.name : id);
-
-  try {
-    const ok = await saveToStorage();
-    if (!ok) throw new Error('save failed');
-    if (typeof renderAll === 'function') renderAll();
-    Swal.fire('تم', 'تم أرشفة المنتج بنجاح', 'success');
-  } catch (e) {
-    delete deletedProduct.isDeleted;
-    delete deletedProduct.deletedAt;
-    delete deletedProduct._isDirty;
-    state.cart = prevCart;
-    if (typeof renderAll === 'function') renderAll();
-    Swal.fire('خطأ', 'فشل الحفظ، تم التراجع', 'error');
-  }
+  if (typeof renderAll === 'function') renderAll();
+  Swal.fire('تم', 'تمت أرشفة المنتج بعد تحقق الخادم', 'success');
 }
 window.deleteProduct = deleteProduct;
 
@@ -2584,7 +2940,7 @@ window.loadDemoData = loadDemoData;
    ============================================================ */
 function updateHeldInvoicesBadge() {
   const btn = $('heldInvoicesBtn'); if (!btn) return;
-  const count = (state.heldInvoices || []).length;
+  const count = (state.heldInvoices || []).filter(h => h && !h.isDeleted && !h.restoredAt).length;
   if (count > 0) { btn.classList.remove('hidden'); if ($('heldCount')) $('heldCount').textContent = count; }
   else btn.classList.add('hidden');
 }
@@ -2623,7 +2979,7 @@ async function holdCurrentInvoice() {
     // لا نفرغ السلة إلا بعد تأكيد نجاح الحفظ المحلي.
     clearCart();
     updateHeldInvoicesBadge(); playSound('success');
-    toast(`تم تعليق الفاتورة (${state.heldInvoices.length} معلّقة)`);
+    toast(`تم تعليق الفاتورة (${state.heldInvoices.filter(h => h && !h.isDeleted).length} معلّقة)`);
     setTimeout(() => $('quickEntryInput')?.focus(), 300);
   } finally {
     _holdInvoiceBusy = false;
@@ -2632,9 +2988,9 @@ async function holdCurrentInvoice() {
 window.holdCurrentInvoice = holdCurrentInvoice;
 
 function openHeldInvoicesModal() {
-  const list = state.heldInvoices || [];
+  const list = (state.heldInvoices || []).map((h, idx) => ({ h, idx })).filter(x => x.h && !x.h.isDeleted && !x.h.restoredAt);
   if (!list.length) return warn('لا يوجد', 'لا توجد فواتير معلّقة', 'info');
-  $('heldInvoicesList').innerHTML = list.map((h, idx) => `
+  $('heldInvoicesList').innerHTML = list.map(({ h, idx }) => `
     <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2">
       <div class="flex-1 min-w-0">
         <div class="font-bold text-sm text-amber-900">${esc(h.clientName)} — ${esc(h.date)}</div>
@@ -2650,7 +3006,7 @@ function openHeldInvoicesModal() {
 window.openHeldInvoicesModal = openHeldInvoicesModal;
 
 async function restoreHeldInvoice(idx) {
-  const h = (state.heldInvoices || [])[idx]; if (!h) return;
+  const h = (state.heldInvoices || [])[idx]; if (!h || h.isDeleted) return;
 
   // لا نحوّل عملية تعديل/طلب إلى بيع جديد إذا اختفى أصلها أو حُوّلت بالفعل.
   if (h.editingInvoiceId) {
@@ -2681,7 +3037,8 @@ async function restoreHeldInvoice(idx) {
   const previous = {
     cart: state.cart, editingInvoiceId: state.editingInvoiceId, loadedOrderId: state.loadedOrderId,
     posPriceOverride: state.posPriceOverride, clientId: $('posClientSelect')?.value || 'c1',
-    discount: $('posDiscount').value, paid: $('posPaidAmount').value
+    discount: $('posDiscount').value, paid: $('posPaidAmount').value,
+    heldMeta: { restoredAt: h.restoredAt, consumedAt: h.consumedAt, _localTs: h._localTs, _isDirty: h._isDirty, updatedAt: h.updatedAt }
   };
 
   // اختيار الزبون قبل وضع السلة المسترجعة؛ onPosClientChange يمسح customPrice
@@ -2703,10 +3060,12 @@ async function restoreHeldInvoice(idx) {
   $('posDiscount').value = state.displayCurrency === 'USD' ? sypToUsd(heldDiscountSyp) : roundMoney(heldDiscountSyp);
   $('posPaidAmount').value = state.displayCurrency === 'USD' ? sypToUsd(heldPaidSyp) : roundMoney(heldPaidSyp);
 
-  state.heldInvoices.splice(idx, 1);
+  h.restoredAt = Date.now(); h.consumedAt = h.restoredAt; touchItem(h);
   const saved = await saveToStorage();
   if (!saved) {
-    state.heldInvoices.splice(Math.min(idx, state.heldInvoices.length), 0, h);
+    ['restoredAt','consumedAt','_localTs','_isDirty','updatedAt'].forEach(k => {
+      if (previous.heldMeta[k] === undefined) delete h[k]; else h[k] = previous.heldMeta[k];
+    });
     state.editingInvoiceId = previous.editingInvoiceId;
     state.loadedOrderId = previous.loadedOrderId; state.posPriceOverride = previous.posPriceOverride;
     $('posDiscount').value = previous.discount; $('posPaidAmount').value = previous.paid;
@@ -2720,9 +3079,10 @@ async function restoreHeldInvoice(idx) {
 window.restoreHeldInvoice = restoreHeldInvoice;
 
 async function deleteHeldInvoice(idx) {
-  (state.heldInvoices || []).splice(idx, 1);
-  await saveToStorage(); updateHeldInvoicesBadge(); openHeldInvoicesModal();
-  toast('تم حذف المعلّقة');
+  const h = (state.heldInvoices || [])[idx];
+  if (!h || h.isDeleted || h.restoredAt) return;
+  const result = await requestSecureArchive('heldInvoices', h.id, { auditType: 'أرشفة فاتورة معلقة', auditDetails: String(h.id) });
+  if (result && result.ok) { updateHeldInvoicesBadge(); openHeldInvoicesModal(); toast('تمت أرشفة الفاتورة المعلقة بعد تحقق الخادم'); }
 }
 window.deleteHeldInvoice = deleteHeldInvoice;
 
@@ -2813,55 +3173,94 @@ function filterClients(type, btn) {
 }
 window.filterClients = filterClients;
 
-function renderClientsGrid() {
+let _clientsRenderLimit = 60;
+
+function buildClientGridStats() {
+  const invoiceSums = new Map(), directSums = new Map(), paymentSums = new Map(), returnSums = new Map();
+  const openCounts = new Map(), oldestDebt = new Map(), lastInvoiceTs = new Map(), lastPaymentTs = new Map();
+  const add = (map, id, value) => { const key = String(id); map.set(key, roundMoney((map.get(key) || 0) + toNum(value))); };
+  const setMin = (map, id, value) => { const key = String(id), v = Number(value) || Infinity; map.set(key, Math.min(map.get(key) || Infinity, v)); };
+  const setMax = (map, id, value) => { const key = String(id), v = Number(value) || 0; map.set(key, Math.max(map.get(key) || 0, v)); };
+
+  (state.invoices || []).forEach(inv => {
+    if (!inv || inv.isDeleted || inv.clientId == null) return;
+    const id = String(inv.clientId);
+    if (inv.status === 'active') {
+      add(invoiceSums, id, inv.remaining);
+      const outstanding = invOutstanding(inv);
+      if (outstanding > 0) {
+        openCounts.set(id, (openCounts.get(id) || 0) + 1);
+        setMin(oldestDebt, id, inv.ts);
+      }
+    }
+    if (inv.status !== 'cancelled') setMax(lastInvoiceTs, id, inv.ts);
+  });
+  (state.directSales || []).forEach(sale => {
+    if (!sale || sale.isDeleted || sale.clientId == null) return;
+    const id = String(sale.clientId);
+    add(directSums, id, sale.remaining);
+    if (toNum(sale.remaining) > 0) setMin(oldestDebt, id, sale.ts);
+  });
+  (state.payments || []).forEach(payment => {
+    if (!payment || payment.isDeleted || payment.clientId == null) return;
+    const id = String(payment.clientId);
+    add(paymentSums, id, payment.amount);
+    setMax(lastPaymentTs, id, payment.ts);
+  });
+  (state.returns || []).forEach(ret => {
+    if (!ret || ret.isDeleted || ret.clientId == null) return;
+    add(returnSums, ret.clientId, ret.refundType === 'cash' ? toNum(ret.debtApplied) : toNum(ret.amount));
+  });
+  const balances = new Map();
+  (state.clients || []).forEach(client => {
+    if (!client || client.id == null) return;
+    const id = String(client.id);
+    balances.set(id, roundMoney(toNum(client.openingDebt) + (invoiceSums.get(id) || 0) + (directSums.get(id) || 0) - (paymentSums.get(id) || 0) - (returnSums.get(id) || 0)));
+  });
+  return { balances, openCounts, oldestDebt, lastInvoiceTs, lastPaymentTs };
+}
+
+function renderClientsGrid(expand = false) {
+  if (expand) _clientsRenderLimit += 60; else _clientsRenderLimit = 60;
   const search = normalizeArabic(($('clientSearch')?.value || '').trim());
   const grid = $('clientsGrid');
   if (!grid) return;
-
-  let clients = state.clients.filter(c => c && c.id !== 'c1' && !c.isDeleted);
-  if (currentClientFilter === 'debt') clients = clients.filter(c => getClientRawBalance(c.id) > 0);
+  const stats = buildClientGridStats();
+  const balanceOf = id => stats.balances.get(String(id)) || 0;
+  let clients = (state.clients || []).filter(c => c && c.id !== 'c1' && !c.isDeleted);
+  if (currentClientFilter === 'debt') clients = clients.filter(c => balanceOf(c.id) > 0);
   else if (currentClientFilter === 'wholesale') clients = clients.filter(c => c.type === 'wholesale');
   else if (currentClientFilter === 'retail') clients = clients.filter(c => c.type !== 'wholesale');
-
   if (search) {
-    const hayMap = new Map(getIndexedClients().map(e => [e.item.id, e.hay]));
+    const hayMap = new Map(getIndexedClients().map(e => [String(e.item.id), e.hay]));
     const tokens = search.split(' ').filter(Boolean);
     const searchDigits = search.replace(/\D/g, '');
     clients = clients.filter(c => {
-      const h = hayMap.get(c.id) || normalizeArabic(c.name + ' ' + (c.phone || ''));
+      const h = hayMap.get(String(c.id)) || normalizeArabic(c.name + ' ' + (c.phone || ''));
       const phoneDigits = String(c.phone || '').replace(/\D/g, '');
       if (searchDigits && searchDigits.length >= 3 && phoneDigits.endsWith(searchDigits)) return true;
       if (searchDigits && searchDigits.length >= 4 && phoneDigits.includes(searchDigits)) return true;
       return tokens.every(t => h.includes(t));
     });
   }
-  // رتب أصحاب الديون حسب أقدم فاتورة ما زالت غير مسددة، ثم قيمة الدين.
-  const oldestDebtTs = (clientId) => {
-    let oldest = Infinity;
-    (state.invoices || []).forEach(inv => {
-      if (!inv || inv.isDeleted || inv.status !== 'active' || String(inv.clientId) !== String(clientId)) return;
-      if (invOutstanding(inv) > 0) oldest = Math.min(oldest, Number(inv.ts) || Infinity);
-    });
-    (state.directSales || []).forEach(sale => {
-      if (!sale || sale.isDeleted || String(sale.clientId) !== String(clientId)) return;
-      if (toNum(sale.remaining) > 0) oldest = Math.min(oldest, Number(sale.ts) || Infinity);
-    });
-    return oldest;
-  };
+  // رتب أصحاب الديون حسب أقدم فاتورة مفتوحة دون إعادة مسح جميع الفواتير لكل زبون.
   clients.sort((a, b) => {
-    const aDebt = getClientRawBalance(a.id) > 0, bDebt = getClientRawBalance(b.id) > 0;
+    const aBal = balanceOf(a.id), bBal = balanceOf(b.id);
+    const aDebt = aBal > 0, bDebt = bBal > 0;
     if (aDebt !== bDebt) return aDebt ? -1 : 1;
-    const ageDiff = oldestDebtTs(a.id) - oldestDebtTs(b.id);
-    return ageDiff || (getClientRawBalance(b.id) - getClientRawBalance(a.id));
+    const aAge = stats.oldestDebt.get(String(a.id)) || Infinity;
+    const bAge = stats.oldestDebt.get(String(b.id)) || Infinity;
+    if (aAge !== bAge) return aAge - bAge;
+    return bBal - aBal;
   });
-
-  grid.innerHTML = clients.map(c => {
-    const balance = getClientRawBalance(c.id);
-    const invs = state.invoices.filter(i => String(i.clientId) === String(c.id) && !i.isDeleted && i.status !== 'cancelled');
-    const openInvs = invs.filter(i => invOutstanding(i) > 0 && i.status === 'active').length;
-    const lastInv = invs.length ? new Date(invs[invs.length - 1].ts).toLocaleDateString('ar-EG') : 'لا يوجد';
-    const pays = (state.payments || []).filter(p => String(p.clientId) === String(c.id) && !p.isDeleted);
-    const lastPay = pays.length ? new Date(pays[pays.length - 1].ts).toLocaleDateString('ar-EG') : 'لا يوجد';
+  const visibleClients = clients.slice(0, _clientsRenderLimit);
+  grid.innerHTML = visibleClients.map(c => {
+    const balance = balanceOf(c.id);
+    const openInvs = stats.openCounts.get(String(c.id)) || 0;
+    const lastInvTs = stats.lastInvoiceTs.get(String(c.id)) || 0;
+    const lastPayTs = stats.lastPaymentTs.get(String(c.id)) || 0;
+    const lastInv = lastInvTs ? new Date(lastInvTs).toLocaleDateString('ar-EG') : 'لا يوجد';
+    const lastPay = lastPayTs ? new Date(lastPayTs).toLocaleDateString('ar-EG') : 'لا يوجد';
     const debtClass = balance > 0 ? 'text-rose-600' : 'text-emerald-600';
     return `
       <div class="bg-white border rounded-2xl p-3 shadow-sm hover:shadow-md transition">
@@ -2880,13 +3279,18 @@ function renderClientsGrid() {
         </div>
         <div class="flex gap-1">
           <button onclick="openClientLedger('${esc(c.id)}')" class="flex-1 bg-ashour hover:bg-ashour-dark text-white py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-file-invoice"></i> كشف</button>
+          <button onclick="quickPayClient('${esc(c.id)}')" class="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-2 py-1.5 rounded-lg text-xs font-bold" title="تسديد سريع"><i class="fa-solid fa-money-bill-wave"></i> تسديد</button>
           <button onclick="openCustomPricesModal('${esc(c.id)}')" class="bg-purple-50 text-purple-700 hover:bg-purple-100 px-2 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-tags"></i></button>
           <button onclick="openClientModal('${esc(c.id)}')" class="bg-indigo-50 text-indigo-700 hover:bg-indigo-100 px-2 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-pen"></i></button>
         </div>
       </div>`;
-  }).join('') || `<div class="col-span-full text-center py-8 text-slate-400 text-sm font-bold">لا يوجد زبائن</div>`;
-
-  const totalDebt = clients.reduce((sum, c) => sum + Math.max(0, getClientRawBalance(c.id)), 0);
+  }).join('');
+  if (clients.length > visibleClients.length) {
+    const remaining = clients.length - visibleClients.length;
+    grid.innerHTML += `<div class="col-span-full text-center py-4"><button onclick="renderClientsGrid(true)" class="bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 px-5 py-2 rounded-xl text-xs font-extrabold">عرض ${Math.min(60, remaining)} زبون إضافي (${visibleClients.length} من ${clients.length})</button></div>`;
+  }
+  if (!clients.length) grid.innerHTML = `<div class="col-span-full text-center py-8 text-slate-400 text-sm font-bold">لا يوجد زبائن</div>`;
+  const totalDebt = clients.reduce((sum, c) => sum + Math.max(0, balanceOf(c.id)), 0);
   const wholesaleN = clients.filter(c => c.type === 'wholesale').length;
   const summary = $('clientSummaryCards');
   if (summary) {
@@ -3072,6 +3476,21 @@ function openClientLedger(clientId) {
   renderClientLedger(clientId);
 }
 window.openClientLedger = openClientLedger;
+
+function quickPayClient(clientId) {
+  const debt = getClientDebt(clientId);
+  if (!(debt > 0)) return warn('لا يوجد دين', 'هذا الزبون لا يملك رصيداً مستحقاً حالياً.', 'info');
+  openClientLedger(clientId);
+  setTimeout(() => {
+    const input = $('payDebtAmount');
+    if (!input) return;
+    input.value = state.displayCurrency === 'USD' ? sypToUsd(debt) : debt;
+    input.focus(); input.select();
+    updateDebtRemainingPreview();
+  }, 120);
+}
+window.quickPayClient = quickPayClient;
+
 
 function renderClientSpecialPrices(clientId) {
   const box = $('clientSpecialPricesList'); if (!box) return;
@@ -3462,22 +3881,13 @@ recordDebtPayment = async function () {
   finally { _recordDebtPaymentBusy = false; }
 };
 window.recordDebtPayment = recordDebtPayment;
-function deletePayment(payId) {
-  Swal.fire({ title: 'أرشفة الدفعة؟', text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' }).then(async r => {
-    if (!r.isConfirmed) return;
-    const pay = state.payments.find(p => String(p.id) === String(payId));
-    if (!pay || pay.isDeleted) return;
-    pay.isDeleted = true; pay.deletedAt = Date.now(); pay._localTs = Date.now(); pay._isDirty = true;
-    recalculateClientAllocations(pay.clientId);
-    logAudit('أرشفة تسديد', `${pay.clientName} (${fmtCur(pay.amount)})`);
-    const ok = await saveToStorage();
-    if (!ok) {
-      delete pay.isDeleted; delete pay.deletedAt;
-      recalculateClientAllocations(pay.clientId);
-      return;
-    }
-    renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تمت الأرشفة');
-  });
+async function deletePayment(payId) {
+  const pay = (state.payments || []).find(p => String(p.id) === String(payId));
+  if (!pay || pay.isDeleted) return;
+  const confirm = await Swal.fire({ title: 'أرشفة الدفعة؟', text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
+  if (!confirm.isConfirmed) return;
+  const result = await requestSecureArchive('payments', payId, { auditType: 'أرشفة تسديد', auditDetails: `${pay.clientName} (${fmtCur(pay.amount)})` });
+  if (result && result.ok) { renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تمت الأرشفة بعد تحقق الخادم'); }
 }
 window.deletePayment = deletePayment;
 function getClientReturnableRows(clientId) {
@@ -3615,7 +4025,18 @@ async function processClientItemReturn(clientId, invoiceId, productId, unitPrice
   const sourceSoldQty = Math.max(0, toNum(soldQty) || toNum(currentRow.soldQty));
   const sourceNetTotal = Math.max(0, toNum(netLineTotal) || toNum(currentRow.netTotal));
   if (!(sourceSoldQty > 0)) return warn('تعذر الحساب', 'كمية الصنف الأصلية غير صحيحة.', 'error');
-  const amount = roundMoney(sourceNetTotal * qty / sourceSoldQty);
+  // Cap cumulative refunds to the original net line value. The last return receives
+  // the exact remainder so repeated rounded partial returns cannot over-refund.
+  const linkedReturns = (state.returns || []).filter(ret => ret && !ret.isDeleted &&
+    String(ret.invoiceId) === String(invoiceId) && String(ret.productId) === String(productId) &&
+    Math.abs(toNum(ret.unitPrice) - toNum(unitPrice)) < 0.001);
+  const alreadyRefunded = roundMoney(sumList(linkedReturns, ret => ret.amount != null ? ret.amount : ret.total));
+  const remainingNetByQty = roundMoney(sourceNetTotal * Math.max(0, toNum(currentRow.availQty)) / sourceSoldQty);
+  const remainingNetByAmount = Math.max(0, roundMoney(sourceNetTotal - alreadyRefunded));
+  const availableRefund = Math.max(0, Math.min(remainingNetByQty, remainingNetByAmount));
+  const isFinalReturn = qty >= toNum(currentRow.availQty) - 0.001;
+  const amount = isFinalReturn ? availableRefund : Math.min(availableRefund, roundMoney(sourceNetTotal * qty / sourceSoldQty));
+  if (!(amount > 0)) return warn('لا توجد قيمة متبقية', 'تم استرداد القيمة القابلة للإرجاع لهذا الصنف بالكامل.', 'warning');
   const product = state.products.find(p => String(p.id) === String(productId));
   const retChoice = await Swal.fire({
     title: 'طريقة إرجاع المبلغ',
@@ -3828,25 +4249,17 @@ async function deleteReturnBatch(batchKey, clientId) {
     cancelButtonColor: '#64748b'
   });
   if (!res.isConfirmed) return;
-  const ts = Date.now();
-  const backups = items.map(x => ({ ref: x, isDeleted: x.isDeleted, deletedAt: x.deletedAt, _localTs: x._localTs, _isDirty: x._isDirty }));
-  items.forEach(x => { x.isDeleted = true; x.deletedAt = ts; x._localTs = ts; x._isDirty = true; });
-  if (cid && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(cid);
-  logAudit('حذف مرتجع', `${items[0].clientName || ''} — ${items.length} صنف بقيمة ${fmtCur(totalAmt)}`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    backups.forEach(b => { b.ref.isDeleted = b.isDeleted; b.ref.deletedAt = b.deletedAt; b.ref._localTs = b._localTs; b.ref._isDirty = b._isDirty; });
-    if (cid && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(cid);
-    return;
+  const result = await requestSecureArchiveBatch('returns', items.map(x => x.id), {
+    auditType: 'أرشفة مرتجع',
+    auditDetails: `${items[0].clientName || ''} — ${items.length} صنف بقيمة ${fmtCur(totalAmt)}`
+  });
+  if (result && result.ok) {
+    if (cid) {
+      if (typeof renderClientReturnsTab === 'function') renderClientReturnsTab(cid);
+      renderClientLedger(cid);
+    }
+    renderClientsGrid(); renderAll(); playSound('success'); toast('تمت أرشفة المرتجع بعد تحقق الخادم');
   }
-  if (cid) {
-    if (typeof renderClientReturnsTab === 'function') renderClientReturnsTab(cid);
-    renderClientLedger(cid);
-  }
-  renderClientsGrid();
-  renderAll();
-  playSound('success');
-  toast('تم حذف المرتجع وتحديث رصيد الزبون');
 }
 window.deleteReturnBatch = deleteReturnBatch;
 
@@ -4113,14 +4526,17 @@ function renderCompanyProducts(compArg) {
   const grid = $('companyProductsGrid');
   if (!c || !grid) return;
   const allProds = Array.isArray(c.products) ? c.products : [];
-  if ($('compDetailProductsCount')) $('compDetailProductsCount').textContent = String(allProds.length);
+  const archivedProductIds = new Set((Array.isArray(c.archivedProductIds) ? c.archivedProductIds : []).map(String));
+  const isArchivedCompanyProduct = (p, idx) => p && archivedProductIds.has(String(p.id || stableCompanyProductId(c.id, idx, p.name)));
+  const activeProductCount = allProds.filter((p, idx) => p && !isArchivedCompanyProduct(p, idx)).length;
+  if ($('compDetailProductsCount')) $('compDetailProductsCount').textContent = String(activeProductCount);
   const q = normalizeArabic(($('companyProductSearch')?.value || '').trim());
   const rows = allProds
     .map((p, idx) => ({ p, idx }))
-    .filter(({ p }) => !q || normalizeArabic(p.name || '').includes(q));
+    .filter(({ p, idx }) => p && !isArchivedCompanyProduct(p, idx) && (!q || normalizeArabic(p.name || '').includes(q)));
 
   if (!rows.length) {
-    grid.innerHTML = `<div class="col-span-full text-center py-10 text-slate-400 text-sm font-bold"><i class="fa-solid fa-box-open text-3xl mb-2 block opacity-40"></i>${allProds.length ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد منتجات مسجّلة لهذه الشركة بعد — اضغط «إضافة منتج» للبدء'}</div>`;
+    grid.innerHTML = `<div class="col-span-full text-center py-10 text-slate-400 text-sm font-bold"><i class="fa-solid fa-box-open text-3xl mb-2 block opacity-40"></i>${activeProductCount ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد منتجات مسجّلة لهذه الشركة بعد — اضغط «إضافة منتج» للبدء'}</div>`;
     return;
   }
 
@@ -4213,7 +4629,9 @@ window.openCompanyProductModal = openCompanyProductModal;
 
 async function saveCompanyProductEdit() {
   const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c) return;
-  const idxVal = $('cpEditIdx').value, name = $('cpNameInput').value.trim();
+  const idxVal = $('cpEditIdx').value, editIndex = idxVal === '' ? -1 : parseInt(idxVal, 10), name = $('cpNameInput').value.trim();
+  const previousProducts = JSON.parse(JSON.stringify(Array.isArray(c.products) ? c.products : []));
+  const previousCompanyMeta = { updatedAt: c.updatedAt, _localTs: c._localTs, _isDirty: c._isDirty };
   if (!name) return warn('خطأ', 'أدخل اسم المنتج');
   const cur = $('cpInputCurrency')?.value === 'USD' ? 'USD' : 'SYP';
   const rawBox = Math.max(0, toNum($('cpBoxPriceInput').value));
@@ -4227,7 +4645,11 @@ async function saveCompanyProductEdit() {
   const m = calcCompanyProductMetrics({ boxPrice: boxSyp, piecesPerBox, discountPct, bonusBuy, bonusFree });
 
   if (!Array.isArray(c.products)) c.products = [];
+  const existing = editIndex >= 0 ? c.products[editIndex] : null;
+  const productUid = existing && existing.id ? existing.id : (existing ? stableCompanyProductId(c.id, editIndex, existing.name) : 'cp_new_' + (window.crypto && typeof window.crypto.randomUUID === 'function' ? window.crypto.randomUUID() : Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10)));
+  const productTs = Date.now();
   const item = {
+    id: productUid, sortOrder: existing && existing.sortOrder != null ? existing.sortOrder : (editIndex >= 0 ? editIndex : c.products.length),
     name,
     boxPrice: m.boxPrice,
     piecesPerBox: m.piecesPerBox,
@@ -4238,12 +4660,17 @@ async function saveCompanyProductEdit() {
     piecePrice: m.netPiecePrice,
     consumerPrice: consSyp,
     inputCurrency: cur,
-    updatedAt: Date.now()
+    updatedAt: productTs, _localTs: productTs
   };
-  if (idxVal !== '') c.products[parseInt(idxVal, 10)] = item;
+  if (editIndex >= 0) c.products[editIndex] = item;
   else c.products.push(item);
   touchItem(c);
-  await saveToStorage();
+  const saved = await saveToStorage();
+  if (!saved) {
+    c.products = previousProducts;
+    ['updatedAt','_localTs','_isDirty'].forEach(k => { if (previousCompanyMeta[k] === undefined) delete c[k]; else c[k] = previousCompanyMeta[k]; });
+    return warn('تعذر الحفظ', 'لم يتم حفظ تعديل منتج الشركة. حاول مرة أخرى.', 'error');
+  }
   closeModal('companyProductModal');
   renderCompanyProducts(c);
   renderCompaniesGrid();
@@ -4253,25 +4680,26 @@ async function saveCompanyProductEdit() {
 window.saveCompanyProductEdit = saveCompanyProductEdit;
 
 async function deleteCompanyProduct(idx) {
-  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c || !c.products?.[idx]) return;
-  const prodName = c.products[idx].name || 'هذا المنتج';
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId));
+  if (!c || !c.products?.[idx]) return;
+  const product = c.products[idx];
+  const productId = String(product.id || stableCompanyProductId(c.id, idx, product.name));
   const r = await Swal.fire({
-    title: 'حذف المنتج؟',
-    text: `هل أنت متأكد من حذف «${prodName}» من منتجات الشركة؟`,
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc2626',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'نعم، حذف',
-    cancelButtonText: 'إلغاء'
+    title: 'أرشفة منتج الشركة؟',
+    text: `هل تريد أرشفة «${product.name || 'هذا المنتج'}»؟ لن يُحذف من السجل.`,
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#dc2626', cancelButtonColor: '#64748b',
+    confirmButtonText: 'نعم، أرشفة', cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  c.products.splice(idx, 1);
-  touchItem(c);
-  await saveToStorage();
-  renderCompanyProducts(c);
-  renderCompaniesGrid();
-  toast('تم حذف المنتج');
+  const result = await requestSecureArchive('companies', c.id, {
+    action: 'archive-company-product', productId, productIndex: idx,
+    auditType: 'أرشفة منتج شركة', auditDetails: `${c.name || c.companyName || c.id}: ${product.name || productId}`
+  });
+  if (result && result.ok) {
+    renderCompanyProducts(c); renderCompaniesGrid();
+    toast('تم اعتماد أرشفة منتج الشركة من الخادم');
+  }
 }
 window.deleteCompanyProduct = deleteCompanyProduct;
 
@@ -4608,13 +5036,8 @@ async function deleteCompanyPayment(cpId) {
     cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  cp.isDeleted = true; cp.deletedAt = Date.now(); cp._localTs = Date.now(); cp._isDirty = true;
-  logAudit('أرشفة دفعة شركة', `${cp.companyName}: ${fmtCur(cp.amount)}`);
-  const ok = await saveToStorage();
-  if (!ok) { delete cp.isDeleted; delete cp.deletedAt; return; }
-  openCompanyDetail(cp.companyId);
-  renderCompaniesGrid();
-  toast('تم حذف الدفعة');
+  const result = await requestSecureArchive('companyPayments', cpId, { auditType: 'أرشفة دفعة شركة', auditDetails: `${cp.companyName}: ${fmtCur(cp.amount)}` });
+  if (result && result.ok) { openCompanyDetail(cp.companyId); renderCompaniesGrid(); toast('تمت أرشفة الدفعة بعد تحقق الخادم'); }
 }
 window.deleteCompanyPayment = deleteCompanyPayment;
 
@@ -4633,13 +5056,8 @@ async function deleteCompanyPurchaseDebt(purId) {
     cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  pur.isDeleted = true; pur.deletedAt = Date.now(); pur._localTs = Date.now(); pur._isDirty = true;
-  logAudit('أرشفة دين/مشتريات شركة', `${pur.companyName}: ${fmtCur(pur.total != null ? pur.total : pur.remaining)}`);
-  const ok = await saveToStorage();
-  if (!ok) { delete pur.isDeleted; delete pur.deletedAt; return; }
-  openCompanyDetail(pur.companyId);
-  renderCompaniesGrid();
-  toast(`تم حذف ${label}`);
+  const result = await requestSecureArchive('purchases', purId, { auditType: 'أرشفة دين/مشتريات شركة', auditDetails: `${pur.companyName}: ${fmtCur(pur.total != null ? pur.total : pur.remaining)}` });
+  if (result && result.ok) { openCompanyDetail(pur.companyId); renderCompaniesGrid(); toast(`تم اعتماد أرشفة ${label} من الخادم`); }
 }
 window.deleteCompanyPurchaseDebt = deleteCompanyPurchaseDebt;
 
@@ -4879,17 +5297,20 @@ function updatePurchaseCalc() {
   const total = hasItems ? itemsTotal : parseEnteredSyp(totalEl?.value, 0);
   const paidEntered = parseEnteredSyp($('purPaidAmount')?.value, 0);
   const paidEffective = Math.max(0, roundMoney(paidEntered));
-  const rem = Math.max(0, roundMoney(total - Math.min(paidEffective, total)));
+  const paidOnInvoice = Math.min(paidEffective, total);
+  const excessPayment = Math.max(0, roundMoney(paidEffective - total));
+  const rem = Math.max(0, roundMoney(total - paidOnInvoice));
   const cid = $('purCompanySelect')?.value || '';
-  const curDebt = cid ? getCompanyDebt(cid) : 0;
-  const afterDebt = roundMoney(curDebt + rem);
+  const curBalance = cid ? getCompanyRawBalance(cid) : 0;
+  const afterBalance = roundMoney(curBalance + rem - excessPayment);
   const box = $('purDebtAfterInfo');
   if (box) {
-    box.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center num-tabular">
+    box.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center num-tabular">
       <div class="bg-white border border-slate-200 rounded-xl p-2"><div class="text-[11px] text-slate-500">إجمالي الفاتورة</div><div class="text-sm font-extrabold text-slate-900 mt-0.5">${fmtCur(total)}</div></div>
-      <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2"><div class="text-[11px] text-emerald-700">المدفوع</div><div class="text-sm font-extrabold text-emerald-800 mt-0.5">${fmtCur(paidEffective)}</div></div>
+      <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2"><div class="text-[11px] text-emerald-700">المدفوع من الفاتورة</div><div class="text-sm font-extrabold text-emerald-800 mt-0.5">${fmtCur(paidOnInvoice)}</div></div>
+      <div class="bg-sky-50 border border-sky-200 rounded-xl p-2"><div class="text-[11px] text-sky-700">فائض سداد دين سابق</div><div class="text-sm font-extrabold text-sky-800 mt-0.5">${fmtCur(excessPayment)}</div></div>
       <div class="bg-rose-50 border border-rose-200 rounded-xl p-2"><div class="text-[11px] text-rose-700">المتبقي على الشركة</div><div class="text-sm font-extrabold text-rose-800 mt-0.5">${fmtCur(rem)}</div></div>
-      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><div class="text-[11px] text-amber-800">دين الشركة بعد الفاتورة</div><div class="text-sm font-extrabold text-amber-900 mt-0.5">${cid ? fmtCur(afterDebt) : '—'}</div></div>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><div class="text-[11px] text-amber-800">رصيد الشركة بعد العملية</div><div class="text-sm font-extrabold text-amber-900 mt-0.5">${cid ? (afterBalance >= 0 ? 'دين ' + fmtCur(afterBalance) : 'رصيد دائن ' + fmtCur(Math.abs(afterBalance))) : '—'}</div></div>
     </div>`;
   }
 }
@@ -4903,14 +5324,18 @@ async function savePurchase() {
   if (!(total > 0)) return warn('خطأ', 'أدخل إجمالي الفاتورة أو أضف أصنافاً بأسعار صحيحة');
   const paidEntered = parseEnteredSyp($('purPaidAmount').value, 0);
   if (paidEntered < 0) return warn('مبلغ غير صحيح', 'لا يمكن أن يكون المدفوع سالباً.', 'error');
-  if (roundMoney(paidEntered - total) > 0) return warn('المدفوع أكبر من الفاتورة', `المدفوع (${fmtCur(paidEntered)}) أكبر من إجمالي الفاتورة (${fmtCur(total)}). لم يتم حفظ الفاتورة حتى لا يُفقد فرق المبلغ. سجّل الفرق كتسديد/رصيد دائن مستقل بعد مراجعة الحركة.`, 'warning');
-  const paid = roundMoney(paidEntered);
+  const paid = roundMoney(Math.min(paidEntered, total));
+  const excess = Math.max(0, roundMoney(paidEntered - total));
   const rem = roundMoney(total - paid);
   const notes = ($('purNotes')?.value || '').trim();
-  const purId = 'pur_' + Date.now();
+  const purTs = Date.now();
+  const purId = 'pur_' + purTs + '_' + Math.random().toString(36).slice(2, 8);
   const code = ($('purPreviewCode')?.textContent || '').trim() || generatePurchaseCode();
   const itemsCopy = tempPurchaseItems.map(it => ({ ...it, total: calcLineTotal(it.costPrice, it.qty) }));
-  const prevCostMap = new Map(state.products.map(p => [p.id, toNum(p.cost)]));
+  const prevProductStates = state.products.map(p => ({
+    product: p, cost: p.cost, localTs: p._localTs, isDirty: p._isDirty, updatedAt: p.updatedAt
+  }));
+  const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
   itemsCopy.forEach(it => {
     const prod = state.products.find(p => p.id === it.productId);
     if (!prod) return;
@@ -4918,11 +5343,36 @@ async function savePurchase() {
     prod._localTs = Date.now();
     prod._isDirty = true;
   });
-  const pur = touchItem({ id: purId, code, ts: Date.now(), date: nowStr(), companyId: cid, companyName: comp ? comp.name : '', items: itemsCopy, total, paid, remaining: rem, notes, isManualDebt: itemsCopy.length === 0, exchangeRate: getRate() });
+  const pur = touchItem({ id: purId, code, ts: purTs, date: nowStr(), companyId: cid, companyName: comp ? comp.name : '', items: itemsCopy, total, paid, remaining: rem, notes, isManualDebt: itemsCopy.length === 0, exchangeRate: getRate() });
   state.purchases.push(pur);
+  let excessCompanyPayment = null;
+  if (excess > 0) {
+    const balanceBeforeExcess = getCompanyRawBalance(cid);
+    const paymentTs = Date.now();
+    excessCompanyPayment = touchItem({
+      id: 'cp_ex_' + purId + '_' + paymentTs + '_' + Math.random().toString(36).slice(2, 8),
+      ts: paymentTs, date: nowStr(), companyId: cid, companyName: comp ? comp.name : '',
+      amount: excess, method: 'نقدي (فائض فاتورة شراء)',
+      balanceBefore: balanceBeforeExcess, balanceAfter: roundMoney(balanceBeforeExcess - excess),
+      notes: 'سداد فائض فاتورة الشراء #' + code, purchaseId: purId, exchangeRate: getRate()
+    });
+    state.companyPayments.push(excessCompanyPayment);
+    logAudit('تسديد دين شركة من فائض فاتورة شراء', `${pur.companyName}: ${fmtCur(excess)}`);
+  }
   logAudit('فاتورة شراء', `فاتورة شراء #${code} من ${pur.companyName} بقيمة ${fmtCur(total)} — متبقٍ ${fmtCur(rem)}`);
   const ok = await saveToStorage();
-  if (!ok) { state.purchases.pop(); state.products.forEach(p => { if (prevCostMap.has(p.id)) p.cost = prevCostMap.get(p.id); }); return; }
+  if (!ok) {
+    state.purchases = state.purchases.filter(x => x !== pur);
+    if (excessCompanyPayment) state.companyPayments = state.companyPayments.filter(x => x !== excessCompanyPayment);
+    prevProductStates.forEach(s => {
+      s.product.cost = s.cost;
+      if (s.localTs === undefined) delete s.product._localTs; else s.product._localTs = s.localTs;
+      if (s.isDirty === undefined) delete s.product._isDirty; else s.product._isDirty = s.isDirty;
+      if (s.updatedAt === undefined) delete s.product.updatedAt; else s.product.updatedAt = s.updatedAt;
+    });
+    if (Array.isArray(state.auditLog)) state.auditLog.splice(auditLength);
+    return;
+  }
   tempPurchaseItems = []; closeModal('purchaseModal'); renderPurchases(); renderCompaniesGrid(); renderAll(); playSound('success'); toast('تم حفظ فاتورة الشراء');
 }
 window.savePurchase = savePurchase;
@@ -5017,6 +5467,91 @@ function openPersonDebtModal() {
   openModal('personDebtModal');
 }
 window.openPersonDebtModal = openPersonDebtModal;
+function stableCompanyProductId(companyId, index, name) {
+  const hash = (value) => {
+    let h = 2166136261;
+    for (const ch of String(value || '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(36);
+  };
+  return 'cp_' + hash(companyId) + '_' + Math.max(0, Number(index) || 0) + '_' + hash(normalizeArabic(String(name || '').trim()));
+}
+window.stableCompanyProductId = stableCompanyProductId;
+
+function mergeCompanyProductArrays(localArr, remoteArr, companyId, preferRemote) {
+  const map = new Map();
+  const add = (arr, isPreferred) => {
+    (Array.isArray(arr) ? arr : []).forEach((raw, index) => {
+      if (!raw || typeof raw !== 'object') return;
+      const item = { ...raw };
+      if (item.id == null) item.id = stableCompanyProductId(companyId, index, item.name);
+      if (item.sortOrder == null) item.sortOrder = index;
+      const key = String(item.id);
+      const prev = map.get(key);
+      if (!prev) { map.set(key, item); return; }
+      const pt = Math.max(toNum(prev.updatedAt), toNum(prev._localTs), toNum(prev.deletedAt));
+      const it = Math.max(toNum(item.updatedAt), toNum(item._localTs), toNum(item.deletedAt));
+      const chosen = it > pt || (it === pt && isPreferred) ? item : prev;
+      const merged = { ...chosen };
+      if (prev.isDeleted || item.isDeleted) {
+        merged.isDeleted = true;
+        merged.deletedAt = Math.max(toNum(prev.deletedAt), toNum(item.deletedAt));
+      }
+      map.set(key, merged);
+    });
+  };
+  add(localArr, !preferRemote);
+  add(remoteArr, !!preferRemote);
+  return Array.from(map.values()).sort((a, b) =>
+    (toNum(a.sortOrder) - toNum(b.sortOrder)) ||
+    (toNum(a.createdAt) - toNum(b.createdAt)) || String(a.id).localeCompare(String(b.id))
+  );
+}
+
+function mergeSyncedRecord(local, remote, collectionName, preferRemote) {
+  if (!local || !remote || !collectionName) return null;
+  const base = preferRemote ? remote : local;
+  if (collectionName === 'companies') {
+    const products = mergeCompanyProductArrays(local.products, remote.products, local.id || remote.id, preferRemote);
+    const archivedProductIds = Array.from(new Set([...(Array.isArray(local.archivedProductIds) ? local.archivedProductIds : []), ...(Array.isArray(remote.archivedProductIds) ? remote.archivedProductIds : [])].map(String)));
+    const fields = { products, archivedProductIds };
+    const changed = JSON.stringify(fields) !== JSON.stringify({ products: Array.isArray(base.products) ? base.products : [], archivedProductIds: Array.isArray(base.archivedProductIds) ? base.archivedProductIds.map(String) : [] });
+    return { fields, changed };
+  }
+  if (collectionName === 'personDebts') {
+    const byId = new Map();
+    [...(Array.isArray(local.history) ? local.history : []), ...(Array.isArray(remote.history) ? remote.history : [])].forEach((event, index) => {
+      if (!event || typeof event !== 'object') return;
+      const key = event.id != null ? String(event.id) : ['legacy', event.ts, event.kind, event.amount, event.note, index].join('_');
+      const prev = byId.get(key);
+      if (!prev || toNum(event.updatedAt || event.ts) >= toNum(prev.updatedAt || prev.ts)) byId.set(key, { ...event, id: event.id != null ? event.id : key });
+    });
+    let history = Array.from(byId.values()).sort((a, b) => toNum(a.ts) - toNum(b.ts) || String(a.id).localeCompare(String(b.id)));
+    const openingCandidates = history.filter(h => h.isOpeningBalance === true || String(h.id || '').startsWith('pdh_init_'));
+    const opening = (openingCandidates.length ? openingCandidates : history).slice().sort((a, b) => toNum(a.ts) - toNum(b.ts))[0] || null;
+    let openingAmount = base.openingAmount != null ? toNum(base.openingAmount) :
+      (local.openingAmount != null ? toNum(local.openingAmount) :
+      (remote.openingAmount != null ? toNum(remote.openingAmount) : (opening ? toNum(opening.amount) : toNum(base.amount) - toNum(base.creditBalance))));
+    if (opening) {
+      opening.isOpeningBalance = true;
+      history = history.filter(h => !(h.isOpeningBalance === true || String(h.id || '').startsWith('pdh_init_')) || String(h.id) === String(opening.id));
+    }
+    let net = openingAmount;
+    history.forEach(event => {
+      if (opening && String(event.id) === String(opening.id)) return;
+      if (event.kind === 'add') net += toNum(event.amount);
+      else if (event.kind === 'pay') net -= toNum(event.amount);
+    });
+    net = roundMoney(net);
+    const fields = { openingAmount: roundMoney(openingAmount), history, amount: Math.max(0, net), creditBalance: Math.max(0, roundMoney(-net)) };
+    const baseFields = { openingAmount: base.openingAmount, history: Array.isArray(base.history) ? base.history : [], amount: toNum(base.amount), creditBalance: toNum(base.creditBalance) };
+    return { fields, changed: JSON.stringify(fields) !== JSON.stringify(baseFields) };
+  }
+  return null;
+}
+window.mergeSyncedRecord = mergeSyncedRecord;
+
+function personDebtNetAmount(d) { return roundMoney(toNum(d && d.amount) - toNum(d && d.creditBalance)); }
+
 async function savePersonDebt() {
   const name = $('debtPersonName').value.trim(), phone = $('debtPersonPhone').value.trim();
   const type = document.querySelector('input[name="debtTypeRadio"]:checked')?.value || 'take';
@@ -5027,8 +5562,8 @@ async function savePersonDebt() {
   if (!(amount > 0)) return warn('خطأ', 'أدخل مبلغاً');
   const now = Date.now(), date = nowStr();
   const debtRecord = touchItem({
-    id: 'pd_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, name, phone, type, amount, notes, exchangeRate: getRate(),
-    history: [{ id: 'pdh_' + now, ts: now, date, kind: 'add', amount, note: notes || 'رصيد بداية' }]
+    id: 'pd_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, name, phone, type, amount, creditBalance: 0, openingAmount: amount, notes, exchangeRate: getRate(),
+    history: [{ id: 'pdh_' + now, ts: now, date, kind: 'add', amount, isOpeningBalance: true, note: notes || 'رصيد بداية' }]
   });
   const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
   state.personDebts.push(debtRecord);
@@ -5055,7 +5590,7 @@ function openAdjustPersonDebtModal(id, kind) {
       : '<i class="fa-solid fa-plus-circle text-ashour"></i> زيادة مبلغ الدين';
   }
   if ($('pdAdjName')) $('pdAdjName').textContent = `${d.name} (${d.type === 'take' ? 'لي' : 'له'})`;
-  if ($('pdAdjCurrentBal')) $('pdAdjCurrentBal').textContent = fmtCur(d.amount);
+  if ($('pdAdjCurrentBal')) { const net = personDebtNetAmount(d); $('pdAdjCurrentBal').textContent = net >= 0 ? fmtCur(net) : 'رصيد دائن ' + fmtCur(Math.abs(net)); }
   if ($('pdAdjCurLabel')) $('pdAdjCurLabel').textContent = state.displayCurrency === 'USD' ? '$' : 'ل.س.ج';
   if ($('pdAdjAmount')) $('pdAdjAmount').value = '';
   if ($('pdAdjNote')) $('pdAdjNote').value = '';
@@ -5077,7 +5612,7 @@ function fillPersonDebtAdjust(fraction) {
   const id = $('pdAdjId')?.value;
   const d = (state.personDebts || []).find(x => String(x.id) === String(id) && !x.isDeleted);
   if (!d) return;
-  const syp = toNum(d.amount) * Math.max(0, toNum(fraction));
+  const syp = Math.max(0, personDebtNetAmount(d)) * Math.max(0, toNum(fraction));
   const rate = getRate();
   const val = state.displayCurrency === 'USD' && rate > 0 ? Number((syp / rate).toFixed(2)) : roundMoney(syp);
   if ($('pdAdjAmount')) $('pdAdjAmount').value = val > 0 ? val : '';
@@ -5089,14 +5624,14 @@ function updatePersonDebtAdjustPreview() {
   const id = $('pdAdjId')?.value;
   const kind = $('pdAdjKind')?.value || 'add';
   const d = (state.personDebts || []).find(x => String(x.id) === String(id) && !x.isDeleted);
-  const cur = d ? toNum(d.amount) : 0;
+  const cur = d ? personDebtNetAmount(d) : 0;
   const raw = Math.max(0, toNum($('pdAdjAmount')?.value));
   const delta = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
-  const after = kind === 'pay' ? Math.max(0, roundMoney(cur - delta)) : roundMoney(cur + delta);
+  const after = kind === 'pay' ? roundMoney(cur - delta) : roundMoney(cur + delta);
   const el = $('pdAdjAfterVal');
   if (el) {
-    el.textContent = fmtCur(after);
-    el.className = after === 0 ? 'font-extrabold text-emerald-700 text-sm' : 'font-extrabold text-slate-800 text-sm';
+    el.textContent = after >= 0 ? fmtCur(after) : 'رصيد دائن ' + fmtCur(Math.abs(after));
+    el.className = after <= 0 ? 'font-extrabold text-emerald-700 text-sm' : 'font-extrabold text-slate-800 text-sm';
   }
 }
 window.updatePersonDebtAdjustPreview = updatePersonDebtAdjustPreview;
@@ -5109,18 +5644,29 @@ async function savePersonDebtAdjustment() {
   const raw = toNum($('pdAdjAmount')?.value);
   const delta = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
   if (!(delta > 0)) return warn('خطأ', 'أدخل مبلغاً صحيحاً');
-  if (kind === 'pay' && delta > toNum(d.amount)) {
-    return warn('تنبيه', 'المبلغ المدفوع (' + fmtCur(delta) + ') أكبر من الرصيد الحالي (' + fmtCur(d.amount) + ')');
+  const currentNet = personDebtNetAmount(d);
+  if (kind === 'pay' && delta > Math.max(0, currentNet)) {
+    return warn('تنبيه', 'المبلغ المدفوع (' + fmtCur(delta) + ') أكبر من الرصيد الحالي (' + fmtCur(Math.max(0, currentNet)) + ')');
   }
   const note = ($('pdAdjNote')?.value || '').trim() || (kind === 'pay' ? 'تسديد دفعة' : 'زيادة دين');
   const now = Date.now(), date = nowStr();
   const previous = JSON.parse(JSON.stringify(d));
   const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
-  if (!Array.isArray(d.history)) {
-    d.history = [{ id: 'pdh_init_' + now, ts: toNum(d.ts) || now, date: d.date || date, kind: 'add', amount: toNum(d.amount), note: d.notes || 'الرصيد السابق' }];
+  if (!Array.isArray(d.history)) d.history = [];
+  if (d.openingAmount == null) {
+    const orderedHistory = d.history.slice().sort((a, b) => toNum(a.ts) - toNum(b.ts));
+    const opening = orderedHistory.find(h => h && (h.isOpeningBalance === true || String(h.id || '').startsWith('pdh_init_'))) || orderedHistory[0];
+    d.openingAmount = opening ? toNum(opening.amount) : currentNet;
+    if (opening) opening.isOpeningBalance = true;
   }
-  d.history.push({ id: 'pdh_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, kind, amount: delta, note, ...(kind === 'pay' ? { cashMovement: true, cashDirection: d.type === 'take' ? 'in' : 'out' } : {}) });
-  d.amount = kind === 'pay' ? Math.max(0, roundMoney(toNum(d.amount) - delta)) : roundMoney(toNum(d.amount) + delta);
+  if (!d.history.some(h => h && h.isOpeningBalance === true)) {
+    d.history.unshift({ id: 'pdh_init_' + now, ts: toNum(d.ts) || now, date: d.date || date, kind: 'add', amount: toNum(d.openingAmount), isOpeningBalance: true, note: d.notes || 'الرصيد السابق' });
+  }
+  const opUid = window.crypto && typeof window.crypto.randomUUID === 'function' ? window.crypto.randomUUID() : now.toString(36) + '_' + Math.random().toString(36).slice(2, 12);
+  d.history.push({ id: 'pdh_' + opUid, ts: now, date, kind, amount: delta, note, ...(kind === 'pay' ? { cashMovement: true, cashDirection: d.type === 'take' ? 'in' : 'out' } : {}) });
+  const nextNet = kind === 'pay' ? roundMoney(currentNet - delta) : roundMoney(currentNet + delta);
+  d.amount = Math.max(0, nextNet);
+  d.creditBalance = Math.max(0, roundMoney(-nextNet));
   d.notes = note;
   touchItem(d);
   logAudit(kind === 'pay' ? 'تسديد دين شخصي' : 'زيادة دين شخصي', d.name + ': ' + (kind === 'pay' ? '-' : '+') + fmtCur(delta) + ' → المتبقي ' + fmtCur(d.amount));
@@ -5157,7 +5703,7 @@ function viewPersonDebtHistory(id) {
   }).join('');
   Swal.fire({
     title: `سجل حركات: ${esc(d.name)}`,
-    html: `<div class="text-right mb-2 text-xs font-bold text-slate-600">الرصيد الحالي: <b class="text-ashour">${fmtCur(d.amount)}</b></div><div class="max-h-64 overflow-y-auto">${rowsHtml}</div>`,
+    html: `<div class="text-right mb-2 text-xs font-bold text-slate-600">الرصيد الحالي: <b class="text-ashour">${personDebtNetAmount(d) >= 0 ? fmtCur(personDebtNetAmount(d)) : 'رصيد دائن ' + fmtCur(Math.abs(personDebtNetAmount(d)))}</b></div><div class="max-h-64 overflow-y-auto">${rowsHtml}</div>`,
     confirmButtonText: 'إغلاق',
     confirmButtonColor: '#0F5C4E'
   });
@@ -5167,8 +5713,8 @@ window.viewPersonDebtHistory = viewPersonDebtHistory;
 function renderPersonDebts() {
   const takeList = state.personDebts.filter(d => !d.isDeleted && d.type === 'take');
   const giveList = state.personDebts.filter(d => !d.isDeleted && d.type === 'give');
-  if ($('debtSumTake')) $('debtSumTake').textContent = fmtCur(sumList(takeList, d => d.amount));
-  if ($('debtSumGive')) $('debtSumGive').textContent = fmtCur(sumList(giveList, d => d.amount));
+  if ($('debtSumTake')) $('debtSumTake').textContent = fmtCur(sumList(takeList, d => Math.max(0, personDebtNetAmount(d))));
+  if ($('debtSumGive')) $('debtSumGive').textContent = fmtCur(sumList(giveList, d => Math.max(0, personDebtNetAmount(d))));
   const activeList = currentDebtTab === 'give' ? giveList : takeList;
   $('personDebtsTableBody').innerHTML = activeList.map(d => {
     const cnt = Array.isArray(d.history) ? d.history.length : 1;
@@ -5176,7 +5722,7 @@ function renderPersonDebts() {
     return `<tr class="hover:bg-slate-50 border-b border-slate-100">
       <td class="p-3 font-bold text-slate-800">${esc(d.name)}</td>
       <td class="p-3 text-xs text-slate-500">${esc(d.phone||'-')}</td>
-      <td class="p-3 font-extrabold ${d.type==='take'?'text-emerald-700':'text-rose-600'}">${fmtCur(d.amount)}</td>
+      <td class="p-3 font-extrabold ${personDebtNetAmount(d) < 0 ? 'text-sky-700' : (d.type==='take'?'text-emerald-700':'text-rose-600')}">${personDebtNetAmount(d) >= 0 ? fmtCur(personDebtNetAmount(d)) : 'رصيد دائن ' + fmtCur(Math.abs(personDebtNetAmount(d)))}</td>
       <td class="p-3 text-xs text-slate-600">${esc(d.notes||'-')}${cnt > 1 ? ` <span class="text-[10px] text-slate-400">(${cnt} حركات)</span>` : ''}</td>
       <td class="p-3 text-center whitespace-nowrap">
         <button type="button" onclick="openAdjustPersonDebtModal('${idEsc}', 'add')" class="bg-amber-50 text-amber-800 hover:bg-amber-500 hover:text-white border border-amber-200 px-2 py-1 rounded-lg text-xs font-bold ml-1" title="زيادة الدين"><i class="fa-solid fa-plus"></i> زيادة</button>
@@ -5408,24 +5954,8 @@ async function deleteInvoice(invId) {
     cancelButtonText: 'إلغاء'
   });
   if (!confirm.isConfirmed) return;
-  const returnChanges = archiveReturnsForInvoice(inv, 'invoice_archived');
-  const excessPaymentChanges = archiveExcessPaymentsForInvoice(inv, 'invoice_archived');
-  inv.isDeleted = true;
-  inv.deletedAt = Date.now();
-  inv._localTs = Date.now();
-  inv._isDirty = true;
-  recalculateClientAllocations(inv.clientId);
-  logAudit('أرشفة فاتورة', `${inv.id} (${fmtCur(inv.total)})`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    delete inv.isDeleted; delete inv.deletedAt; delete inv._isDirty;
-    restoreArchivedReturns(returnChanges);
-    restoreArchivedExcessPayments(excessPaymentChanges);
-    recalculateClientAllocations(inv.clientId);
-    return;
-  }
-  renderAll();
-  Swal.fire('تم', 'تم أرشفة الفاتورة', 'success');
+  const result = await requestSecureArchive('invoices', invId, { action: 'archive', auditType: 'أرشفة فاتورة', auditDetails: `${inv.id} (${fmtCur(inv.total)})` });
+  if (result && result.ok) { renderAll(); Swal.fire('تم', 'تم اعتماد أرشفة الفاتورة من الخادم', 'success'); }
 }
 window.deleteInvoice = deleteInvoice;
 
@@ -5436,20 +5966,8 @@ async function cancelInvoice(invId) {
   const invoice = state.invoices.find(x => x.id === invId); if (!invoice || invoice.status === 'cancelled') return;
   const r = await Swal.fire({ title: `إلغاء ${invoice.id}؟`, text: 'ستُعلَّم الفاتورة كملغاة ولن تُحسب في الديون.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
   if (!r.isConfirmed) return;
-  const returnChanges = archiveReturnsForInvoice(invoice, 'invoice_cancelled');
-  const excessPaymentChanges = archiveExcessPaymentsForInvoice(invoice, 'invoice_cancelled');
-  invoice.status = 'cancelled'; invoice.cancelledAt = nowStr(); invoice._localTs = Date.now(); invoice._isDirty = true;
-  recalculateClientAllocations(invoice.clientId);
-  logAudit('إلغاء فاتورة', `${invoice.id} (${fmtCur(invoice.total)})`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    invoice.status = 'active'; delete invoice.cancelledAt; delete invoice._isDirty;
-    restoreArchivedReturns(returnChanges);
-    restoreArchivedExcessPayments(excessPaymentChanges);
-    recalculateClientAllocations(invoice.clientId);
-    return;
-  }
-  renderAll(); playSound('success'); toast('تم الإلغاء');
+  const result = await requestSecureArchive('invoices', invId, { action: 'cancel', auditType: 'إلغاء فاتورة', auditDetails: `${invoice.id} (${fmtCur(invoice.total)})` });
+  if (result && result.ok) { renderAll(); playSound('success'); toast('تم اعتماد إلغاء الفاتورة من الخادم'); }
 }
 window.cancelInvoice = cancelInvoice;
 
@@ -5904,10 +6422,8 @@ async function deleteExpense(id) {
   if (!e) return;
   const r = await confirmArchive('حذف هذا المصروف؟');
   if (!r.isConfirmed) return;
-  e.isDeleted = true; e.deletedAt = Date.now(); e._localTs = Date.now(); e._isDirty = true;
-  await saveToStorage();
-  renderReports();
-  toast('تم حذف المصروف');
+  const result = await requestSecureArchive('dailyCloses', id, { auditType: 'أرشفة مصروف', auditDetails: `${e.title || e.description || 'مصروف'} — ${fmtCur(e.amount)}` });
+  if (result && result.ok) { renderReports(); toast('تم اعتماد أرشفة المصروف من الخادم'); }
 }
 window.deleteExpense = deleteExpense;
 
@@ -5965,6 +6481,15 @@ function _calcDailyCloseData(dayStr) {
   const compPaysToday = (state.companyPayments||[]).filter(cp => !cp.isDeleted && dayKey(cp.ts||0) === today);
   const expToday = (state.dailyCloses||[]).filter(x => x && !x.isDeleted && x.type === 'expense' && dayKey(x.ts||0) === today);
   const cashRetToday = (state.returns||[]).filter(r => !r.isDeleted && r.refundType === 'cash' && dayKey(r.ts||0) === today);
+  // Cash differences created by editing an invoice are booked on the edit day.
+  // The original-day cash amount remains represented by cashPaidAtOriginal.
+  const cashAdjustments = (state.invoices || [])
+    .filter(i => i && !i.isDeleted && i.status === 'active')
+    .flatMap(i => (Array.isArray(i.cashAdjustments) ? i.cashAdjustments : [])
+      .filter(a => a && dayKey(a.ts || 0) === today)
+      .map(a => toNum(a.amount)));
+  const cashAdjustmentsIn = roundMoney(sumList(cashAdjustments.filter(a => a > 0), a => a));
+  const cashAdjustmentsOut = roundMoney(sumList(cashAdjustments.filter(a => a < 0), a => Math.abs(a)));
   // Count only explicitly tagged new personal-debt settlements; never rewrite historical drawer closes.
   const personalDebtCashMoves = (state.personDebts || []).filter(d => d && !d.isDeleted).flatMap(d =>
     (Array.isArray(d.history) ? d.history : []).filter(h => h && h.cashMovement === true && h.kind === 'pay' && dayKey(h.ts || 0) === today)
@@ -5980,24 +6505,25 @@ function _calcDailyCloseData(dayStr) {
   const cashInvs = invs.filter(i => isCashPaymentMethod(i.paymentMethod));
   const nonCashInvs = invs.filter(i => !isCashPaymentMethod(i.paymentMethod));
 
-  const cashInSales = roundMoney(sumList(cashInvs, i => i.paid) + sumList(dSales.filter(s => isCashPaymentMethod(s.paymentMethod)), s => s.paid));
+  const cashInSales = roundMoney(sumList(cashInvs, i => i.cashPaidAtOriginal != null ? i.cashPaidAtOriginal : i.paid) + sumList(dSales.filter(s => isCashPaymentMethod(s.paymentMethod)), s => s.paid));
   const nonCashSales = roundMoney(sumList(nonCashInvs, i => i.paid) + sumList(dSales.filter(s => !isCashPaymentMethod(s.paymentMethod)), s => s.paid));
   const cashInPays = roundMoney(sumList(cashPays, p => p.amount));
   const nonCashPays = roundMoney(sumList(nonCashPaysArr, p => p.amount));
-  const cashIn = roundMoney(cashInSales + cashInPays + personalDebtCashIn);
+  const cashIn = roundMoney(cashInSales + cashInPays + personalDebtCashIn + cashAdjustmentsIn);
 
   const cashOutPurchases = roundMoney(sumList(purToday.filter(p => isCashPaymentMethod(p.paymentMethod)), p => p.paid));
   const cashOutCompany = roundMoney(sumList(cashCompPays, cp => cp.amount));
   const nonCashCompany = roundMoney(sumList(nonCashCompPaysArr, cp => cp.amount));
   const cashOutExpenses = roundMoney(sumList(expToday, e => e.amount));
   const cashOutReturns = roundMoney(sumList(cashRetToday, r => r.amount != null ? r.amount : r.total));
-  const cashOut = roundMoney(cashOutPurchases + cashOutCompany + cashOutExpenses + cashOutReturns + personalDebtCashOut);
+  const cashOut = roundMoney(cashOutPurchases + cashOutCompany + cashOutExpenses + cashOutReturns + personalDebtCashOut + cashAdjustmentsOut);
 
   const expectedCash = roundMoney(openingCash + cashIn - cashOut);
   return {
     today, openingCash, cashInSales, cashInPays, cashIn,
     cashOutPurchases, cashOutCompany, cashOutExpenses, cashOutReturns, cashOut,
-    nonCashSales, nonCashPays, nonCashCompany, personalDebtCashIn, personalDebtCashOut, expectedCash
+    nonCashSales, nonCashPays, nonCashCompany, personalDebtCashIn, personalDebtCashOut,
+    cashAdjustmentsIn, cashAdjustmentsOut, expectedCash
   };
 }
 
@@ -6028,11 +6554,13 @@ function openDailyCloseModal() {
     <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2 flex justify-between"><span>الرصيد الافتتاحي للدرج:</span><span class="text-indigo-800 font-extrabold">${fmtCur(d.openingCash || 0)}</span></div>
     <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>النقد الداخل (مبيعات كاش فقط):</span><span class="text-emerald-800">${fmtCur(d.cashInSales)}</span></div>
     <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>تسديدات الزبائن:</span><span class="text-emerald-800">${fmtCur(d.cashInPays)}</span></div>
+    ${d.cashAdjustmentsIn > 0 ? `<div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>زيادة نقدية بسبب تعديل فاتورة سابقة:</span><span class="text-emerald-800">+${fmtCur(d.cashAdjustmentsIn)}</span></div>` : ''}
     ${d.personalDebtCashIn > 0 ? `<div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>قبض ديون شخصية نقداً:</span><span class="text-emerald-800">${fmtCur(d.personalDebtCashIn)}</span></div>` : ''}
     <div class="bg-rose-50 border border-rose-200 rounded-xl p-2 flex justify-between"><span>المشتريات النقدية:</span><span class="text-rose-700">-${fmtCur(d.cashOutPurchases)}</span></div>
     <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>تسديدات الشركات:</span><span class="text-rose-700">-${fmtCur(d.cashOutCompany)}</span></div>
     <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>المصاريف النقدية:</span><span class="text-rose-700">-${fmtCur(d.cashOutExpenses)}</span></div>
     <div class="bg-amber-50 border border-amber-200 rounded-xl p-2 flex justify-between"><span>مرتجع كاش من الصندوق:</span><span class="text-amber-800">-${fmtCur(d.cashOutReturns)}</span></div>
+    ${d.cashAdjustmentsOut > 0 ? `<div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>إخراج نقدي بسبب تعديل فاتورة سابقة:</span><span class="text-rose-700">-${fmtCur(d.cashAdjustmentsOut)}</span></div>` : ''}
     ${d.personalDebtCashOut > 0 ? `<div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>دفع ديون شخصية نقداً:</span><span class="text-rose-700">-${fmtCur(d.personalDebtCashOut)}</span></div>` : ''}
     ${(d.nonCashSales + d.nonCashPays + d.nonCashCompany) > 0 ? `<div class="bg-slate-50 border border-slate-200 rounded-xl p-2 text-[11px] text-slate-600 flex justify-between"><span>حركات غير نقدية (تحويل/شيك — خارج الدرج):</span><span>داخل ${fmtCur((d.nonCashSales||0)+(d.nonCashPays||0))} | خارج ${fmtCur(d.nonCashCompany||0)}</span></div>` : ''}
     <div class="bg-slate-100 border rounded-xl p-2.5 flex justify-between"><span>النقد المتوقع في الدرج الآن:</span><span class="text-ashour font-extrabold">${fmtCur(d.expectedCash)}</span></div>`;
@@ -6148,30 +6676,28 @@ async function changePinCode() {
   const oldPin = ($('oldPinInput')?.value || '').trim();
   const newPin = ($('newPinInput')?.value || '').trim();
   if (!/^\d{4}$/.test(newPin)) return warn('رمز غير صالح', 'يجب أن يتكون رمز PIN من 4 أرقام');
-  const oldH = await hashPin(oldPin, state.pinSalt);
-  if (oldH !== state.pinHash) return warn('خطأ', 'الرمز الحالي غير صحيح', 'error');
-  const prev = {
-    pinSalt: state.pinSalt,
-    pinHash: state.pinHash,
-    pinLength: state.pinLength,
-    pinChangedByUser: state.pinChangedByUser
-  };
-  state.pinSalt = generateSalt();
-  state.pinHash = await hashPin(newPin, state.pinSalt);
-  state.pinLength = 4;
-  state.pinChangedByUser = true;
-  logAudit('تغيير رمز PIN', 'تم تحديث رمز الدخول');
-  const ok = await saveToStorage();
-  if (!ok) {
-    state.pinSalt = prev.pinSalt;
-    state.pinHash = prev.pinHash;
-    state.pinLength = prev.pinLength;
-    state.pinChangedByUser = prev.pinChangedByUser;
-    return;
+  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
+    return warn('الاتصال مطلوب', 'يجب الاتصال بالإنترنت وتسجيل الدخول لتعيين رمز الحماية على الخادم.');
   }
-  $('oldPinInput').value = ''; $('newPinInput').value = '';
-  playSound('success'); toast('تم تغيير رمز PIN');
+  try {
+    const setPin = firebase.functions('us-central1').httpsCallable('setArchivePin');
+    await setPin({ newPin, oldPin: oldPin || null });
+    state.pinSalt = generateSalt();
+    state.pinHash = await hashPin(newPin, state.pinSalt);
+    state.pinLength = 4; state.pinChangedByUser = true;
+    state.pinAttempts = 0; state.pinLockUntil = 0;
+    await saveToStorage({ touchTime: false });
+    $('oldPinInput').value = ''; $('newPinInput').value = '';
+    if ($('pinOverlay')) $('pinOverlay').classList.add('hidden');
+    resetAutoLock();
+    playSound('success'); toast('تم تعيين رمز الحماية على الخادم بنجاح');
+  } catch (e) {
+    console.error('setArchivePin', e);
+    const msg = e && e.code === 'functions/permission-denied' ? 'رمز PIN الحالي غير صحيح.' : ((e && e.message) || 'تعذر حفظ رمز الحماية.');
+    warn('تعذر تغيير الرمز', msg, 'error');
+  }
 }
+
 window.saveStoreSettings = saveStoreSettings;
 window.saveTaxSettings = saveTaxSettings;
 window.saveExchangeRateSetting = saveExchangeRateSetting;
