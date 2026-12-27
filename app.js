@@ -2548,6 +2548,8 @@ async function flushPendingInvoiceEditRestores() {
   _flushingInvoiceEditRestores = true;
   try {
     const { uid, db, sync } = await ensureArchiveCloudReady();
+    const FieldValue = window.firebase && window.firebase.firestore && window.firebase.firestore.FieldValue;
+    if (!FieldValue) throw new Error('مكتبة Firestore غير جاهزة للاستعادة.');
     const pending = state.pendingInvoiceEditRestores.slice();
     let changedLocal = false;
 
