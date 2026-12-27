@@ -30,7 +30,7 @@ npm run test:rules --prefix functions
 1. من Firebase Console أنشئ Service Account مخصصاً للنشر بصلاحيات Firebase Admin وCloud Functions Admin وFirestore Admin وCloud Build Editor وCloud Run Admin وEventarc Admin وService Account User وArtifact Registry Administrator وService Usage Consumer.
 2. أضف مفتاح JSON كـ GitHub Actions repository secret بالاسم `FIREBASE_SERVICE_ACCOUNT_ASHOUR_POS` من Settings → Secrets and variables → Actions.
 3. افتح Actions → Deploy Firebase security backend.
-4. اختر الفرع `phase-3-server-side-archive-security`، واختر `functions` أولاً واكتب `DEPLOY` في خانة التأكيد.
+4. اختر الفرع `main`، واختر `functions` أولاً واكتب `DEPLOY` في خانة التأكيد.
 5. بعد تحديث الواجهة على الأجهزة الثلاثة، شغّل workflow مرة ثانية واختر `firestore-rules`.
 
 لا تضع ملف المفتاح في المستودع أو في المحادثة. يتطلب نشر Cloud Functions تفعيل خطة Blaze. سير العمل ينشر Functions وFirestore Rules فقط، ولا ينشر واجهة GitHub Pages.
