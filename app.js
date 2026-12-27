@@ -6669,16 +6669,26 @@ window.addEventListener('DOMContentLoaded', () => { setTimeout(checkOverdueDebts
 function exportReportCSV() {
   const f = $('repFrom')?.value ? new Date($('repFrom').value + 'T00:00:00').getTime() : 0;
   const t = $('repTo')?.value ? new Date($('repTo').value + 'T23:59:59').getTime() : Infinity;
-  const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= f && (i.ts||0) <= t);
+  const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts || 0) >= f && (i.ts || 0) <= t);
+  const dSales = (state.directSales || []).filter(s => s && !s.isDeleted && (s.ts || 0) >= f && (s.ts || 0) <= t);
   const escapeCSV = (v) => {
     if (v === null || v === undefined) return '';
     let s = String(v);
     if (/[",\r\n;]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
     return s;
   };
-  let csv = '\uFEFFid,date,client,total,paid,remaining,profit\n';
+  let csv = '\uFEFFtype,id,date,client,total,paid,returns,remaining,profit\n';
   invs.forEach(i => {
-    csv += [escapeCSV(i.id), escapeCSV(i.date), escapeCSV(i.clientName), toNum(i.total), toNum(i.paid), toNum(i.remaining), toNum(i.profit)].join(',') + '\n';
+    csv += [
+      escapeCSV('فاتورة'), escapeCSV(i.id), escapeCSV(i.date), escapeCSV(i.clientName),
+      toNum(i.total), invoicePaidTotal(i), toNum(i.returnSettled), invOutstanding(i), toNum(i.profit)
+    ].join(',') + '\n';
+  });
+  dSales.forEach(s => {
+    csv += [
+      escapeCSV('بيع مباشر'), escapeCSV(s.id), escapeCSV(s.date), escapeCSV(s.clientName),
+      toNum(s.total), directSalePaidTotal(s), toNum(s.returnSettled), directSaleOutstanding(s), toNum(s.profit)
+    ].join(',') + '\n';
   });
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `sales_report_${dayKey(Date.now())}.csv`; a.click();
