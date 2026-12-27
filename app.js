@@ -6555,37 +6555,57 @@ function computeDebtAging() {
   (state.clients || []).filter(c => c && c.id !== 'c1' && !c.isDeleted).forEach(c => {
     const rawBal = getClientRawBalance(c.id);
     if (!(rawBal > 0)) return;
+
+    const receivables = [];
+    const openingOutstanding = Math.max(0, roundMoney(toNum(c.openingDebt) - toNum(c.openingDebtSettled)));
+    if (openingOutstanding > 0) {
+      const parsedOpeningTs = Number(c.openingDebtTs) || (c.openingDebtDate ? new Date(c.openingDebtDate).getTime() : 0);
+      receivables.push({ amount: openingOutstanding, ts: Number.isFinite(parsedOpeningTs) && parsedOpeningTs > 0 ? parsedOpeningTs : null });
+    }
+
+    (state.invoices || []).filter(i =>
+      i && !i.isDeleted && i.status === 'active' &&
+      String(i.clientId) === String(c.id) && invOutstanding(i) > 0
+    ).forEach(inv => {
+      const ts = Number(inv.ts);
+      receivables.push({ amount: invOutstanding(inv), ts: Number.isFinite(ts) && ts > 0 ? ts : null });
+    });
+
+    (state.directSales || []).filter(s =>
+      s && !s.isDeleted && String(s.clientId) === String(c.id) && directSaleOutstanding(s) > 0
+    ).forEach(sale => {
+      const ts = Number(sale.ts);
+      receivables.push({ amount: directSaleOutstanding(sale), ts: Number.isFinite(ts) && ts > 0 ? ts : null });
+    });
+
+    // الأقدم المؤرخ أولاً؛ السجلات بلا تاريخ تُعرض في خانة غير مصنّف بدلاً من افتراض عمرها.
+    receivables.sort((a, b) => {
+      if (a.ts == null && b.ts == null) return 0;
+      if (a.ts == null) return 1;
+      if (b.ts == null) return -1;
+      return a.ts - b.ts;
+    });
+
     let rem = rawBal;
     let c30 = 0, c60 = 0, c90 = 0, c90p = 0, cUnclass = 0, maxAge = 0;
-    const invs = (state.invoices || [])
-      .filter(i => !i.isDeleted && i.status === 'active' && String(i.clientId) === String(c.id) && invOutstanding(i) > 0)
-      .sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    invs.forEach(inv => {
+    receivables.forEach(item => {
       if (rem <= 0) return;
-      const take = Math.min(rem, invOutstanding(inv));
-      const days = Math.max(0, Math.floor((now - (inv.ts || now)) / 86400000));
-      if (days > maxAge) maxAge = days;
-      if (days <= 30) c30 += take;
-      else if (days <= 60) c60 += take;
-      else if (days <= 90) c90 += take;
-      else c90p += take;
+      const take = Math.min(rem, item.amount);
+      if (!(take > 0)) return;
+      if (item.ts == null) {
+        cUnclass = roundMoney(cUnclass + take);
+      } else {
+        const days = Math.max(0, Math.floor((now - item.ts) / 86400000));
+        if (days > maxAge) maxAge = days;
+        if (days <= 30) c30 = roundMoney(c30 + take);
+        else if (days <= 60) c60 = roundMoney(c60 + take);
+        else if (days <= 90) c90 = roundMoney(c90 + take);
+        else c90p = roundMoney(c90p + take);
+      }
       rem = roundMoney(rem - take);
     });
-    // الرصيد الافتتاحي يُصنّف بتاريخه إن وُجد، وما تبقى بدون ربط يذهب لخانة "غير مصنّف" لا +90
-    if (rem > 0 && toNum(c.openingDebt) > 0 && (c.openingDebtDate || c.openingDebtTs)) {
-      const odTs = Number(c.openingDebtTs) || new Date(c.openingDebtDate).getTime();
-      if (Number.isFinite(odTs) && odTs > 0) {
-        const odTake = Math.min(rem, toNum(c.openingDebt));
-        const odDays = Math.max(0, Math.floor((now - odTs) / 86400000));
-        if (odDays > maxAge) maxAge = odDays;
-        if (odDays <= 30) c30 += odTake;
-        else if (odDays <= 60) c60 += odTake;
-        else if (odDays <= 90) c90 += odTake;
-        else c90p += odTake;
-        rem = roundMoney(rem - odTake);
-      }
-    }
-    if (rem > 0) cUnclass += rem;
+    if (rem > 0) cUnclass = roundMoney(cUnclass + rem);
+
     buckets.d30 = roundMoney(buckets.d30 + c30);
     buckets.d60 = roundMoney(buckets.d60 + c60);
     buckets.d90 = roundMoney(buckets.d90 + c90);
@@ -6616,7 +6636,7 @@ function renderDebtAgingReport() {
       <div class="bg-rose-50 border border-rose-200 rounded-xl p-2"><span class="block text-rose-700">+90 يوم</span><span class="text-sm text-rose-900">${fmtCur(ag.d90p)}</span></div>
       <div class="bg-slate-100 border border-slate-300 rounded-xl p-2"><span class="block text-slate-700">غير مصنّف</span><span class="text-sm text-slate-900">${fmtCur(ag.unclassified)}</span></div>
     </div>
-    ${ag.clients.length ? `<div class="overflow-x-auto max-h-64 overflow-y-auto border border-slate-200 rounded-xl"><table class="w-full text-right text-xs"><thead class="bg-slate-100 text-slate-700 font-bold"><tr><th class="p-2">الزبون</th><th class="p-2">إجمالي الدين</th><th class="p-2">المتأخر (+30 يوم)</th><th class="p-2">أقدم فاتورة</th></tr></thead><tbody class="divide-y divide-slate-100">${ag.clients.slice(0, 20).map(cl => `<tr class="hover:bg-slate-50 cursor-pointer" onclick="openClientLedger('${esc(cl.id)}')"><td class="p-2 font-bold text-ashour underline">${esc(cl.name)}</td><td class="p-2 font-bold">${fmtCur(cl.total)}</td><td class="p-2 font-bold ${cl.overdue > 0 ? 'text-rose-600' : 'text-slate-400'}">${fmtCur(cl.overdue)}</td><td class="p-2 text-slate-500">${cl.maxAge} يوم</td></tr>`).join('')}</tbody></table></div>` : `<div class="text-center text-xs text-slate-400 py-2">لا توجد ديون مفتوحة حالياً</div>`}`;
+    ${ag.clients.length ? `<div class="overflow-x-auto max-h-64 overflow-y-auto border border-slate-200 rounded-xl"><table class="w-full text-right text-xs"><thead class="bg-slate-100 text-slate-700 font-bold"><tr><th class="p-2">الزبون</th><th class="p-2">إجمالي الدين</th><th class="p-2">المتأخر (+30 يوم)</th><th class="p-2">أقدم مستحق مؤرخ</th></tr></thead><tbody class="divide-y divide-slate-100">${ag.clients.slice(0, 20).map(cl => `<tr class="hover:bg-slate-50 cursor-pointer" onclick="openClientLedger('${esc(cl.id)}')"><td class="p-2 font-bold text-ashour underline">${esc(cl.name)}</td><td class="p-2 font-bold">${fmtCur(cl.total)}</td><td class="p-2 font-bold ${cl.overdue > 0 ? 'text-rose-600' : 'text-slate-400'}">${fmtCur(cl.overdue)}</td><td class="p-2 text-slate-500">${cl.maxAge} يوم</td></tr>`).join('')}</tbody></table></div>` : `<div class="text-center text-xs text-slate-400 py-2">لا توجد ديون مفتوحة حالياً</div>`}`;
 }
 
 // 3.10 تنبيهات الديون المتأخرة عند فتح التطبيق
