@@ -171,12 +171,20 @@ service cloud.firestore {
       allow delete: if ownerHasWipeLock(uid);
     }
 
-    // Non-archive collections. Company product arrays remain embedded in company
-    // documents and need a separate schema migration before field-level archive
-    // authorization can be enforced safely without blocking normal price edits.
+    // Company documents may still be edited by the client, but the embedded
+    // products array is server-owned so its archive flag cannot be changed from DevTools.
+    match /users/{uid}/companies/{docId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid);
+      allow update: if isOwner(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['products']);
+      allow delete: if ownerHasWipeLock(uid);
+    }
+
+    // Remaining non-archive collections.
     match /users/{uid}/{collection}/{docId} {
       allow read, write: if isOwner(uid) && collection in [
-        'clients', 'companies', 'tombstones', 'print_queue'
+        'clients', 'tombstones', 'print_queue'
       ];
     }
 
