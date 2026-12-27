@@ -143,8 +143,8 @@ test('allocation rollback restores a direct-sale settlement', () => {
 
 test('weekly reconciliation checks stored allocations, not only the repeated balance formula', () => {
   const state = fixture({
-    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', remaining: 100, settled: 40 }],
-    directSales: [{ id: 'sale-1', clientId: 'c2', remaining: 50, settled: 10 }],
+    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', remaining: 100, settled: 40, paymentSettled: 40, returnSettled: 0 }],
+    directSales: [{ id: 'sale-1', clientId: 'c2', remaining: 50, settled: 10, paymentSettled: 10, returnSettled: 0 }],
     payments: [
       { id: 'pay-1', clientId: 'c2', amount: 40, allocations: [{ invoiceId: 'invoice-1', amount: 40 }] },
       { id: 'pay-2', clientId: 'c2', amount: 10, allocations: [{ directSaleId: 'sale-1', type: 'directSale', amount: 10 }] }
