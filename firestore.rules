@@ -1,7 +1,6 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // جميع الأجهزة الثلاثة تستخدم حساب Firebase نفسه؛ لا يُسمح إلا لصاحب UID بالوصول.
     function isOwner(uid) {
       return request.auth != null && request.auth.uid == uid;
     }
@@ -10,24 +9,54 @@ service cloud.firestore {
       return v is number && v >= 0;
     }
 
-    // لا يُسمح بالحذف الفعلي للسجلات المالية إلا أثناء استبدال/تصفير
-    // بدأه صاحب الحساب بعد تثبيت قفل الصيانة على وثيقة الإعدادات.
     function ownerHasWipeLock(uid) {
       return isOwner(uid)
         && exists(/databases/$(database)/documents/users/$(uid)/store/settings)
-        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true;
+        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true
+        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeAuthorized == true;
     }
 
-    // إعدادات المتجر والعدادات.
+    // يمنع المتصفح من تغيير حالة الأرشفة أو الإلغاء؛ Cloud Functions فقط تستخدم Admin SDK.
+    function archiveStateUnchanged() {
+      return request.resource.data.get('isDeleted', false) is bool
+        && (request.resource.data.get('isDeleted', false) != true || resource.data.get('isDeleted', false) == true)
+        && (request.resource.data.get('status', '') != 'cancelled' || resource.data.get('status', '') == 'cancelled');
+    }
+
+    function createAsActiveRecord() {
+      return request.resource.data.get('isDeleted', false) is bool
+        && request.resource.data.get('isDeleted', false) != true
+        && request.resource.data.get('status', '') != 'cancelled';
+    }
+
+    function companyProductListNotShrunk() {
+      return resource.data.get('products', []) is list
+        && request.resource.data.get('products', []) is list
+        && request.resource.data.get('products', []).size() >= resource.data.get('products', []).size();
+    }
+
+    match /users/{uid}/security/{docId} {
+      allow read, write: if false;
+    }
+
     match /users/{uid}/store/{docId} {
-      allow read, write: if isOwner(uid);
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.get('wipeLock', false) != true
+        && request.resource.data.get('wipeAuthorized', false) != true;
+      allow update: if isOwner(uid)
+        && (request.resource.data.get('wipeLock', false) != true || resource.data.get('wipeLock', false) == true)
+        && (request.resource.data.get('wipeAuthorized', false) != true || resource.data.get('wipeAuthorized', false) == true);
+      allow delete: if isOwner(uid) && docId != 'settings' && ownerHasWipeLock(uid);
     }
 
-    // السجلات المالية: فحوص نوعية أساسية مع الإبقاء على إمكان الاستعادة الكاملة.
-    // الحذف مقصور على صاحب الحساب لدعم الاستبدال الكامل والتصفير الذي يطلبه المالك.
     match /users/{uid}/invoices/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid)
+      allow create: if isOwner(uid) && createAsActiveRecord()
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
+        && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
+      allow update: if isOwner(uid) && archiveStateUnchanged()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
@@ -36,21 +65,28 @@ service cloud.firestore {
 
     match /users/{uid}/payments/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid)
+      allow create: if isOwner(uid) && createAsActiveRecord()
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
+      allow update: if isOwner(uid) && archiveStateUnchanged()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/returns/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid)
+      allow create: if isOwner(uid) && createAsActiveRecord()
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
+      allow update: if isOwner(uid) && archiveStateUnchanged()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/purchases/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid)
+      allow create: if isOwner(uid) && createAsActiveRecord()
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
+      allow update: if isOwner(uid) && archiveStateUnchanged()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
       allow delete: if ownerHasWipeLock(uid);
@@ -58,14 +94,20 @@ service cloud.firestore {
 
     match /users/{uid}/companyPayments/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid)
+      allow create: if isOwner(uid) && createAsActiveRecord()
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
+      allow update: if isOwner(uid) && archiveStateUnchanged()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/directSales/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid)
+      allow create: if isOwner(uid) && createAsActiveRecord()
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
+        && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
+      allow update: if isOwner(uid) && archiveStateUnchanged()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
@@ -74,7 +116,10 @@ service cloud.firestore {
 
     match /users/{uid}/refunds/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid)
+      allow create: if isOwner(uid) && createAsActiveRecord()
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total));
+      allow update: if isOwner(uid) && archiveStateUnchanged()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total));
       allow delete: if ownerHasWipeLock(uid);
@@ -82,7 +127,11 @@ service cloud.firestore {
 
     match /users/{uid}/dailyCloses/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid)
+      allow create: if isOwner(uid) && createAsActiveRecord()
+        && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
+        && (!('actualCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.actualCash))
+        && (!('expectedCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.expectedCash));
+      allow update: if isOwner(uid) && archiveStateUnchanged()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('actualCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.actualCash))
         && (!('expectedCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.expectedCash));
@@ -91,22 +140,37 @@ service cloud.firestore {
 
     match /users/{uid}/noInvoiceItems/{docId} {
       allow read: if isOwner(uid);
-      allow create, update: if isOwner(uid)
+      allow create: if isOwner(uid) && createAsActiveRecord()
+        && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
+        && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
+      allow update: if isOwner(uid) && archiveStateUnchanged()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
       allow delete: if ownerHasWipeLock(uid);
     }
 
-    // مجموعات غير مالية مستخدمة في التطبيق، بما فيها طابور الطباعة.
-    // لا توجد قاعدة عامة تمنح إذناً إضافياً لأي مجموعة غير معروفة.
     match /users/{uid}/{collection}/{docId} {
-      allow read, write: if isOwner(uid) && collection in [
+      allow read: if isOwner(uid) && collection in [
         'clients', 'products', 'orders', 'personDebts', 'companies',
         'heldInvoices', 'tombstones', 'print_queue'
       ];
+      allow create: if isOwner(uid) && collection in [
+        'clients', 'products', 'orders', 'personDebts', 'companies',
+        'heldInvoices', 'tombstones', 'print_queue'
+      ] && createAsActiveRecord()
+        && (collection != 'companies' || request.resource.data.get('archivedProductIds', []) == []);
+      allow update: if isOwner(uid) && collection in [
+        'clients', 'products', 'orders', 'personDebts', 'companies',
+        'heldInvoices', 'tombstones', 'print_queue'
+      ] && archiveStateUnchanged()
+        && (collection != 'companies' || request.resource.data.get('archivedProductIds', []) == resource.data.get('archivedProductIds', []))
+        && (collection != 'companies' || companyProductListNotShrunk());
+      allow delete: if isOwner(uid) && collection in [
+        'clients', 'products', 'orders', 'personDebts', 'companies',
+        'heldInvoices', 'tombstones', 'print_queue'
+      ] && (collection == 'print_queue' || ownerHasWipeLock(uid));
     }
 
-    // أي مسار آخر مرفوض افتراضياً.
     match /{document=**} {
       allow read, write: if false;
     }

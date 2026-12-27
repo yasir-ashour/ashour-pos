@@ -1,0 +1,21 @@
+{
+  "name": "ashour-pos-functions",
+  "private": true,
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "scripts": {
+    "lint": "node --check index.js",
+    "test:rules": "cd .. && firebase emulators:exec --config firebase.json --only firestore --project demo-ashour-pos \"node functions/test/firestore-rules.test.js\""
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.3.2"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.0.2",
+    "firebase-tools": "^14.0.0"
+  }
+}
