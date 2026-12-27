@@ -48,6 +48,7 @@ const {
     const settings = doc(db, 'users/owner-1/store/settings');
     await assertSucceeds(setDoc(settings, { wipeLock: false, cloudEpoch: 1 }));
     await assertFails(updateDoc(settings, { wipeLock: true }));
+    await assertFails(updateDoc(settings, { wipeAuthorized: true }));
     await assertFails(setDoc(doc(db, 'users/owner-1/security/archivePin'), {
       salt: 'not-readable', hash: 'not-writable'
     }));
@@ -68,7 +69,7 @@ const {
 
     await env.withSecurityRulesDisabled(async (adminContext) => {
       await setDoc(doc(adminContext.firestore(), 'users/owner-1/store/settings'), {
-        wipeLock: true, cloudEpoch: 2
+        wipeLock: true, wipeAuthorized: true, cloudEpoch: 2
       });
     });
     await assertSucceeds(deleteDoc(invoice));
