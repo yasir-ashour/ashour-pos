@@ -32,11 +32,10 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_ASHOUR_POS }}
       - name: Install Firebase Functions dependencies
-        if: ${{ github.event.inputs.target == 'functions' }}
         run: npm install --prefix functions --no-audit --no-fund
       - name: Deploy Cloud Functions
         if: ${{ github.event.inputs.target == 'functions' }}
         run: ./functions/node_modules/.bin/firebase deploy --only functions --project ashour-pos --non-interactive
       - name: Deploy Firestore Rules
         if: ${{ github.event.inputs.target == 'firestore-rules' }}
-        run: npx --yes firebase-tools deploy --only firestore:rules --project ashour-pos --non-interactive
+        run: ./functions/node_modules/.bin/firebase deploy --only firestore:rules --project ashour-pos --non-interactive
