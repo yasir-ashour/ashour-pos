@@ -2064,14 +2064,137 @@ async function loadOrderToPOS(orderId) {
 }
 window.loadOrderToPOS = loadOrderToPOS;
 
+async function askForArchivePin() {
+  const result = await Swal.fire({
+    title: 'تأكيد الأرشفة',
+    text: 'أدخل رمز الأرشفة المعتمد على خادم المتجر.',
+    input: 'password',
+    inputAttributes: { maxlength: 4, inputmode: 'numeric', autocomplete: 'off' },
+    inputPlaceholder: '••••',
+    showCancelButton: true,
+    confirmButtonText: 'تحقق وأرشف',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#0F5C4E',
+    inputValidator: value => (!/^\\d{4}$/.test(String(value || ''))) ? 'أدخل أربعة أرقام' : null
+  });
+  return result.isConfirmed ? String(result.value || '') : '';
+}
+
+function savePendingArchiveRequest(request) {
+  if (!Array.isArray(state.pendingArchiveRequests)) state.pendingArchiveRequests = [];
+  const key = String(request.requestId || ('arq_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8)));
+  if (!state.pendingArchiveRequests.some(x => x && x.requestId === key)) {
+    state.pendingArchiveRequests.push({
+      ...request,
+      requestId: key,
+      status: 'waiting_connection',
+      createdAt: Date.now()
+    });
+  }
+  return AshourDB.save(state).then(() => {
+    toast('تم حفظ طلب الأرشفة محلياً. سيطلب رمز الأرشفة عند عودة الإنترنت ولن يتغير السجل قبل موافقة الخادم.', 'info');
+    return { queued: true };
+  });
+}
+
+async function callServerArchive(request, pin) {
+  if (!navigator.onLine) throw new Error('offline');
+  if (!window.firebaseFunctions || !window.FireSync || !window.FireSync.currentUser) {
+    throw new Error('تعذر الاتصال بخدمة الأمان. تأكد من تسجيل الدخول وأن خدمة Firebase Functions منشورة.');
+  }
+  const callable = window.firebaseFunctions.httpsCallable('archiveRecord');
+  const response = await callable({
+    collection: request.collection,
+    id: request.id || undefined,
+    ids: request.ids || undefined,
+    operation: request.operation || 'archive',
+    reason: request.reason || 'archived',
+    pin
+  });
+  if (!response || !response.data || response.data.ok !== true) throw new Error('لم يؤكد الخادم الأرشفة.');
+  return response.data;
+}
+
+async function refreshAfterServerArchive() {
+  const fs = window.FireSync;
+  if (fs && fs.currentUser && typeof fs._pullDeltaCollections === 'function') {
+    await fs._pullDeltaCollections(fs.currentUser.uid, false);
+  }
+  if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
+  if (typeof safeRenderAll === 'function') safeRenderAll();
+  else if (typeof renderAll === 'function') renderAll();
+}
+
+async function requestSecureArchive(request) {
+  if (!navigator.onLine) return savePendingArchiveRequest(request);
+  const pin = await askForArchivePin();
+  if (!pin) return { cancelled: true };
+  try {
+    await callServerArchive(request, pin);
+    await refreshAfterServerArchive();
+    return { ok: true };
+  } catch (error) {
+    const code = String(error && (error.code || error.message) || '');
+    if (!navigator.onLine || /offline|unavailable|deadline-exceeded|network-request-failed/i.test(code)) {
+      return savePendingArchiveRequest(request);
+    }
+    const message = error && error.message ? error.message : 'رفض الخادم عملية الأرشفة.';
+    await warn('لم تتم الأرشفة', message, 'error');
+    return { error: true };
+  }
+}
+
+let _processingPendingArchives = false;
+async function processPendingArchiveRequests() {
+  if (_processingPendingArchives || !navigator.onLine || !window.FireSync || !window.FireSync.currentUser) return;
+  if (!Array.isArray(state.pendingArchiveRequests) || !state.pendingArchiveRequests.length) return;
+  _processingPendingArchives = true;
+  try {
+    for (const request of [...state.pendingArchiveRequests]) {
+      if (!navigator.onLine) break;
+      const pin = await askForArchivePin();
+      if (!pin) break;
+      try {
+        await callServerArchive(request, pin);
+        state.pendingArchiveRequests = state.pendingArchiveRequests.filter(x => x.requestId !== request.requestId);
+        await refreshAfterServerArchive();
+        toast('تم اعتماد طلب الأرشفة المعلّق من الخادم.', 'success');
+      } catch (error) {
+        const code = String(error && (error.code || error.message) || '');
+        if (!navigator.onLine || /offline|unavailable|deadline-exceeded|network-request-failed/i.test(code)) break;
+        await warn('تعذر اعتماد طلب الأرشفة', error && error.message ? error.message : 'رفض الخادم الطلب.', 'error');
+        break;
+      }
+    }
+    await AshourDB.save(state);
+  } finally {
+    _processingPendingArchives = false;
+  }
+}
+window.addEventListener('online', () => setTimeout(processPendingArchiveRequests, 1200));
+setInterval(() => {
+  if (navigator.onLine && Array.isArray(state.pendingArchiveRequests) && state.pendingArchiveRequests.length) {
+    processPendingArchiveRequests();
+  }
+}, 15000);
+window.processPendingArchiveRequests = processPendingArchiveRequests;
+
 async function softDeleteItem(arrName, id, auditType, describe) {
   const item = (state[arrName] || []).find(x => String(x.id) === String(id));
   if (!item || item.isDeleted) return false;
-  item.isDeleted = true; item.deletedAt = Date.now(); item._localTs = Date.now(); item._isDirty = true;
-  logAudit(auditType, describe(item));
-  const ok = await saveToStorage();
-  if (!ok) { delete item.isDeleted; delete item.deletedAt; return false; }
-  return true;
+  const result = await requestSecureArchive({
+    collection: arrName,
+    id: String(id),
+    operation: 'archive',
+    reason: auditType || 'archived',
+    title: describe ? describe(item) : String(id)
+  });
+  if (result && result.ok) {
+    logAudit(auditType || 'أرشفة سجل', describe ? describe(item) : String(id));
+    return true;
+  }
+  if (result && result.queued) return false;
+  return false;
 }
 
 function confirmArchive(title) {
