@@ -2162,14 +2162,26 @@ async function executePendingArchive(op, pin) {
 
 async function requestSecureArchive(collection, docId, options = {}) {
   const op = { collection, docId: String(docId), action: options.action || 'archive', replacementId: options.replacementId || null, productId: options.productId || null, productIndex: options.productIndex == null ? null : options.productIndex, auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
-  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return enqueuePendingArchive(op);
+  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
+    if (op.action === 'replace') {
+      warn('الاتصال مطلوب', 'لا يمكن أرشفة الفاتورة الأصلية للتعديل دون اتصال. لم يتم حفظ أي تغيير.');
+      return { ok: false, offline: true };
+    }
+    return enqueuePendingArchive(op);
+  }
   const pin = await askArchivePin();
   if (!pin) return { cancelled: true };
   try {
     return { ok: true, result: await executePendingArchive(op, pin) };
   } catch (e) {
     const code = String(e && e.code || '');
-    if (!navigator.onLine || /unavailable|deadline-exceeded|network-request-failed/.test(code)) return enqueuePendingArchive(op);
+    if (!navigator.onLine || /unavailable|deadline-exceeded|network-request-failed/.test(code)) {
+      if (op.action === 'replace') {
+        warn('انقطع الاتصال', 'لم يتم تعديل الفاتورة. أعد المحاولة بعد استقرار الإنترنت.');
+        return { ok: false, offline: true };
+      }
+      return enqueuePendingArchive(op);
+    }
     console.error('requestSecureArchive', e);
     const msg = code === 'functions/failed-precondition' ? 'يجب تعيين رمز PIN جديد من إعدادات المتجر أولاً.' : ((e && e.message) || 'رفض الخادم عملية الأرشفة.');
     await warn('تعذر الأرشفة', msg, 'error');
@@ -2987,7 +2999,7 @@ window.restoreHeldInvoice = restoreHeldInvoice;
 
 async function deleteHeldInvoice(idx) {
   const h = (state.heldInvoices || [])[idx];
-  if (!h || h.isDeleted) return;
+  if (!h || h.isDeleted || h.restoredAt) return;
   const result = await requestSecureArchive('heldInvoices', h.id, { auditType: 'أرشفة فاتورة معلقة', auditDetails: String(h.id) });
   if (result && result.ok) { updateHeldInvoicesBadge(); openHeldInvoicesModal(); toast('تمت أرشفة الفاتورة المعلقة بعد تحقق الخادم'); }
 }
