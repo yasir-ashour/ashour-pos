@@ -2488,10 +2488,12 @@ async function executePendingArchive(op, pin) {
       }
     }
     if (op.action !== 'archive-company-product' && target.isDeleted === true) {
-      // لا نغيّر سبب أو تاريخ أرشفة سابقة.
+      // لا نغيّر سبب أو تاريخ أرشفة سابقة، ولا ننفّذ دفعة فارغة.
       localPatch = {};
     }
-    await batch.commit();
+    if (op.action === 'archive-company-product' || target.isDeleted !== true) {
+      await batch.commit();
+    }
     archiveApplyLocalSnapshot(op.collection, target, localPatch);
     logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
     const saved = await saveToStorage({ touchTime: false });
@@ -2598,6 +2600,14 @@ async function flushPendingInvoiceEditRestores() {
       const relatedPayments = paymentsSnap.docs.map(doc => ({ snap: doc, data: archiveSnapshotData(doc) }));
       relatedReturns.forEach(x => archiveCheckLocalConflict('returns', x.data, sync));
       relatedPayments.forEach(x => archiveCheckLocalConflict('payments', x.data, sync));
+      [['returns', relatedReturns], ['payments', relatedPayments]].forEach(([name, remoteItems]) => {
+        const remoteIds = new Set(remoteItems.map(x => String(x.data.id)));
+        (state[name] || []).forEach(local => {
+          if (!local || String(local.invoiceId || '') !== invoiceId) return;
+          if (local._isDirty) throw new Error('يوجد سجل مرتبط غير متزامن (' + name + ' / ' + local.id + ')؛ بقيت الاستعادة معلّقة.');
+          if (!remoteIds.has(String(local.id))) throw new Error('يوجد سجل مرتبط محلياً وغير موجود في السحابة (' + name + ' / ' + local.id + ')؛ بقيت الاستعادة معلّقة.');
+        });
+      });
 
       const now = Date.now();
       const batch = db.batch();
