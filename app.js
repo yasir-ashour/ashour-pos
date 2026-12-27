@@ -5258,7 +5258,7 @@ function fillPersonDebtAdjust(fraction) {
   const id = $('pdAdjId')?.value;
   const d = (state.personDebts || []).find(x => String(x.id) === String(id) && !x.isDeleted);
   if (!d) return;
-  const syp = toNum(d.amount) * Math.max(0, toNum(fraction));
+  const syp = Math.max(0, personDebtNetAmount(d)) * Math.max(0, toNum(fraction));
   const rate = getRate();
   const val = state.displayCurrency === 'USD' && rate > 0 ? Number((syp / rate).toFixed(2)) : roundMoney(syp);
   if ($('pdAdjAmount')) $('pdAdjAmount').value = val > 0 ? val : '';
