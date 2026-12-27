@@ -34,6 +34,17 @@ const {
     await assertFails(updateDoc(invoice, { status: 'cancelled' }));
     await assertFails(deleteDoc(invoice));
 
+    const payment = doc(db, 'users/owner-1/payments/pay-1');
+    await assertSucceeds(setDoc(payment, { id: 'pay-1', amount: 20 }));
+    await assertFails(updateDoc(payment, { isDeleted: true }));
+
+    const product = doc(db, 'users/owner-1/products/product-1');
+    await assertSucceeds(setDoc(product, { id: 'product-1', name: 'Product' }));
+    await assertFails(updateDoc(product, { isDeleted: true }));
+    await assertFails(setDoc(doc(db, 'users/owner-1/invoices/pre-archived'), {
+      status: 'active', total: 10, paid: 0, remaining: 10, isDeleted: true
+    }));
+
     const settings = doc(db, 'users/owner-1/store/settings');
     await assertSucceeds(setDoc(settings, { wipeLock: false, cloudEpoch: 1 }));
     await assertFails(updateDoc(settings, { wipeLock: true }));
