@@ -157,7 +157,7 @@ service cloud.firestore {
       allow delete: if isOwner(uid) && collection in [
         'clients', 'products', 'orders', 'personDebts', 'companies',
         'heldInvoices', 'tombstones', 'print_queue'
-      ] && ownerHasWipeLock(uid);
+      ] && (collection == 'print_queue' || ownerHasWipeLock(uid));
     }
 
     match /{document=**} {
