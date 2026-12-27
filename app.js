@@ -2155,6 +2155,7 @@ async function executePendingArchive(op, pin) {
   if (typeof renderAll === 'function') renderAll();
   if (op.collection === 'heldInvoices' && typeof updateHeldInvoicesBadge === 'function') updateHeldInvoicesBadge();
   if (op.collection === 'companies' && typeof renderCompaniesGrid === 'function') renderCompaniesGrid();
+  if (op.action === 'archive-company-product' && typeof renderCompanyProducts === 'function') renderCompanyProducts((state.companies || []).find(x => String(x.id) === String(op.docId)));
   if (op.collection === 'dailyCloses' && typeof renderReports === 'function') renderReports();
   return result;
 }
