@@ -3442,46 +3442,146 @@ function deletePayment(payId) {
   });
 }
 window.deletePayment = deletePayment;
-function renderClientReturnsTab(clientId) {
-  const listEl = $('clientReturnableItemsList'), histEl = $('clientReturnsHistoryList'); if (!listEl) return;
-  const invs = state.invoices.filter(i => !i.isDeleted && String(i.clientId) === String(clientId) && i.status === 'active');
-  const map = new Map();
-  invs.forEach(inv => (inv.items||[]).forEach(it => {
-    if (it.isQuickOnly) return;
-    const key = `${it.productId}__${it.price}`;
-    if (!map.has(key)) map.set(key, { productId: it.productId, name: it.name, price: toNum(it.price), cost: toNum(it.cost), soldQty: 0, returnedQty: 0 });
-    map.get(key).soldQty = roundMoney(map.get(key).soldQty + toNum(it.qty));
-  }));
-  state.returns.filter(r => !r.isDeleted && String(r.clientId) === String(clientId)).forEach(ret => {
-    const key = `${ret.productId}__${ret.unitPrice}`;
-    if (!map.has(key)) map.set(key, { productId: ret.productId, name: ret.productName, price: toNum(ret.unitPrice), cost: 0, soldQty: 0, returnedQty: 0 });
-    map.get(key).returnedQty = roundMoney(map.get(key).returnedQty + toNum(ret.qty));
+function getClientReturnableRows(clientId) {
+  const same = id => String(id) === String(clientId);
+  const rows = [];
+  const byKey = new Map();
+  const invoices = (state.invoices || [])
+    .filter(inv => inv && !inv.isDeleted && inv.status === 'active' && same(inv.clientId))
+    .slice()
+    .sort((a, b) => toNum(a.ts) - toNum(b.ts));
+
+  invoices.forEach(inv => {
+    const items = Array.isArray(inv.items) ? inv.items : [];
+    // Quick-only lines participate in discount allocation, even though they are not returnable here.
+    const grossSubtotal = sumList(items, it => calcLineTotal(it.price, it.qty));
+    const storedDiscount = inv.manualDiscount != null
+      ? Math.max(0, toNum(inv.manualDiscount))
+      : Math.max(0, toNum(inv.discount) - toNum(inv.priceDiscount));
+    const manualDiscount = Math.min(grossSubtotal, storedDiscount);
+
+    items.forEach(it => {
+      if (!it || it.isQuickOnly) return;
+      const qty = Math.max(0, toNum(it.qty));
+      if (!(qty > 0)) return;
+      const unitPrice = roundMoney(it.price);
+      const key = String(inv.id) + '|' + String(it.productId) + '|' + unitPrice;
+      let row = byKey.get(key);
+      if (!row) {
+        row = {
+          key, invoiceId: inv.id, invoiceDate: inv.date || '',
+          productId: it.productId, name: it.name || 'صنف',
+          unitPrice, unitCost: toNum(it.cost), soldQty: 0,
+          grossTotal: 0, discountShare: 0, netTotal: 0,
+          returnedQty: 0, ts: toNum(inv.ts)
+        };
+        byKey.set(key, row);
+        rows.push(row);
+      }
+      row.soldQty = roundMoney(row.soldQty + qty);
+      row.grossTotal = roundMoney(row.grossTotal + calcLineTotal(unitPrice, qty));
+      if (it.cost != null) row.unitCost = toNum(it.cost);
+    });
+
+    const invoiceRows = rows.filter(row => String(row.invoiceId) === String(inv.id));
+    invoiceRows.forEach(row => {
+      const share = grossSubtotal > 0
+        ? roundMoney(manualDiscount * row.grossTotal / grossSubtotal)
+        : 0;
+      row.discountShare = share;
+      row.netTotal = Math.max(0, roundMoney(row.grossTotal - share));
+    });
   });
-  const rows = [...map.values()].map(x => ({ ...x, availQty: Math.max(0, roundMoney(x.soldQty - x.returnedQty)) })).filter(x => x.availQty > 0);
-  listEl.innerHTML = rows.length ? rows.map((r, idx) => `<div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-    <div><div class="font-bold text-sm text-slate-800">${esc(r.name)}</div><div class="text-xs text-slate-500 font-semibold">سعر: <b>${fmtCur(r.price)}</b> • متاح للإرجاع: <b class="text-emerald-700">${fmt(r.availQty)}</b></div></div>
-    <div class="flex items-center gap-1.5">
-      <input type="number" step="any" min="0.01" max="${r.availQty}" id="retQty_${idx}" placeholder="الكمية" class="w-24 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-sm font-bold text-center">
-      <button onclick="processClientItemReturn('${esc(clientId)}','${esc(r.productId)}',${r.price},${r.cost},${r.availQty},'retQty_${idx}')" class="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-rotate-left"></i> إرجاع</button>
-    </div>
-  </div>`).join('') : `<div class="text-center py-6 text-slate-400 text-sm font-bold">لا توجد أصناف قابلة للإرجاع</div>`;
-  const clientRets = state.returns.filter(r => !r.isDeleted && String(r.clientId) === String(clientId));
-  histEl.innerHTML = clientRets.length ? clientRets.map(r => `<div class="flex justify-between items-center border-b border-slate-200/70 pb-1"><span>${esc(r.date)} — <b>${esc(r.productName)}</b> (${fmt(r.qty)})</span><span class="text-emerald-700 font-bold">-${fmtCur(r.amount)}</span></div>`).join('') : `<div class="text-slate-400 text-xs">لا توجد مرتجعات</div>`;
+
+  const returns = (state.returns || [])
+    .filter(ret => ret && !ret.isDeleted && same(ret.clientId))
+    .slice()
+    .sort((a, b) => toNum(a.ts) - toNum(b.ts));
+
+  returns.filter(ret => ret.invoiceId).forEach(ret => {
+    const row = rows.find(item =>
+      String(item.invoiceId) === String(ret.invoiceId) &&
+      String(item.productId) === String(ret.productId) &&
+      Math.abs(toNum(item.unitPrice) - toNum(ret.unitPrice)) < 0.001
+    ) || rows.find(item =>
+      String(item.invoiceId) === String(ret.invoiceId) &&
+      String(item.productId) === String(ret.productId)
+    );
+    if (row) row.returnedQty = roundMoney(row.returnedQty + toNum(ret.qty));
+  });
+
+  // Allocate old unlinked returns FIFO to matching invoice lines.
+  returns.filter(ret => !ret.invoiceId).forEach(ret => {
+    let left = Math.max(0, toNum(ret.qty));
+    const matches = rows.filter(row =>
+      String(row.productId) === String(ret.productId) &&
+      Math.abs(toNum(row.unitPrice) - toNum(ret.unitPrice)) < 0.001
+    );
+    for (const row of matches) {
+      if (left <= 0) break;
+      const available = Math.max(0, roundMoney(row.soldQty - row.returnedQty));
+      const take = Math.min(left, available);
+      row.returnedQty = roundMoney(row.returnedQty + take);
+      left = roundMoney(left - take);
+    }
+  });
+
+  return rows.map(row => ({
+    ...row,
+    availQty: Math.max(0, roundMoney(row.soldQty - row.returnedQty)),
+    effectiveUnitPrice: row.soldQty > 0 ? roundMoney(row.netTotal / row.soldQty) : 0
+  })).filter(row => row.availQty > 0);
 }
 
-async function processClientItemReturn(clientId, productId, unitPrice, unitCost, maxQty, inputId) {
-  const c = state.clients.find(x => String(x.id) === String(clientId)); if (!c) return;
+function renderClientReturnsTab(clientId) {
+  const listEl = $('clientReturnableItemsList'), histEl = $('clientReturnsHistoryList');
+  if (!listEl) return;
+  const rows = getClientReturnableRows(clientId);
+  listEl.innerHTML = rows.length ? rows.map((row, idx) =>
+    '<div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">' +
+      '<div><div class="font-bold text-sm text-slate-800">' + esc(row.name) + '</div>' +
+      '<div class="text-xs text-slate-500 font-semibold">الفاتورة: <b>' + esc(row.invoiceId) + '</b> • ' + esc(row.invoiceDate) + '<br>' +
+      'السعر بعد توزيع الخصم: <b>' + fmtCur(row.effectiveUnitPrice) + '</b> • متاح للإرجاع: <b class="text-emerald-700">' + fmt(row.availQty) + '</b></div></div>' +
+      '<div class="flex items-center gap-1.5">' +
+      '<input type="number" step="any" min="0.01" max="' + row.availQty + '" id="retQty_' + idx + '" placeholder="الكمية" class="w-24 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-sm font-bold text-center">' +
+      '<button onclick="processClientItemReturn(\\'' + esc(clientId) + '\\',\\'' + esc(row.invoiceId) + '\\',\\'' + esc(row.productId) + '\\',' + row.unitPrice + ',' + row.unitCost + ',' + row.availQty + ',\\'retQty_' + idx + '\\',' + row.netTotal + ',' + row.soldQty + ')" class="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-rotate-left"></i> إرجاع</button>' +
+      '</div></div>'
+  ).join('') : '<div class="text-center py-6 text-slate-400 text-sm font-bold">لا توجد أصناف قابلة للإرجاع</div>';
+
+  const clientRets = (state.returns || []).filter(ret => !ret.isDeleted && String(ret.clientId) === String(clientId));
+  histEl.innerHTML = clientRets.length
+    ? clientRets.map(ret => '<div class="flex justify-between items-center border-b border-slate-200/70 pb-1"><span>' + esc(ret.date) + ' — <b>' + esc(ret.productName) + '</b> (' + fmt(ret.qty) + ')</span><span class="text-emerald-700 font-bold">-' + fmtCur(ret.amount != null ? ret.amount : ret.total) + '</span></div>').join('')
+    : '<div class="text-slate-400 text-xs">لا توجد مرتجعات</div>';
+}
+
+async function processClientItemReturn(clientId, invoiceId, productId, unitPrice, unitCost, maxQty, inputId, netLineTotal, soldQty) {
+  const client = state.clients.find(x => String(x.id) === String(clientId));
+  const invoice = (state.invoices || []).find(x =>
+    x && String(x.id) === String(invoiceId) && !x.isDeleted &&
+    x.status === 'active' && String(x.clientId) === String(clientId)
+  );
+  if (!client || !invoice) return warn('الفاتورة غير متاحة', 'تعذر العثور على الفاتورة الأصلية أو أنها لم تعد نشطة.', 'warning');
+
   const qty = roundMoney(toNum($(inputId)?.value));
+  const currentRow = getClientReturnableRows(clientId).find(row =>
+    String(row.invoiceId) === String(invoiceId) &&
+    String(row.productId) === String(productId) &&
+    Math.abs(toNum(row.unitPrice) - toNum(unitPrice)) < 0.001
+  );
   if (!(qty > 0)) return warn('خطأ', 'أدخل كمية صحيحة');
-  if (qty > maxQty) return warn('كمية أكبر', `الحد الأقصى ${fmt(maxQty)}`, 'error');
-  const amt = calcLineTotal(unitPrice, qty);
-  const prod = state.products.find(p => p.id === productId);
-  const retId = 'ret_' + Date.now();
-  
-  const profit = roundMoney(calcLineTotal(toNum(unitPrice) - toNum(unitCost), qty));
+  if (!currentRow || qty > currentRow.availQty || qty > maxQty) {
+    return warn('الكمية غير متاحة', 'الكمية المتاحة حالياً ' + fmt(currentRow ? currentRow.availQty : 0) + '. حدّث القائمة ثم حاول مجدداً.', 'error');
+  }
+
+  // Refund the proportional net line value after the original invoice discount.
+  const sourceSoldQty = Math.max(0, toNum(soldQty) || toNum(currentRow.soldQty));
+  const sourceNetTotal = Math.max(0, toNum(netLineTotal) || toNum(currentRow.netTotal));
+  if (!(sourceSoldQty > 0)) return warn('تعذر الحساب', 'كمية الصنف الأصلية غير صحيحة.', 'error');
+  const amount = roundMoney(sourceNetTotal * qty / sourceSoldQty);
+  const product = state.products.find(p => String(p.id) === String(productId));
   const retChoice = await Swal.fire({
     title: 'طريقة إرجاع المبلغ',
-    text: `قيمة المرتجع: ${fmtCur(amt)} (${c.name})`,
+    html: 'قيمة المرتجع بعد الخصم: <b>' + fmtCur(amount) + '</b><br>الفاتورة: <b>' + esc(invoiceId) + '</b> — ' + esc(client.name),
     icon: 'question',
     showDenyButton: true,
     showCancelButton: true,
@@ -3492,19 +3592,37 @@ async function processClientItemReturn(clientId, productId, unitPrice, unitCost,
     denyButtonColor: '#d97706'
   });
   if (retChoice.isDismissed) return;
+
   const refundType = retChoice.isDenied ? 'cash' : 'credit';
-  const retObj = { id: retId, ts: Date.now(), date: nowStr(), clientId, clientName: c.name, productId, productName: prod ? prod.name : 'صنف', qty, unitPrice, unitCost, amount: amt, total: amt, profit, refundType, exchangeRate: getRate(), _isDirty: true, _localTs: Date.now() };
+  const ts = Date.now();
+  const retObj = {
+    id: 'ret_' + ts + '_' + Math.random().toString(36).slice(2, 7),
+    ts, date: nowStr(), clientId: String(clientId), clientName: client.name,
+    invoiceId: String(invoiceId), productId, productName: product ? product.name : 'صنف',
+    qty, unitPrice: toNum(unitPrice), unitCost: toNum(unitCost),
+    amount, total: amount, profit: roundMoney(amount - calcLineTotal(unitCost, qty)),
+    refundType,
+    // Cash is paid out in full, while only the outstanding invoice debt is reduced.
+    debtApplied: refundType === 'cash' ? Math.min(amount, invOutstanding(invoice)) : 0,
+    exchangeRate: getRate(), _isDirty: true, _localTs: ts
+  };
+
   state.returns.push(retObj);
   recalculateClientAllocations(clientId);
-  logAudit('مرتجع زبون', `${c.name} أرجع ${fmt(qty)} × ${retObj.productName} بقيمة ${fmtCur(amt)}`);
+  logAudit('مرتجع زبون', client.name + ' أرجع ' + fmt(qty) + ' × ' + retObj.productName + ' من الفاتورة ' + invoiceId + ' بقيمة ' + fmtCur(amount));
   const ok = await saveToStorage();
   if (!ok) {
-    state.returns.pop();
+    state.returns = (state.returns || []).filter(ret => String(ret.id) !== String(retObj.id));
     recalculateClientAllocations(clientId);
     return;
   }
-  renderClientReturnsTab(clientId); renderClientLedger(clientId); renderClientsGrid(); renderAll(); playSound('success');
-  toast(`تم إرجاع ${fmt(qty)} × ${retObj.productName} (${fmtCur(amt)})`);
+
+  renderClientReturnsTab(clientId);
+  renderClientLedger(clientId);
+  renderClientsGrid();
+  renderAll();
+  playSound('success');
+  toast('تم إرجاع ' + fmt(qty) + ' × ' + retObj.productName + ' بقيمة ' + fmtCur(amount) + ' بعد الخصم');
 }
 window.processClientItemReturn = processClientItemReturn;
 
