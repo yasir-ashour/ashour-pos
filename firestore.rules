@@ -16,13 +16,87 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeAuthorized == true;
     }
 
-    // يسمح للمالك بإضافة علامات أرشفة وإلغاء أحادية الاتجاه فقط؛ الحذف الفعلي يبقى محمياً بقفل التصفير.
+    // يسمح بإضافة علامة الأرشفة أحادية الاتجاه، مع استثناء ضيق لاستعادة تعديل فاتورة فاشل.
     function archiveStateUnchanged() {
       return request.resource.data.get('isDeleted', false) is bool
-        && (request.resource.data.get('isDeleted', false) == resource.data.get('isDeleted', false)
-          || request.resource.data.get('isDeleted', false) == true)
+        && (
+          request.resource.data.get('isDeleted', false) == resource.data.get('isDeleted', false)
+          || request.resource.data.get('isDeleted', false) == true
+          || (
+            resource.data.get('isDeleted', false) == true
+            && resource.data.get('deletedReason', '') == 'invoice_edited'
+            && request.resource.data.get('isDeleted', false) == false
+            && !('deletedAt' in request.resource.data)
+            && !('deletedReason' in request.resource.data)
+          )
+        )
         && (request.resource.data.get('status', '') == resource.data.get('status', '')
           || (resource.data.get('status', '') != 'cancelled' && request.resource.data.get('status', '') != 'cancelled'));
+    }
+
+    function invoiceEditRestoreAllowed(uid) {
+      let replacementId = resource.data.get('replacedBy', '');
+      return resource.data.get('isDeleted', false) == true
+        && resource.data.get('deletedReason', '') == 'invoice_edited'
+        && replacementId is string
+        && replacementId != ''
+        && !exists(/databases/$(database)/documents/users/$(uid)/invoices/$(replacementId))
+        && request.resource.data.get('isDeleted', false) == false
+        && !('deletedAt' in request.resource.data)
+        && !('deletedReason' in request.resource.data)
+        && !('replacedBy' in request.resource.data);
+    }
+
+    function linkedInvoiceAllowsCreate(uid) {
+      let invoiceId = request.resource.data.get('invoiceId', '');
+      let invoicePath = /databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId);
+      return invoiceId == '' || invoiceId == null
+        || (
+          existsAfter(invoicePath)
+          && getAfter(invoicePath).data.get('isDeleted', false) != true
+          && getAfter(invoicePath).data.get('status', '') != 'cancelled'
+          && getAfter(invoicePath).data.get('archiveLockId', '') == ''
+        );
+    }
+
+    function invoiceEditRelatedRestoreAllowed(uid) {
+      let invoiceId = resource.data.get('invoiceId', '');
+      let invoicePath = /databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId);
+      return invoiceId != '' && invoiceId != null
+        && resource.data.get('isDeleted', false) == true
+        && resource.data.get('deletedReason', '') == 'invoice_edited'
+        && request.resource.data.get('isDeleted', false) == false
+        && !('deletedAt' in request.resource.data)
+        && !('deletedReason' in request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'isDeleted', 'deletedAt', 'deletedReason', 'restoredAt', 'updatedAt', '_localTs', '_serverTs'
+        ])
+        && existsAfter(invoicePath)
+        && getAfter(invoicePath).data.get('isDeleted', false) == false
+        && getAfter(invoicePath).data.get('deletedReason', '') != 'invoice_edited'
+        && getAfter(invoicePath).data.get('archiveLockId', '') == '';
+    }
+
+    function invoiceRelatedUpdateAllowed(uid) {
+      let oldInvoiceId = resource.data.get('invoiceId', '');
+      let newInvoiceId = request.resource.data.get('invoiceId', '');
+      let invoicePath = /databases/$(database)/documents/users/$(uid)/invoices/$(newInvoiceId);
+      let parentActive = existsAfter(invoicePath)
+        && getAfter(invoicePath).data.get('isDeleted', false) != true
+        && getAfter(invoicePath).data.get('status', '') != 'cancelled'
+        && getAfter(invoicePath).data.get('archiveLockId', '') == '';
+      let archiveOnly = request.resource.data.get('isDeleted', false) == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'isDeleted', 'deletedAt', 'deletedReason', 'updatedAt', '_localTs', '_serverTs'
+        ])
+        && existsAfter(invoicePath)
+        && (
+          getAfter(invoicePath).data.get('isDeleted', false) == true
+          || getAfter(invoicePath).data.get('status', '') == 'cancelled'
+        );
+      return (newInvoiceId != oldInvoiceId && linkedInvoiceAllowsCreate(uid))
+        || (newInvoiceId == oldInvoiceId
+          && (newInvoiceId == '' || newInvoiceId == null || parentActive || archiveOnly || invoiceEditRelatedRestoreAllowed(uid)));
     }
 
     function invoiceStatusMayCancel() {
@@ -63,7 +137,7 @@ service cloud.firestore {
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
-      allow update: if isOwner(uid) && archiveStateUnchanged() && invoiceStatusMayCancel()
+      allow update: if isOwner(uid) && (archiveStateUnchanged() || invoiceEditRestoreAllowed(uid)) && invoiceStatusMayCancel()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
@@ -72,9 +146,9 @@ service cloud.firestore {
 
     match /users/{uid}/payments/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createAsActiveRecord()
+      allow create: if isOwner(uid) && createAsActiveRecord() && linkedInvoiceAllowsCreate(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
-      allow update: if isOwner(uid) && archiveStateUnchanged()
+      allow update: if isOwner(uid) && archiveStateUnchanged() && invoiceRelatedUpdateAllowed(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow delete: if ownerHasWipeLock(uid);
     }
