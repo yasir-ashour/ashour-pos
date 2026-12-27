@@ -1776,6 +1776,25 @@ async function _checkoutPOSInner(shouldPrint = true) {
     }
 
     const balanceSnapshotBefore = getClientRawBalance(client.id || 'c1');
+    const cashEditTs = Date.now();
+    const cashPaidAtOriginal = oldInv
+      ? roundMoney(oldInv.cashPaidAtOriginal != null ? toNum(oldInv.cashPaidAtOriginal) : toNum(oldInv.paid))
+      : paidRecorded;
+    const cashAdjustments = oldInv && Array.isArray(oldInv.cashAdjustments)
+      ? oldInv.cashAdjustments.slice()
+      : [];
+    const cashAdjustmentDelta = oldInv ? roundMoney(paidRecorded - toNum(oldInv.paid)) : 0;
+    if (oldInv && Math.abs(cashAdjustmentDelta) >= 0.01) {
+      cashAdjustments.push({
+        id: 'cash_adj_' + invId + '_' + cashEditTs,
+        ts: cashEditTs,
+        date: nowStr(),
+        amount: cashAdjustmentDelta,
+        sourceInvoiceId: String(oldInv.id),
+        reason: 'invoice_edit'
+      });
+      logAudit('تسوية نقدية لتعديل فاتورة', oldInv.id + ' ← ' + invId + ': ' + (cashAdjustmentDelta > 0 ? '+' : '') + fmtCur(cashAdjustmentDelta));
+    }
     const inv = {
       id: invId, ts: Date.now(), date: nowStr(),
       clientId: String(client.id), clientName: client.name, priceMode: priceModeLabel, paymentType,
@@ -1787,6 +1806,8 @@ async function _checkoutPOSInner(shouldPrint = true) {
       exchangeRate: getRate(), exchangeRateUsd: sypToUsd(total),
       clientBalanceSnapshot: balanceSnapshotBefore,
       originalCashTs: oldInv ? (oldInv.originalCashTs || oldInv.ts || Date.now()) : Date.now(),
+      cashPaidAtOriginal,
+      cashAdjustments,
       isAdjustment: !!oldInv,
       _isDirty: true,
       _localTs: Date.now(),
@@ -5965,6 +5986,15 @@ function _calcDailyCloseData(dayStr) {
   const compPaysToday = (state.companyPayments||[]).filter(cp => !cp.isDeleted && dayKey(cp.ts||0) === today);
   const expToday = (state.dailyCloses||[]).filter(x => x && !x.isDeleted && x.type === 'expense' && dayKey(x.ts||0) === today);
   const cashRetToday = (state.returns||[]).filter(r => !r.isDeleted && r.refundType === 'cash' && dayKey(r.ts||0) === today);
+  // Cash differences created by editing an invoice are booked on the edit day.
+  // The original-day cash amount remains represented by cashPaidAtOriginal.
+  const cashAdjustments = (state.invoices || [])
+    .filter(i => i && !i.isDeleted && i.status === 'active')
+    .flatMap(i => (Array.isArray(i.cashAdjustments) ? i.cashAdjustments : [])
+      .filter(a => a && dayKey(a.ts || 0) === today)
+      .map(a => toNum(a.amount)));
+  const cashAdjustmentsIn = roundMoney(sumList(cashAdjustments.filter(a => a > 0), a => a));
+  const cashAdjustmentsOut = roundMoney(sumList(cashAdjustments.filter(a => a < 0), a => Math.abs(a)));
   // Count only explicitly tagged new personal-debt settlements; never rewrite historical drawer closes.
   const personalDebtCashMoves = (state.personDebts || []).filter(d => d && !d.isDeleted).flatMap(d =>
     (Array.isArray(d.history) ? d.history : []).filter(h => h && h.cashMovement === true && h.kind === 'pay' && dayKey(h.ts || 0) === today)
@@ -5980,24 +6010,25 @@ function _calcDailyCloseData(dayStr) {
   const cashInvs = invs.filter(i => isCashPaymentMethod(i.paymentMethod));
   const nonCashInvs = invs.filter(i => !isCashPaymentMethod(i.paymentMethod));
 
-  const cashInSales = roundMoney(sumList(cashInvs, i => i.paid) + sumList(dSales.filter(s => isCashPaymentMethod(s.paymentMethod)), s => s.paid));
+  const cashInSales = roundMoney(sumList(cashInvs, i => i.cashPaidAtOriginal != null ? i.cashPaidAtOriginal : i.paid) + sumList(dSales.filter(s => isCashPaymentMethod(s.paymentMethod)), s => s.paid));
   const nonCashSales = roundMoney(sumList(nonCashInvs, i => i.paid) + sumList(dSales.filter(s => !isCashPaymentMethod(s.paymentMethod)), s => s.paid));
   const cashInPays = roundMoney(sumList(cashPays, p => p.amount));
   const nonCashPays = roundMoney(sumList(nonCashPaysArr, p => p.amount));
-  const cashIn = roundMoney(cashInSales + cashInPays + personalDebtCashIn);
+  const cashIn = roundMoney(cashInSales + cashInPays + personalDebtCashIn + cashAdjustmentsIn);
 
   const cashOutPurchases = roundMoney(sumList(purToday.filter(p => isCashPaymentMethod(p.paymentMethod)), p => p.paid));
   const cashOutCompany = roundMoney(sumList(cashCompPays, cp => cp.amount));
   const nonCashCompany = roundMoney(sumList(nonCashCompPaysArr, cp => cp.amount));
   const cashOutExpenses = roundMoney(sumList(expToday, e => e.amount));
   const cashOutReturns = roundMoney(sumList(cashRetToday, r => r.amount != null ? r.amount : r.total));
-  const cashOut = roundMoney(cashOutPurchases + cashOutCompany + cashOutExpenses + cashOutReturns + personalDebtCashOut);
+  const cashOut = roundMoney(cashOutPurchases + cashOutCompany + cashOutExpenses + cashOutReturns + personalDebtCashOut + cashAdjustmentsOut);
 
   const expectedCash = roundMoney(openingCash + cashIn - cashOut);
   return {
     today, openingCash, cashInSales, cashInPays, cashIn,
     cashOutPurchases, cashOutCompany, cashOutExpenses, cashOutReturns, cashOut,
-    nonCashSales, nonCashPays, nonCashCompany, personalDebtCashIn, personalDebtCashOut, expectedCash
+    nonCashSales, nonCashPays, nonCashCompany, personalDebtCashIn, personalDebtCashOut,
+    cashAdjustmentsIn, cashAdjustmentsOut, expectedCash
   };
 }
 
@@ -6028,11 +6059,13 @@ function openDailyCloseModal() {
     <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2 flex justify-between"><span>الرصيد الافتتاحي للدرج:</span><span class="text-indigo-800 font-extrabold">${fmtCur(d.openingCash || 0)}</span></div>
     <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>النقد الداخل (مبيعات كاش فقط):</span><span class="text-emerald-800">${fmtCur(d.cashInSales)}</span></div>
     <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>تسديدات الزبائن:</span><span class="text-emerald-800">${fmtCur(d.cashInPays)}</span></div>
+    ${d.cashAdjustmentsIn > 0 ? `<div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>زيادة نقدية بسبب تعديل فاتورة سابقة:</span><span class="text-emerald-800">+${fmtCur(d.cashAdjustmentsIn)}</span></div>` : ''}
     ${d.personalDebtCashIn > 0 ? `<div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>قبض ديون شخصية نقداً:</span><span class="text-emerald-800">${fmtCur(d.personalDebtCashIn)}</span></div>` : ''}
     <div class="bg-rose-50 border border-rose-200 rounded-xl p-2 flex justify-between"><span>المشتريات النقدية:</span><span class="text-rose-700">-${fmtCur(d.cashOutPurchases)}</span></div>
     <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>تسديدات الشركات:</span><span class="text-rose-700">-${fmtCur(d.cashOutCompany)}</span></div>
     <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>المصاريف النقدية:</span><span class="text-rose-700">-${fmtCur(d.cashOutExpenses)}</span></div>
     <div class="bg-amber-50 border border-amber-200 rounded-xl p-2 flex justify-between"><span>مرتجع كاش من الصندوق:</span><span class="text-amber-800">-${fmtCur(d.cashOutReturns)}</span></div>
+    ${d.cashAdjustmentsOut > 0 ? `<div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>إخراج نقدي بسبب تعديل فاتورة سابقة:</span><span class="text-rose-700">-${fmtCur(d.cashAdjustmentsOut)}</span></div>` : ''}
     ${d.personalDebtCashOut > 0 ? `<div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>دفع ديون شخصية نقداً:</span><span class="text-rose-700">-${fmtCur(d.personalDebtCashOut)}</span></div>` : ''}
     ${(d.nonCashSales + d.nonCashPays + d.nonCashCompany) > 0 ? `<div class="bg-slate-50 border border-slate-200 rounded-xl p-2 text-[11px] text-slate-600 flex justify-between"><span>حركات غير نقدية (تحويل/شيك — خارج الدرج):</span><span>داخل ${fmtCur((d.nonCashSales||0)+(d.nonCashPays||0))} | خارج ${fmtCur(d.nonCashCompany||0)}</span></div>` : ''}
     <div class="bg-slate-100 border rounded-xl p-2.5 flex justify-between"><span>النقد المتوقع في الدرج الآن:</span><span class="text-ashour font-extrabold">${fmtCur(d.expectedCash)}</span></div>`;
