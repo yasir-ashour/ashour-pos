@@ -94,7 +94,7 @@ tailwind.config = {
   @media print {
     @page { size: 80mm auto; margin: 0; }
     /* --rw: عرض الطباعة (صغّره إن انقصّ الطرف الأيمن، كبّره إن بقي فراغ) | --ox: إزاحة الفاتورة نحو اليمين */
-    :root { --rw: 67mm; --ox: 0mm; }
+    :root { --rw: 76mm; }
 
     html, body {
       width: 100% !important;
@@ -215,7 +215,7 @@ tailwind.config = {
       position: static !important;
       width: var(--rw) !important;
       max-width: var(--rw) !important;
-      margin: 0 auto 0 var(--ox) !important;
+      margin: 0 auto !important;
       padding: 0 0.5mm !important;
       box-sizing: border-box !important;
       border: none !important;
