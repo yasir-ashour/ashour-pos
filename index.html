@@ -301,21 +301,36 @@ tailwind.config = {
       text-align: right !important;
       unicode-bidi: isolate !important;
     }
-    #printableReceipt .flex.justify-between {
-      direction: ltr !important;
-      flex-direction: row-reverse !important;
-      justify-content: space-between !important;
+    /* صفوف بيانات الفاتورة: شبكة ثابتة تمنع اختفاء النص عند اختلاف طول القيمة */
+    #printableReceipt .receipt-meta-row {
+      display: grid !important;
+      grid-template-columns: minmax(0, 48%) minmax(0, 52%) !important;
+      direction: rtl !important;
+      align-items: start !important;
+      column-gap: 1mm !important;
       width: 100% !important;
+      min-width: 0 !important;
+      box-sizing: border-box !important;
     }
-    #printableReceipt .flex.justify-between > span:first-child {
+    #printableReceipt .receipt-meta-row > span {
+      display: block !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      white-space: normal !important;
+      overflow: visible !important;
+      overflow-wrap: anywhere !important;
+      word-break: normal !important;
+      line-height: 1.35 !important;
+      unicode-bidi: plaintext !important;
+      box-sizing: border-box !important;
+    }
+    #printableReceipt .receipt-meta-row > span:first-child {
       text-align: right !important;
       direction: rtl !important;
-      margin-left: auto !important;
     }
-    #printableReceipt .flex.justify-between > span:last-child {
+    #printableReceipt .receipt-meta-row > span:last-child {
       text-align: left !important;
       direction: rtl !important;
-      margin-right: auto !important;
     }
     #printableReceipt table {
       direction: rtl !important;
@@ -1950,10 +1965,10 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       <div class="text-center text-[11px] font-bold border-t border-b border-black py-0.5 my-1">مبيعات</div>
       
       <div class="space-y-0.5 text-[11px] font-bold mb-1">
-        <div class="flex justify-between gap-2"><span>رقم الفاتورة:</span><span id="recNum"></span></div>
-        <div class="flex justify-between gap-2"><span>طريقة الدفع:</span><span id="recPaymentType"></span></div>
-        <div class="flex justify-between gap-2"><span>التاريخ:</span><span id="recDate"></span></div>
-        <div class="flex justify-between gap-2"><span>الزبون:</span><span id="recClient"></span></div>
+        <div class="receipt-meta-row"><span>رقم الفاتورة:</span><span id="recNum"></span></div>
+        <div class="receipt-meta-row"><span>طريقة الدفع:</span><span id="recPaymentType"></span></div>
+        <div class="receipt-meta-row"><span>التاريخ:</span><span id="recDate"></span></div>
+        <div class="receipt-meta-row"><span>الزبون:</span><span id="recClient"></span></div>
       </div>
       
       <div class="border-b border-black border-dashed my-1"></div>
@@ -1966,13 +1981,13 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       <div class="border-b border-black border-dashed my-1"></div>
       
       <div class="space-y-0.5 text-[11px] font-bold">
-        <div class="flex justify-between gap-2"><span>الدين السابق:</span><span id="recPrevBalance">0</span></div>
-        <div class="flex justify-between gap-2"><span>مجموع الفاتورة:</span><span id="recSubtotal">0</span></div>
+        <div class="receipt-meta-row"><span>الدين السابق:</span><span id="recPrevBalance">0</span></div>
+        <div class="receipt-meta-row"><span>مجموع الفاتورة:</span><span id="recSubtotal">0</span></div>
         <div id="recDiscountRow" class="flex justify-between gap-2 hidden"><span>الخصم:</span><span id="recDiscount">0</span></div>
-        <div class="flex justify-between gap-2 font-bold"><span>الصافي:</span><span id="recTotal">0</span></div>
-        <div class="flex justify-between gap-2"><span>المدفوع:</span><span id="recPaid">0</span></div>
-        <div class="flex justify-between gap-2"><span>الباقي:</span><span id="recRemaining">0</span></div>
-        <div class="flex justify-between gap-2 border-t border-black pt-0.5 mt-0.5"><span>المبلغ المتبقي الكامل:</span><span id="recCurrentBalance">0</span></div>
+        <div class="receipt-meta-row"><span>الصافي:</span><span id="recTotal">0</span></div>
+        <div class="receipt-meta-row"><span>المدفوع:</span><span id="recPaid">0</span></div>
+        <div class="receipt-meta-row"><span>الباقي:</span><span id="recRemaining">0</span></div>
+        <div class="receipt-meta-row"><span>المبلغ المتبقي الكامل:</span><span id="recCurrentBalance">0</span></div>
       </div>
       
       <div class="border-b border-black border-dashed my-1.5"></div>
