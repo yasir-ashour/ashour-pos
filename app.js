@@ -1889,18 +1889,31 @@ async function _checkoutPOSInner(shouldPrint = true) {
         s.inv.settled = s.settled;
         s.inv.debtClosed = s.debtClosed;
       });
-      retChanges.forEach(ch => {
-        Object.keys(ch.prev).forEach(k => {
-          if (ch.prev[k] === undefined) delete ch.ret[k];
-          else ch.ret[k] = ch.prev[k];
+      if (serverOriginalRestored) {
+        retChanges.forEach(ch => {
+          Object.keys(ch.prev).forEach(k => {
+            if (ch.prev[k] === undefined) delete ch.ret[k];
+            else ch.ret[k] = ch.prev[k];
+          });
         });
-      });
-      restoreArchivedExcessPayments(excessPaymentChanges);
+      }
+      let serverOriginalRestored = false;
+      if (archivedOld && navigator.onLine && window.firebase && firebase.functions && firebase.auth().currentUser) {
+        try {
+          const restoreOriginal = firebase.functions('us-central1').httpsCallable('restoreFailedInvoiceEdit');
+          await restoreOriginal({ invoiceId: String(oldInv.id), replacementId: String(inv.id) });
+          serverOriginalRestored = true;
+        } catch (restoreError) {
+          console.error('restoreFailedInvoiceEdit', restoreError);
+          warn('تنبيه مهم', 'تعذر استعادة الفاتورة الأصلية تلقائياً بعد فشل الحفظ. بقيت مؤرشفة على الخادم، راجع الأرشيف قبل إعادة المحاولة.', 'warning');
+        }
+      }
+      if (serverOriginalRestored) restoreArchivedExcessPayments(excessPaymentChanges);
       if (excessPayment) {
         if (typeof shiftAllocations === 'function') shiftAllocations(excessPayment.allocations, -1);
         state.payments.pop();
       }
-      if (archivedOld) { delete oldInv.isDeleted; delete oldInv.deletedAt; delete oldInv.replacedBy; }
+      if (archivedOld && serverOriginalRestored) { delete oldInv.isDeleted; delete oldInv.deletedAt; delete oldInv.deletedReason; delete oldInv.replacedBy; }
       if (convertedOrder && convertedOrderSnapshot) {
         Object.keys(convertedOrderSnapshot).forEach(k => {
           if (convertedOrderSnapshot[k] === undefined) delete convertedOrder[k];
@@ -2750,7 +2763,7 @@ window.loadDemoData = loadDemoData;
    ============================================================ */
 function updateHeldInvoicesBadge() {
   const btn = $('heldInvoicesBtn'); if (!btn) return;
-  const count = (state.heldInvoices || []).filter(h => h && !h.isDeleted).length;
+  const count = (state.heldInvoices || []).filter(h => h && !h.isDeleted && !h.restoredAt).length;
   if (count > 0) { btn.classList.remove('hidden'); if ($('heldCount')) $('heldCount').textContent = count; }
   else btn.classList.add('hidden');
 }
@@ -2798,7 +2811,7 @@ async function holdCurrentInvoice() {
 window.holdCurrentInvoice = holdCurrentInvoice;
 
 function openHeldInvoicesModal() {
-  const list = (state.heldInvoices || []).map((h, idx) => ({ h, idx })).filter(x => x.h && !x.h.isDeleted);
+  const list = (state.heldInvoices || []).map((h, idx) => ({ h, idx })).filter(x => x.h && !x.h.isDeleted && !x.h.restoredAt);
   if (!list.length) return warn('لا يوجد', 'لا توجد فواتير معلّقة', 'info');
   $('heldInvoicesList').innerHTML = list.map(({ h, idx }) => `
     <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2">
