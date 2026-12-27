@@ -1489,6 +1489,10 @@ function parseEnteredSyp(rawStr, fallbackSyp) {
   const val = Math.max(0, toNum(trimmed));
   return state.displayCurrency === 'USD' ? usdToSyp(val) : roundMoney(val);
 }
+function isMobilePrintDevice() {
+  const ua = String(navigator.userAgent || '');
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+}
 const LOCAL_PRINT_QUEUE_KEY = 'ashour_print_queue';
 function queueLocalPrintJob(inv) {
   try {
@@ -1660,7 +1664,7 @@ function printThermal(invoiceId) {
   const invoice = (invoiceId && Array.isArray(state.invoices) && state.invoices.find(i => i.id === invoiceId)) || state.currentReceiptInv;
   if (!invoice) return Swal.fire('خطأ', 'لم يتم العثور على الفاتورة', 'error');
 
-  const isMobile = window.matchMedia('(max-width: 1024px)').matches;
+  const isMobile = isMobilePrintDevice();
   if (isMobile) {
     dispatchPrintJob(invoice).then(sent => {
       Swal.fire({
@@ -1692,6 +1696,9 @@ window.queueLocalPrintJob = queueLocalPrintJob;
 window.flushLocalPrintQueue = flushLocalPrintQueue;
 window.printInvoice = printInvoice;
 window.addEventListener('online', () => { flushLocalPrintQueue(); });
+setInterval(() => {
+  if (navigator.onLine) flushLocalPrintQueue();
+}, 15000);
 
 function updatePaymentSummaryPreview() {
   const { total } = cartTotals();
@@ -1959,7 +1966,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
       toast(`تم حفظ الفاتورة ${inv.id}`);
     } else {
       try { showReceiptModal(inv); } catch (e) { console.error('Receipt error:', e); }
-      const isMobile = window.matchMedia('(max-width: 1024px)').matches;
+      const isMobile = isMobilePrintDevice();
       if (isMobile) {
         const sent = await dispatchPrintJob(inv);
         Swal.fire({
@@ -3693,7 +3700,7 @@ function printReturnReceipt(retIdOrBatchKey) {
     notes: items.map(x => x.notes).filter(Boolean).join(' — ')
   };
   if (!window.AshourPrinter) return warn('إعدادات الطابعة غير جاهزة', 'أعد تحميل النظام ثم حاول مرة أخرى.', 'warning');
-  if (window.matchMedia('(max-width: 1024px)').matches) {
+  if (isMobilePrintDevice()) {
     window.AshourPrinter.dispatch('returns', data);
   } else {
     logPrintJob(data, 'out', 'printing');
@@ -4545,7 +4552,7 @@ function printPaymentReceiptThermal(forceLocal = false, onDone, onFail) {
   const d = state.currentPaymentReceipt;
   if (!d) return warn('خطأ', 'لا يوجد وصل تسديد للطباعة');
 
-  const isMobile = !forceLocal && window.matchMedia('(max-width: 1024px)').matches;
+  const isMobile = !forceLocal && isMobilePrintDevice();
   if (isMobile) {
     const job = {
       id: 'pr_' + (d.id || Date.now()),
@@ -4793,7 +4800,7 @@ function printPurchaseReceipt(id) {
     items: (p.items || []).map(x => ({ ...x })),
     total: Number(p.total) || 0, paid: Number(p.paid) || 0, remaining: Number(p.remaining) || 0 };
   if (!window.AshourPrinter) return warn('إعدادات الطابعة غير جاهزة', 'أعد تحميل النظام ثم حاول مرة أخرى.', 'warning');
-  if (window.matchMedia('(max-width: 1024px)').matches) {
+  if (isMobilePrintDevice()) {
     window.AshourPrinter.dispatch('purchase', data);
   } else {
     logPrintJob(data, 'out', 'printing');
@@ -6079,7 +6086,7 @@ window.renderAll = renderAll;
 function toggleMobileCart(force) {
   const cart = document.querySelector('.pos-v2-cart');
   if (!cart) return;
-  if (!window.matchMedia('(max-width: 1024px)').matches) return;
+  if (!isMobilePrintDevice()) return;
   const wasOpen = cart.classList.contains('mobile-cart-open');
   const open = force === true ? true : force === false ? false : !wasOpen;
   const layout = cart.closest('.pos-v2-layout');
