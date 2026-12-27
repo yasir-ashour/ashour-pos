@@ -77,6 +77,29 @@ async function checkStoredPin(uid, pin) {
   if (!outcome.valid) fail('permission-denied', 'رمز الأرشفة غير صحيح.');
 }
 
+async function verifyLegacySetupPin(uid, pin, legacyHash, legacySalt) {
+  if (!legacyHash) return;
+  if (!validPin(pin)) fail('invalid-argument', 'أدخل رمز PIN الحالي المكوّن من أربعة أرقام.');
+  const { security } = refsFor(uid);
+  const outcome = await db.runTransaction(async tx => {
+    const snap = await tx.get(security);
+    const data = snap.exists ? snap.data() : {};
+    const now = Date.now();
+    const lockUntil = Number(data.lockUntil) || 0;
+    if (lockUntil > now) return { locked: true, seconds: Math.ceil((lockUntil - now) / 1000) };
+    if (!legacyPinMatches(pin, legacySalt, legacyHash)) {
+      const attempts = (Number(data.attempts) || 0) + 1;
+      const nextLock = attempts >= 5 ? now + 5 * 60 * 1000 : 0;
+      tx.set(security, { attempts: nextLock ? 0 : attempts, lockUntil: nextLock, lastFailedAt: now }, { merge: true });
+      return { valid: false, locked: !!nextLock, seconds: nextLock ? 300 : 0 };
+    }
+    tx.set(security, { attempts: 0, lockUntil: 0, lastVerifiedAt: now }, { merge: true });
+    return { valid: true };
+  });
+  if (outcome.locked) fail('resource-exhausted', 'تم إيقاف المحاولات مؤقتاً. حاول بعد ' + outcome.seconds + ' ثانية.');
+  if (!outcome.valid) fail('permission-denied', 'رمز PIN الحالي غير صحيح.');
+}
+
 exports.setArchivePin = functions.region(REGION).https.onCall(async (data, context) => {
   const uid = requireAuth(context);
   const newPin = data && data.newPin;
@@ -91,8 +114,8 @@ exports.setArchivePin = functions.region(REGION).https.onCall(async (data, conte
     const legacy = await legacySettings.get();
     const legacyHash = legacy.exists ? String(legacy.get('pinHash') || '') : '';
     const legacySalt = legacy.exists ? String(legacy.get('pinSalt') || '') : '';
-    if (legacyHash && !legacyPinMatches(String(currentPin || ''), legacySalt, legacyHash)) {
-      fail('permission-denied', 'رمز PIN الحالي غير صحيح. لم يتم تغيير أي إعداد.');
+    if (legacyHash) {
+      await verifyLegacySetupPin(uid, String(currentPin || ''), legacyHash, legacySalt);
     }
   }
 
@@ -141,6 +164,8 @@ exports.archiveRecord = functions.region(REGION).https.onCall(async (data, conte
     const snaps = await Promise.all(refs.map(ref => tx.get(ref)));
     const docs = snaps.map((snap, i) => ({ snap, ref: refs[i] }));
     if (docs.some(x => !x.snap.exists)) fail('not-found', 'بعض السجلات لم تعد موجودة. حدّث البيانات ثم حاول مجدداً.');
+    if (docs.some(x => x.snap.get('isDeleted') === true)) fail('failed-precondition', 'هذا السجل مؤرشف بالفعل.');
+    if (collection === 'invoices' && docs.some(x => x.snap.get('status') === 'cancelled')) fail('failed-precondition', 'هذه الفاتورة ملغاة بالفعل.');
     if (collection === 'dailyCloses' && docs.some(x => x.snap.get('type') !== 'expense')) {
       fail('failed-precondition', 'يمكن أرشفة المصروفات فقط من سجل الصندوق.');
     }
@@ -178,7 +203,9 @@ exports.archiveRecord = functions.region(REGION).https.onCall(async (data, conte
         _serverTs: FieldValue.serverTimestamp()
       };
       if (collection === 'invoices' && operation === 'cancel') {
-        patch.isDeleted = item.snap.get('isDeleted') === true;
+        patch.isDeleted = false;
+        delete patch.deletedAt;
+        delete patch.deletedReason;
         patch.status = 'cancelled';
         patch.cancelledAt = new Date(now).toISOString();
       }
