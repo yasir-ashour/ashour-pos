@@ -4169,14 +4169,15 @@ function renderCompanyProducts(compArg) {
   const grid = $('companyProductsGrid');
   if (!c || !grid) return;
   const allProds = Array.isArray(c.products) ? c.products : [];
-  if ($('compDetailProductsCount')) $('compDetailProductsCount').textContent = String(allProds.length);
+  const activeProductCount = allProds.filter(p => p && !p.isDeleted).length;
+  if ($('compDetailProductsCount')) $('compDetailProductsCount').textContent = String(activeProductCount);
   const q = normalizeArabic(($('companyProductSearch')?.value || '').trim());
   const rows = allProds
     .map((p, idx) => ({ p, idx }))
-    .filter(({ p }) => !q || normalizeArabic(p.name || '').includes(q));
+    .filter(({ p }) => p && !p.isDeleted && (!q || normalizeArabic(p.name || '').includes(q)));
 
   if (!rows.length) {
-    grid.innerHTML = `<div class="col-span-full text-center py-10 text-slate-400 text-sm font-bold"><i class="fa-solid fa-box-open text-3xl mb-2 block opacity-40"></i>${allProds.length ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد منتجات مسجّلة لهذه الشركة بعد — اضغط «إضافة منتج» للبدء'}</div>`;
+    grid.innerHTML = `<div class="col-span-full text-center py-10 text-slate-400 text-sm font-bold"><i class="fa-solid fa-box-open text-3xl mb-2 block opacity-40"></i>${activeProductCount ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد منتجات مسجّلة لهذه الشركة بعد — اضغط «إضافة منتج» للبدء'}</div>`;
     return;
   }
 
@@ -4269,7 +4270,8 @@ window.openCompanyProductModal = openCompanyProductModal;
 
 async function saveCompanyProductEdit() {
   const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c) return;
-  const idxVal = $('cpEditIdx').value, name = $('cpNameInput').value.trim();
+  const idxVal = $('cpEditIdx').value, editIndex = idxVal === '' ? -1 : parseInt(idxVal, 10), name = $('cpNameInput').value.trim();
+  const previousProducts = JSON.parse(JSON.stringify(Array.isArray(c.products) ? c.products : []));
   if (!name) return warn('خطأ', 'أدخل اسم المنتج');
   const cur = $('cpInputCurrency')?.value === 'USD' ? 'USD' : 'SYP';
   const rawBox = Math.max(0, toNum($('cpBoxPriceInput').value));
@@ -4283,7 +4285,11 @@ async function saveCompanyProductEdit() {
   const m = calcCompanyProductMetrics({ boxPrice: boxSyp, piecesPerBox, discountPct, bonusBuy, bonusFree });
 
   if (!Array.isArray(c.products)) c.products = [];
+  const existing = editIndex >= 0 ? c.products[editIndex] : null;
+  const productUid = existing && existing.id ? existing.id : (existing ? stableCompanyProductId(c.id, editIndex, existing.name) : 'cp_new_' + (window.crypto && typeof window.crypto.randomUUID === 'function' ? window.crypto.randomUUID() : Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10)));
+  const productTs = Date.now();
   const item = {
+    id: productUid, sortOrder: existing && existing.sortOrder != null ? existing.sortOrder : (editIndex >= 0 ? editIndex : c.products.length),
     name,
     boxPrice: m.boxPrice,
     piecesPerBox: m.piecesPerBox,
@@ -4294,12 +4300,13 @@ async function saveCompanyProductEdit() {
     piecePrice: m.netPiecePrice,
     consumerPrice: consSyp,
     inputCurrency: cur,
-    updatedAt: Date.now()
+    updatedAt: productTs, _localTs: productTs
   };
-  if (idxVal !== '') c.products[parseInt(idxVal, 10)] = item;
+  if (editIndex >= 0) c.products[editIndex] = item;
   else c.products.push(item);
   touchItem(c);
-  await saveToStorage();
+  const saved = await saveToStorage();
+  if (!saved) { c.products = previousProducts; return warn('تعذر الحفظ', 'لم يتم حفظ تعديل منتج الشركة. حاول مرة أخرى.', 'error'); }
   closeModal('companyProductModal');
   renderCompanyProducts(c);
   renderCompaniesGrid();
@@ -4322,9 +4329,12 @@ async function deleteCompanyProduct(idx) {
     cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  c.products.splice(idx, 1);
+  const product = c.products[idx];
+  const previousProducts = JSON.parse(JSON.stringify(c.products));
+  product.isDeleted = true; product.deletedAt = Date.now(); product.updatedAt = Date.now(); product._localTs = product.updatedAt;
   touchItem(c);
-  await saveToStorage();
+  const saved = await saveToStorage();
+  if (!saved) { c.products = previousProducts; return warn('تعذر الحفظ', 'لم يتم حذف منتج الشركة. حاول مرة أخرى.', 'error'); }
   renderCompanyProducts(c);
   renderCompaniesGrid();
   toast('تم حذف المنتج');
