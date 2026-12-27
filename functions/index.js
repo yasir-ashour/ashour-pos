@@ -133,6 +133,98 @@ exports.setArchivePin = functions.region(REGION).https.onCall(async (data, conte
   return { ok: true, message: 'تم تحديث رمز الأرشفة على الخادم.' };
 });
 
+exports.saveCompanyProducts = functions.region(REGION).https.onCall(async (data, context) => {
+  const uid = requireAuth(context);
+  const companyId = String((data && data.companyId) || '');
+  const incoming = data && data.products;
+  const archiveIds = Array.isArray(data && data.archiveProductIds)
+    ? [...new Set(data.archiveProductIds.map(String))]
+    : [];
+  if (!companyId || companyId.includes('/') || companyId.length > 180) fail('invalid-argument', 'معرّف الشركة غير صالح.');
+  if (!Array.isArray(incoming) || incoming.length > 500) fail('invalid-argument', 'قائمة منتجات الشركة غير صالحة.');
+  if (archiveIds.length > 50 || archiveIds.some(id => !id || id.length > 180 || id.includes('/'))) {
+    fail('invalid-argument', 'معرّفات المنتجات المطلوب أرشفتها غير صالحة.');
+  }
+  if (archiveIds.length) await checkStoredPin(uid, String((data && data.pin) || ''));
+
+  const companyRef = db.collection('users').doc(uid).collection('companies').doc(companyId);
+  const now = Date.now();
+  const result = await db.runTransaction(async tx => {
+    const snap = await tx.get(companyRef);
+    if (!snap.exists) fail('not-found', 'الشركة غير موجودة على الخادم.');
+    const current = Array.isArray(snap.get('products')) ? snap.get('products') : [];
+    const currentById = new Map(current.filter(p => p && p.id != null).map(p => [String(p.id), p]));
+    const incomingIds = new Set();
+    const incomingById = new Map();
+
+    for (const item of incoming) {
+      if (!item || typeof item !== 'object' || item.id == null) fail('invalid-argument', 'يوجد منتج شركة بلا معرّف ثابت.');
+      const id = String(item.id);
+      if (!id || id.includes('/') || incomingIds.has(id)) fail('invalid-argument', 'معرّف منتج الشركة مكرر أو غير صالح.');
+      incomingIds.add(id);
+      incomingById.set(id, item);
+    }
+    for (const old of current) {
+      if (!old || old.id == null) continue;
+      if (!incomingIds.has(String(old.id))) fail('failed-precondition', 'لا يسمح بحذف منتج من القائمة مباشرة. استخدم عملية الأرشفة المعتمدة.');
+    }
+
+    const updates = [];
+    for (const id of archiveIds) {
+      const old = currentById.get(id);
+      if (!old) fail('not-found', 'منتج الشركة المطلوب أرشفته غير موجود.');
+      if (old.isDeleted === true) fail('failed-precondition', 'منتج الشركة مؤرشف بالفعل.');
+      const submitted = incomingById.get(id);
+      if (!submitted) fail('invalid-argument', 'بيانات المنتج المطلوب أرشفته غير موجودة.');
+    }
+
+    const finalProducts = incoming.map(item => {
+      const id = String(item.id);
+      const old = currentById.get(id);
+      const clean = { ...item, id };
+      delete clean._isDirty;
+      delete clean._mirroredAt;
+      delete clean._cloudFail;
+      if (!old) {
+        if (clean.isDeleted === true || clean.deletedAt != null || clean.deletedReason != null) {
+          fail('permission-denied', 'لا يمكن إنشاء منتج شركة مؤرشف مباشرة.');
+        }
+        return clean;
+      }
+      const oldDeleted = old.isDeleted === true;
+      const wantsDeleted = clean.isDeleted === true;
+      if (oldDeleted && !wantsDeleted) fail('failed-precondition', 'استعادة منتج الشركة تحتاج عملية استعادة مستقلة.');
+      if (!oldDeleted && wantsDeleted && !archiveIds.includes(id)) {
+        fail('permission-denied', 'أرشفة منتجات الشركة تتطلب رمز PIN معتمداً.');
+      }
+      if (archiveIds.includes(id)) {
+        clean.isDeleted = true;
+        clean.deletedAt = now;
+        clean.deletedReason = 'company_product_archived';
+      } else if (oldDeleted) {
+        clean.isDeleted = true;
+        clean.deletedAt = old.deletedAt;
+        if (old.deletedReason != null) clean.deletedReason = old.deletedReason;
+      } else {
+        delete clean.isDeleted;
+        delete clean.deletedAt;
+        delete clean.deletedReason;
+      }
+      return clean;
+    });
+
+    tx.update(companyRef, {
+      products: finalProducts,
+      updatedAt: now,
+      _localTs: now,
+      _serverTs: FieldValue.serverTimestamp()
+    });
+    return { products: finalProducts, updatedAt: now };
+  });
+
+  return { ok: true, ...result };
+});
+
 const ALLOWED_COLLECTIONS = new Set([
   'invoices', 'payments', 'returns', 'companyPayments', 'purchases',
   'personDebts', 'products', 'orders', 'heldInvoices', 'dailyCloses',
