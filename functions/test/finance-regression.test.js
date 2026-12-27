@@ -33,6 +33,11 @@ const reconciliationSource = section(
   'function computeWeeklyReconciliation() {',
   'window.computeWeeklyReconciliation = computeWeeklyReconciliation;'
 );
+const agingSource = section(
+  'function computeDebtAging() {',
+  'function renderDebtAgingReport()',
+  false
+);
 
 function createHarness(state) {
   const context = {
@@ -55,7 +60,7 @@ function createHarness(state) {
   };
   vm.createContext(context);
   vm.runInContext(
-    balanceSource + '\n' + allocationSource + '\n' + shiftSource + '\n' + reconciliationSource,
+    balanceSource + '\n' + allocationSource + '\n' + shiftSource + '\n' + reconciliationSource + '\n' + agingSource,
     context,
     { filename: 'app-finance-production-extract.js' }
   );
@@ -199,6 +204,43 @@ test('allocation rollback restores a direct-sale settlement', () => {
   h.shiftAllocations(allocations, -1);
   assert.equal(state.directSales[0].settled, 0);
   assert.equal(state.directSales[0].debtClosed, false);
+});
+
+test('debt aging includes opening debt, direct sales, and invoices in chronological order', () => {
+  const now = Date.now();
+  const day = 86400000;
+  const state = fixture({
+    clients: [{
+      id: 'c2',
+      openingDebt: 100,
+      openingDebtTs: now - 120 * day,
+      openingDebtSettled: 20,
+      openingDebtPaymentSettled: 20,
+      openingDebtReturnSettled: 0
+    }],
+    directSales: [{ id: 'sale-1', clientId: 'c2', ts: now - 70 * day, remaining: 40 }],
+    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', ts: now - 10 * day, remaining: 60 }],
+    payments: [{ id: 'pay-1', clientId: 'c2', amount: 20, allocations: [{ clientId: 'c2', openingDebt: true, amount: 20 }] }]
+  });
+  const report = createHarness(state).computeDebtAging();
+  assert.equal(report.total, 180);
+  assert.equal(report.d90p, 80);
+  assert.equal(report.d60, 40);
+  assert.equal(report.d30, 60);
+  assert.equal(report.unclassified, 0);
+});
+
+test('debt aging keeps receivables without dates unclassified', () => {
+  const now = Date.now();
+  const state = fixture({
+    clients: [{ id: 'c2', openingDebt: 30 }],
+    directSales: [{ id: 'sale-no-date', clientId: 'c2', remaining: 20 }],
+    invoices: [{ id: 'invoice-dated', clientId: 'c2', status: 'active', ts: now - 5 * 86400000, remaining: 50 }]
+  });
+  const report = createHarness(state).computeDebtAging();
+  assert.equal(report.total, 100);
+  assert.equal(report.unclassified, 50);
+  assert.equal(report.d30, 50);
 });
 
 test('weekly reconciliation checks stored allocations, not only the repeated balance formula', () => {
