@@ -33,6 +33,7 @@ function autoSaveCart() {
         cart: state.cart || [],
         posPriceOverride: state.posPriceOverride || null,
         editingInvoiceId: state.editingInvoiceId || null,
+        loadedOrderId: state.loadedOrderId || null,
         clientId: ($('posClientSelect') && $('posClientSelect').value) || 'c1',
         discount: ($('posDiscount') && $('posDiscount').value) || '',
         paid: ($('posPaidAmount') && $('posPaidAmount').value) || '',
@@ -193,7 +194,7 @@ function defaultState() {
     companies: [], purchases: [], companyPayments: [], personDebts: [], orders: [], dailyCloses: [],
     heldInvoices: [], tombstones: [], cloudEpoch: 0,
     auditLog: [{ ts: Date.now(), date: nowStr(), type: 'النظام', details: 'بدء تشغيل النظام', status: 'مكتمل' }],
-    invoiceCounter: 2800, cart: [],
+    invoiceCounter: 2800, cart: [], loadedOrderId: null,
     selectedPosCategory: 'الكل', posPriceOverride: null,
     currentLedgerClientId: null, currentReceiptInv: null, activeCompanyId: null,
     customPricesEditing: null,
@@ -1160,7 +1161,7 @@ function addQtyToLast(n) {
 window.addQtyToLast = addQtyToLast;
 
 function clearCart() {
-  state.cart = []; state.posPriceOverride = null; state.editingInvoiceId = null;
+  state.cart = []; state.posPriceOverride = null; state.editingInvoiceId = null; state.loadedOrderId = null;
   $('posDiscount').value = ''; $('posPaidAmount').value = '';
   updatePosPriceUI(); renderPosProducts(); renderCart();
   autoSaveCart();
@@ -1720,6 +1721,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
   let archivedOld = false;
 
   try {
+    let convertedOrder = null, convertedOrderSnapshot = null;
     const items = state.cart.map(item => {
       const info = getCartItemInfo(item);
       return { productId: info.productId, name: info.name, qty: toNum(item.qty), price: info.unitPrice, cost: info.unitCost, originalPrice: info.originalPrice, total: calcLineTotal(info.unitPrice, item.qty), isQuickOnly: info.isQuickOnly };
@@ -1753,7 +1755,14 @@ async function _checkoutPOSInner(shouldPrint = true) {
       ...(oldInv ? { editedFrom: oldInv.id, originalDate: oldInv.originalDate || oldInv.date } : {})
     };
     state.invoices.push(inv);
-
+    if (state.loadedOrderId) {
+      convertedOrder = (state.orders || []).find(o => o && String(o.id) === String(state.loadedOrderId) && !o.isDeleted);
+      if (convertedOrder && convertedOrder.status !== 'converted') {
+        convertedOrderSnapshot = { status: convertedOrder.status, convertedAt: convertedOrder.convertedAt, convertedInvoiceId: convertedOrder.convertedInvoiceId, _isDirty: convertedOrder._isDirty, _localTs: convertedOrder._localTs };
+        convertedOrder.status = 'converted'; convertedOrder.convertedAt = Date.now();
+        convertedOrder.convertedInvoiceId = invId; convertedOrder._isDirty = true; convertedOrder._localTs = Date.now();
+      }
+    }
     let excessPayment = null;
     if (debtPayFromExcess > 0) {
       const balBeforePay = getClientDebt(client.id);
@@ -1815,6 +1824,12 @@ async function _checkoutPOSInner(shouldPrint = true) {
         state.payments.pop();
       }
       if (archivedOld) { delete oldInv.isDeleted; delete oldInv.deletedAt; delete oldInv.replacedBy; }
+      if (convertedOrder && convertedOrderSnapshot) {
+        Object.keys(convertedOrderSnapshot).forEach(k => {
+          if (convertedOrderSnapshot[k] === undefined) delete convertedOrder[k];
+          else convertedOrder[k] = convertedOrderSnapshot[k];
+        });
+      }
       playSound('error');
       return;
     }
@@ -1889,12 +1904,12 @@ async function addCartToOrdersAndPrint() {
   });
   if (!formVals) return;
   const client = state.clients.find(c => c.id === formVals.cid) || currentClient;
-  const { subtotal, discount, total } = cartTotals();
+  const { subtotal, discount, manualDiscount, total } = cartTotals();
   const items = state.cart.map(item => {
     const info = getCartItemInfo(item);
     return { productId: info.productId, name: info.name, qty: toNum(item.qty), price: info.unitPrice, cost: info.unitCost, originalPrice: info.originalPrice, total: calcLineTotal(info.unitPrice, item.qty), isQuickOnly: info.isQuickOnly };
   });
-  const order = { id: 'ORD-' + Date.now().toString().slice(-6), ts: Date.now(), date: nowStr(), clientId: client.id, clientName: client.name, dueDate: formVals.dueDate, dueTime: '', dueTs: new Date(formVals.dueDate + 'T12:00:00').getTime(), items, discount, subtotal, total, notes: formVals.notes || '-', status: 'pending' };
+  const order = { id: 'ORD-' + Date.now().toString().slice(-6), ts: Date.now(), date: nowStr(), clientId: client.id, clientName: client.name, dueDate: formVals.dueDate, dueTime: '', dueTs: new Date(formVals.dueDate + 'T12:00:00').getTime(), items, discount, manualDiscount, subtotal, total, notes: formVals.notes || '-', status: 'pending' };
 
   state.orders.push(order);
   logAudit('طلب', `طلب ${order.id} للزبون ${client.name} بقيمة ${fmtCur(total)}`);
@@ -1945,14 +1960,20 @@ function renderOrders() {
 }
 
 async function loadOrderToPOS(orderId) {
-  const o = state.orders.find(x => x.id === orderId); if (!o) return;
+  const o = state.orders.find(x => x.id === orderId);
+  if (!o || o.isDeleted || o.status === 'converted') return warn('الطلب غير متاح', 'هذا الطلب محوّل إلى فاتورة بالفعل أو لم يعد متاحاً.', 'warning');
   if (state.cart.length > 0) {
     const r = await Swal.fire({ title: 'استبدال السلة؟', text: 'يوجد أصناف. هل تريد استبدالها؟', icon: 'question', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
     if (!r.isConfirmed) return;
   }
   if (o.clientId && state.clients.some(c => c.id === o.clientId)) selectClientById(o.clientId, true);
-  state.editingInvoiceId = null; state.cart = (o.items||[]).map(it => it.isQuickOnly ? { isQuickOnly: true, quickId: 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), name: it.name, price: toNum(it.price), cost: toNum(it.cost), qty: toNum(it.qty) } : { productId: it.productId, qty: toNum(it.qty), customPrice: toNum(it.price) });
-  renderCart(); autoSaveCart(); switchTab('pos'); toast('تم تحميل الطلب');
+  state.editingInvoiceId = null; state.loadedOrderId = o.id;
+  state.cart = (o.items||[]).map(it => it.isQuickOnly ? { isQuickOnly: true, quickId: 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), name: it.name, price: toNum(it.price), cost: toNum(it.cost), qty: toNum(it.qty) } : { productId: it.productId, qty: toNum(it.qty), customPrice: toNum(it.price) });
+  const orderSubtotal = sumList(o.items || [], it => calcLineTotal(it.price, it.qty));
+  const orderManualDiscount = o.manualDiscount != null ? toNum(o.manualDiscount) : Math.max(0, roundMoney(orderSubtotal - toNum(o.total)));
+  $('posDiscount').value = state.displayCurrency === 'USD' ? sypToUsd(orderManualDiscount) : orderManualDiscount;
+  $('posPaidAmount').value = '';
+  renderCart(); autoSaveCart(); switchTab('pos'); toast('تم تحميل الطلب مع الخصم');
 }
 window.loadOrderToPOS = loadOrderToPOS;
 
@@ -2529,8 +2550,16 @@ function updateHeldInvoicesBadge() {
 function holdCurrentInvoice() {
   if (!state.cart.length) return warn('السلة فارغة', 'أضف منتجات أولاً');
   if (!Array.isArray(state.heldInvoices)) state.heldInvoices = [];
-  const { total } = cartTotals();
-  const held = { id: 'HOLD-' + Date.now(), ts: Date.now(), date: nowStr(), cart: JSON.parse(JSON.stringify(state.cart)), clientId: $('posClientSelect').value, clientName: $('selectedClientText').textContent, discount: $('posDiscount').value, paid: $('posPaidAmount').value, posPriceOverride: state.posPriceOverride, total };
+  const { total, manualDiscount } = cartTotals();
+  const held = {
+    id: 'HOLD-' + Date.now(), ts: Date.now(), date: nowStr(),
+    cart: JSON.parse(JSON.stringify(state.cart)),
+    clientId: $('posClientSelect').value, clientName: $('selectedClientText').textContent,
+    discount: $('posDiscount').value, paid: $('posPaidAmount').value,
+    manualDiscountSyp: manualDiscount, paidSyp: parseEnteredSyp($('posPaidAmount').value, total),
+    displayCurrency: state.displayCurrency, editingInvoiceId: state.editingInvoiceId || null,
+    loadedOrderId: state.loadedOrderId || null, posPriceOverride: state.posPriceOverride, total
+  };
   state.heldInvoices.push(held);
   logAudit('تعليق فاتورة', `${held.cart.length} صنف — ${fmtCur(total)}`);
   saveToStorage().catch(() => {});
@@ -2564,13 +2593,29 @@ async function restoreHeldInvoice(idx) {
     const r = await Swal.fire({ title: 'استبدال السلة الحالية؟', text: 'السلة الحالية غير فارغة.', icon: 'question', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم، استبدل', cancelButtonText: 'إلغاء' });
     if (!r.isConfirmed) return;
   }
-  state.editingInvoiceId = null; state.cart = JSON.parse(JSON.stringify(h.cart));
-  state.posPriceOverride = h.posPriceOverride;
-  $('posDiscount').value = h.discount || '';
-  $('posPaidAmount').value = h.paid || '';
+  const previous = {
+    cart: state.cart, editingInvoiceId: state.editingInvoiceId, loadedOrderId: state.loadedOrderId,
+    posPriceOverride: state.posPriceOverride, clientId: $('posClientSelect')?.value || 'c1',
+    discount: $('posDiscount').value, paid: $('posPaidAmount').value
+  };
+  state.editingInvoiceId = h.editingInvoiceId || null; state.loadedOrderId = h.loadedOrderId || null;
+  state.cart = JSON.parse(JSON.stringify(h.cart)); state.posPriceOverride = h.posPriceOverride;
+  const heldDiscountSyp = h.manualDiscountSyp != null ? toNum(h.manualDiscountSyp) : (h.displayCurrency === 'USD' ? usdToSyp(h.discount) : toNum(h.discount));
+  const heldPaidSyp = h.paidSyp != null ? toNum(h.paidSyp) : (h.displayCurrency === 'USD' ? usdToSyp(h.paid) : toNum(h.paid));
+  $('posDiscount').value = state.displayCurrency === 'USD' ? sypToUsd(heldDiscountSyp) : roundMoney(heldDiscountSyp);
+  $('posPaidAmount').value = state.displayCurrency === 'USD' ? sypToUsd(heldPaidSyp) : roundMoney(heldPaidSyp);
   if (h.clientId && state.clients.some(c => c.id === h.clientId)) selectClientById(h.clientId, true);
   state.heldInvoices.splice(idx, 1);
-  await saveToStorage(); updatePosPriceUI(); renderCart(); updateHeldInvoicesBadge();
+  const saved = await saveToStorage();
+  if (!saved) {
+    state.heldInvoices.splice(Math.min(idx, state.heldInvoices.length), 0, h);
+    state.cart = previous.cart; state.editingInvoiceId = previous.editingInvoiceId; state.loadedOrderId = previous.loadedOrderId;
+    state.posPriceOverride = previous.posPriceOverride;
+    $('posDiscount').value = previous.discount; $('posPaidAmount').value = previous.paid;
+    if (previous.clientId && state.clients.some(c => c.id === previous.clientId)) selectClientById(previous.clientId, true);
+    updatePosPriceUI(); renderCart(); updateHeldInvoicesBadge(); return;
+  }
+  updatePosPriceUI(); renderCart(); updateHeldInvoicesBadge();
   toast('تم استرجاع الفاتورة');
 }
 window.restoreHeldInvoice = restoreHeldInvoice;
@@ -6146,6 +6191,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (Array.isArray(savedCart.cart)) state.cart = savedCart.cart;
         if (savedCart.posPriceOverride !== undefined) state.posPriceOverride = savedCart.posPriceOverride;
         if (savedCart.editingInvoiceId !== undefined) state.editingInvoiceId = savedCart.editingInvoiceId;
+        if (savedCart.loadedOrderId !== undefined) state.loadedOrderId = savedCart.loadedOrderId;
         if (savedCart.clientId && $('posClientSelect')) $('posClientSelect').value = savedCart.clientId;
         if (savedCart.discount !== undefined && $('posDiscount')) $('posDiscount').value = savedCart.discount;
         if (savedCart.paid !== undefined && $('posPaidAmount')) $('posPaidAmount').value = savedCart.paid;
