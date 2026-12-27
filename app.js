@@ -2134,7 +2134,7 @@ async function askForArchivePin() {
     confirmButtonText: 'تحقق وأرشف',
     cancelButtonText: 'إلغاء',
     confirmButtonColor: '#0F5C4E',
-    inputValidator: value => (!/^\\d{4}$/.test(String(value || ''))) ? 'أدخل أربعة أرقام' : null
+    inputValidator: value => (!/^\d{4}$/.test(String(value || ''))) ? 'أدخل أربعة أرقام' : null
   });
   return result.isConfirmed ? String(result.value || '') : '';
 }
