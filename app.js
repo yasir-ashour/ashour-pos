@@ -2616,7 +2616,7 @@ window.loadDemoData = loadDemoData;
    ============================================================ */
 function updateHeldInvoicesBadge() {
   const btn = $('heldInvoicesBtn'); if (!btn) return;
-  const count = (state.heldInvoices || []).length;
+  const count = (state.heldInvoices || []).filter(h => h && !h.isDeleted).length;
   if (count > 0) { btn.classList.remove('hidden'); if ($('heldCount')) $('heldCount').textContent = count; }
   else btn.classList.add('hidden');
 }
@@ -2655,7 +2655,7 @@ async function holdCurrentInvoice() {
     // لا نفرغ السلة إلا بعد تأكيد نجاح الحفظ المحلي.
     clearCart();
     updateHeldInvoicesBadge(); playSound('success');
-    toast(`تم تعليق الفاتورة (${state.heldInvoices.length} معلّقة)`);
+    toast(`تم تعليق الفاتورة (${state.heldInvoices.filter(h => h && !h.isDeleted).length} معلّقة)`);
     setTimeout(() => $('quickEntryInput')?.focus(), 300);
   } finally {
     _holdInvoiceBusy = false;
@@ -2664,9 +2664,9 @@ async function holdCurrentInvoice() {
 window.holdCurrentInvoice = holdCurrentInvoice;
 
 function openHeldInvoicesModal() {
-  const list = state.heldInvoices || [];
+  const list = (state.heldInvoices || []).map((h, idx) => ({ h, idx })).filter(x => x.h && !x.h.isDeleted);
   if (!list.length) return warn('لا يوجد', 'لا توجد فواتير معلّقة', 'info');
-  $('heldInvoicesList').innerHTML = list.map((h, idx) => `
+  $('heldInvoicesList').innerHTML = list.map(({ h, idx }) => `
     <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2">
       <div class="flex-1 min-w-0">
         <div class="font-bold text-sm text-amber-900">${esc(h.clientName)} — ${esc(h.date)}</div>
@@ -2682,7 +2682,7 @@ function openHeldInvoicesModal() {
 window.openHeldInvoicesModal = openHeldInvoicesModal;
 
 async function restoreHeldInvoice(idx) {
-  const h = (state.heldInvoices || [])[idx]; if (!h) return;
+  const h = (state.heldInvoices || [])[idx]; if (!h || h.isDeleted) return;
 
   // لا نحوّل عملية تعديل/طلب إلى بيع جديد إذا اختفى أصلها أو حُوّلت بالفعل.
   if (h.editingInvoiceId) {
@@ -2713,7 +2713,8 @@ async function restoreHeldInvoice(idx) {
   const previous = {
     cart: state.cart, editingInvoiceId: state.editingInvoiceId, loadedOrderId: state.loadedOrderId,
     posPriceOverride: state.posPriceOverride, clientId: $('posClientSelect')?.value || 'c1',
-    discount: $('posDiscount').value, paid: $('posPaidAmount').value
+    discount: $('posDiscount').value, paid: $('posPaidAmount').value,
+    heldMeta: { isDeleted: h.isDeleted, deletedAt: h.deletedAt, restoredAt: h.restoredAt, _localTs: h._localTs, _isDirty: h._isDirty, updatedAt: h.updatedAt }
   };
 
   // اختيار الزبون قبل وضع السلة المسترجعة؛ onPosClientChange يمسح customPrice
@@ -2735,10 +2736,12 @@ async function restoreHeldInvoice(idx) {
   $('posDiscount').value = state.displayCurrency === 'USD' ? sypToUsd(heldDiscountSyp) : roundMoney(heldDiscountSyp);
   $('posPaidAmount').value = state.displayCurrency === 'USD' ? sypToUsd(heldPaidSyp) : roundMoney(heldPaidSyp);
 
-  state.heldInvoices.splice(idx, 1);
+  h.isDeleted = true; h.deletedAt = Date.now(); h.restoredAt = Date.now(); touchItem(h);
   const saved = await saveToStorage();
   if (!saved) {
-    state.heldInvoices.splice(Math.min(idx, state.heldInvoices.length), 0, h);
+    ['isDeleted','deletedAt','restoredAt','_localTs','_isDirty','updatedAt'].forEach(k => {
+      if (previous.heldMeta[k] === undefined) delete h[k]; else h[k] = previous.heldMeta[k];
+    });
     state.editingInvoiceId = previous.editingInvoiceId;
     state.loadedOrderId = previous.loadedOrderId; state.posPriceOverride = previous.posPriceOverride;
     $('posDiscount').value = previous.discount; $('posPaidAmount').value = previous.paid;
@@ -2752,8 +2755,18 @@ async function restoreHeldInvoice(idx) {
 window.restoreHeldInvoice = restoreHeldInvoice;
 
 async function deleteHeldInvoice(idx) {
-  (state.heldInvoices || []).splice(idx, 1);
-  await saveToStorage(); updateHeldInvoicesBadge(); openHeldInvoicesModal();
+  const h = (state.heldInvoices || [])[idx];
+  if (!h || h.isDeleted) return;
+  const previous = { isDeleted: h.isDeleted, deletedAt: h.deletedAt, _localTs: h._localTs, _isDirty: h._isDirty, updatedAt: h.updatedAt };
+  h.isDeleted = true; h.deletedAt = Date.now(); touchItem(h);
+  const saved = await saveToStorage();
+  if (!saved) {
+    ['isDeleted','deletedAt','_localTs','_isDirty','updatedAt'].forEach(k => {
+      if (previous[k] === undefined) delete h[k]; else h[k] = previous[k];
+    });
+    updateHeldInvoicesBadge(); return;
+  }
+  updateHeldInvoicesBadge(); openHeldInvoicesModal();
   toast('تم حذف المعلّقة');
 }
 window.deleteHeldInvoice = deleteHeldInvoice;
