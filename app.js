@@ -655,7 +655,7 @@ function getClientRawBalance(clientId) {
     sumList(state.invoices.filter(i => !i.isDeleted && same(i.clientId) && i.status === 'active'), i => i.remaining) +
     sumList((state.directSales||[]).filter(s => s && !s.isDeleted && same(s.clientId)), s => s.remaining) -
     sumList(state.payments.filter(p => !p.isDeleted && same(p.clientId)), p => p.amount) -
-    sumList(state.returns.filter(r => !r.isDeleted && same(r.clientId) && r.refundType !== 'cash'), r => r.amount));
+    sumList(state.returns.filter(r => !r.isDeleted && same(r.clientId)), r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount)));
 }
 function getClientDebt(clientId) { return Math.max(0, getClientRawBalance(clientId)); }
 function getClientCustomPrice(client, productId) {
@@ -1781,6 +1781,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
     }
 
     let retChanges = [];
+    let excessPaymentChanges = [];
     const prevSettledSnap = oldInv
       ? state.invoices
           .filter(i => i && (String(i.clientId) === String(oldInv.clientId) || String(i.clientId) === String(client.id)))
@@ -1788,6 +1789,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
       : [];
     if (oldInv) {
       retChanges = archiveReturnsForInvoice(oldInv, 'invoice_edited');
+      excessPaymentChanges = archiveExcessPaymentsForInvoice(oldInv, 'invoice_edited');
       recalculateClientAllocations(oldInv.clientId);
       if (String(oldInv.clientId) !== String(client.id)) recalculateClientAllocations(client.id);
     }
@@ -1807,6 +1809,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
           else ch.ret[k] = ch.prev[k];
         });
       });
+      restoreArchivedExcessPayments(excessPaymentChanges);
       if (excessPayment) {
         if (typeof shiftAllocations === 'function') shiftAllocations(excessPayment.allocations, -1);
         state.payments.pop();
@@ -3156,7 +3159,7 @@ function recalculateClientAllocations(clientId) {
     });
   // المرتجعات تُخصم من متبقي الفواتير أيضاً (عبر settled) حتى لا تبقى الفاتورة مفتوحة بعد إرجاع كامل قيمتها
   (state.returns || [])
-    .filter(r => r && !r.isDeleted && same(r.clientId) && r.refundType !== 'cash')
+    .filter(r => r && !r.isDeleted && same(r.clientId) && (r.refundType !== 'cash' || toNum(r.debtApplied) > 0))
     .sort((a, b) => (a.ts || 0) - (b.ts || 0))
     .forEach(r => {
       let allocs = [];
@@ -3164,7 +3167,8 @@ function recalculateClientAllocations(clientId) {
         ? state.invoices.find(i => String(i.id) === String(r.invoiceId) && !i.isDeleted && i.status === 'active' && same(i.clientId))
         : null;
       if (linked) {
-        const take = Math.min(toNum(r.amount), invOutstanding(linked));
+        const returnDebtAmount = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
+        const take = Math.min(returnDebtAmount, invOutstanding(linked));
         if (take > 0) {
           linked.settled = roundMoney(toNum(linked.settled) + take);
           linked.debtClosed = invOutstanding(linked) <= 0;
@@ -3212,10 +3216,11 @@ function recalculateClientAllocationsLocalOnly(clientId) {
       });
   };
   (state.payments || []).filter(p => p && !p.isDeleted && same(p.clientId)).sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach(p => allocLocal(toNum(p.amount)));
-  (state.returns || []).filter(r => r && !r.isDeleted && same(r.clientId) && r.refundType !== 'cash').sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach(r => {
+  (state.returns || []).filter(r => r && !r.isDeleted && same(r.clientId) && (r.refundType !== 'cash' || toNum(r.debtApplied) > 0)).sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach(r => {
     const linked = r.invoiceId ? (state.invoices || []).find(i => i && String(i.id) === String(r.invoiceId) && !i.isDeleted && i.status === 'active' && same(i.clientId)) : null;
     if (linked) {
-      const take = Math.min(toNum(r.amount), invOutstanding(linked));
+      const returnDebtAmount = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
+      const take = Math.min(returnDebtAmount, invOutstanding(linked));
       if (take > 0) {
         linked.settled = roundMoney(toNum(linked.settled) + take);
         linked.debtClosed = invOutstanding(linked) <= 0;
@@ -3285,10 +3290,14 @@ function deletePayment(payId) {
     const pay = state.payments.find(p => String(p.id) === String(payId));
     if (!pay || pay.isDeleted) return;
     pay.isDeleted = true; pay.deletedAt = Date.now(); pay._localTs = Date.now(); pay._isDirty = true;
-    shiftAllocations(pay.allocations, -1);
+    recalculateClientAllocations(pay.clientId);
     logAudit('أرشفة تسديد', `${pay.clientName} (${fmtCur(pay.amount)})`);
     const ok = await saveToStorage();
-    if (!ok) { delete pay.isDeleted; delete pay.deletedAt; shiftAllocations(pay.allocations, 1); return; }
+    if (!ok) {
+      delete pay.isDeleted; delete pay.deletedAt;
+      recalculateClientAllocations(pay.clientId);
+      return;
+    }
     renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تمت الأرشفة');
   });
 }
@@ -4923,6 +4932,9 @@ async function returnInvoiceToCart(invoiceId) {
   if (state.settings && state.settings.role === 'cashier') {
     return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
   }
+  if (state.displayCurrency === 'USD') {
+    return warn('بدّل العملة', 'حوّل عرض العملة إلى الليرة السورية قبل تعديل الفاتورة.', 'warning');
+  }
   const inv = state.invoices.find(i => String(i.id) === String(invoiceId));
   if (!inv || inv.isDeleted || inv.status !== 'active') return warn('غير متاحة', 'لا يمكن تعديل هذه الفاتورة', 'error');
   if (state.editingInvoiceId && String(state.editingInvoiceId) !== String(inv.id) && state.cart.length) {
@@ -4949,8 +4961,7 @@ async function returnInvoiceToCart(invoiceId) {
     state.cart = [];
     const md = toNum(inv.manualDiscount);
     $('posDiscount').value = md > 0 ? roundMoney(md) : '';
-    const prevPaidSyp = toNum(inv.paid);
-    $('posPaidAmount').value = prevPaidSyp > 0 ? roundMoney(prevPaidSyp) : '';
+
   }
 
   (inv.items || []).forEach((it, idx) => {
@@ -4973,6 +4984,7 @@ async function returnInvoiceToCart(invoiceId) {
   });
 
   state.editingInvoiceId = inv.id;
+  $('posPaidAmount').value = roundMoney(toNum(inv.paid));
   updatePosPriceUI(); renderCart(); autoSaveCart();
   closeModal('receiptModal');
   switchTab('pos');
@@ -5015,6 +5027,29 @@ function restoreArchivedReturns(changes) {
     if (prev._localTs === undefined) delete ret._localTs; else ret._localTs = prev._localTs;
   });
 }
+function archiveExcessPaymentsForInvoice(inv, reason = 'invoice_archived') {
+  const changes = [];
+  if (!inv || inv.id == null) return changes;
+  (state.payments || []).forEach(p => {
+    if (!p || p.isDeleted || String(p.invoiceId) !== String(inv.id)) return;
+    const isExcess = String(p.method || '').includes('فائض فاتورة') || String(p.notes || '').includes('فائض الفاتورة');
+    if (!isExcess) return;
+    changes.push({ pay: p, prev: { isDeleted: p.isDeleted, deletedAt: p.deletedAt, deletedReason: p.deletedReason, _isDirty: p._isDirty, _localTs: p._localTs } });
+    const now = Date.now();
+    p.isDeleted = true; p.deletedAt = now; p.deletedReason = reason; p._isDirty = true; p._localTs = now;
+  });
+  return changes;
+}
+function restoreArchivedExcessPayments(changes) {
+  (changes || []).forEach(({ pay, prev }) => {
+    if (!pay || !prev) return;
+    ['isDeleted','deletedAt','deletedReason','_isDirty','_localTs'].forEach(k => {
+      if (prev[k] === undefined) delete pay[k]; else pay[k] = prev[k];
+    });
+  });
+}
+window.archiveExcessPaymentsForInvoice = archiveExcessPaymentsForInvoice;
+window.restoreArchivedExcessPayments = restoreArchivedExcessPayments;
 window.archiveReturnsForInvoice = archiveReturnsForInvoice;
 window.restoreArchivedReturns = restoreArchivedReturns;
 
@@ -5036,6 +5071,7 @@ async function deleteInvoice(invId) {
   });
   if (!confirm.isConfirmed) return;
   const returnChanges = archiveReturnsForInvoice(inv, 'invoice_archived');
+  const excessPaymentChanges = archiveExcessPaymentsForInvoice(inv, 'invoice_archived');
   inv.isDeleted = true;
   inv.deletedAt = Date.now();
   inv._localTs = Date.now();
@@ -5046,6 +5082,7 @@ async function deleteInvoice(invId) {
   if (!ok) {
     delete inv.isDeleted; delete inv.deletedAt; delete inv._isDirty;
     restoreArchivedReturns(returnChanges);
+    restoreArchivedExcessPayments(excessPaymentChanges);
     recalculateClientAllocations(inv.clientId);
     return;
   }
@@ -5062,6 +5099,7 @@ async function cancelInvoice(invId) {
   const r = await Swal.fire({ title: `إلغاء ${invoice.id}؟`, text: 'ستُعلَّم الفاتورة كملغاة ولن تُحسب في الديون.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
   if (!r.isConfirmed) return;
   const returnChanges = archiveReturnsForInvoice(invoice, 'invoice_cancelled');
+  const excessPaymentChanges = archiveExcessPaymentsForInvoice(invoice, 'invoice_cancelled');
   invoice.status = 'cancelled'; invoice.cancelledAt = nowStr(); invoice._localTs = Date.now(); invoice._isDirty = true;
   recalculateClientAllocations(invoice.clientId);
   logAudit('إلغاء فاتورة', `${invoice.id} (${fmtCur(invoice.total)})`);
@@ -5069,6 +5107,7 @@ async function cancelInvoice(invId) {
   if (!ok) {
     invoice.status = 'active'; delete invoice.cancelledAt; delete invoice._isDirty;
     restoreArchivedReturns(returnChanges);
+    restoreArchivedExcessPayments(excessPaymentChanges);
     recalculateClientAllocations(invoice.clientId);
     return;
   }
@@ -5210,7 +5249,7 @@ function renderReports() {
   const resetTs = (state.settings && toNum(state.settings.reportsResetTs)) || 0;
   const effFrom = Math.max(f, resetTs);
   const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && (i.ts||0) >= effFrom && (i.ts||0) <= t);
-  const dSales = (state.directSales||[]).filter(s => (s.ts||0) >= effFrom && (s.ts||0) <= t);
+  const dSales = (state.directSales||[]).filter(s => s && !s.isDeleted && (s.ts||0) >= effFrom && (s.ts||0) <= t);
   const exps = (state.dailyCloses || []).filter(x => x && !x.isDeleted && x.type === 'expense' && (x.ts || 0) >= effFrom && (x.ts || 0) <= t);
 
   const periodReturns = (state.returns || []).filter(r => !r.isDeleted && (r.ts || 0) >= effFrom && (r.ts || 0) <= t);
@@ -5309,7 +5348,7 @@ function computeWeeklyReconciliation() {
   const sumOpening = sumList(clients, c => toNum(c.openingDebt));
   const clientIds = new Set(clients.map(c => String(c.id)));
   const sumCreditInvoices = sumList((state.invoices || []).filter(i => !i.isDeleted && i.status === 'active' && clientIds.has(String(i.clientId))), i => toNum(i.remaining));
-  const sumDirectSales = sumList((state.directSales || []).filter(s => clientIds.has(String(s.clientId))), s => toNum(s.remaining));
+  const sumDirectSales = sumList((state.directSales || []).filter(s => s && !s.isDeleted && clientIds.has(String(s.clientId))), s => toNum(s.remaining));
   const sumPayments = sumList((state.payments || []).filter(p => !p.isDeleted && clientIds.has(String(p.clientId))), p => toNum(p.amount));
   const sumNonCashReturns = sumList((state.returns || []).filter(r => !r.isDeleted && r.refundType !== 'cash' && clientIds.has(String(r.clientId))), r => toNum(r.amount));
   const expectedTotal = roundMoney(sumOpening + sumCreditInvoices + sumDirectSales - sumPayments - sumNonCashReturns);
@@ -5582,7 +5621,7 @@ function _calcDailyCloseData(dayStr) {
   const openingCash = getOpeningCashForDay(today);
   // استخدام تاريخ القبض الأصلي originalCashTs إن وُجد (حتى لا ينقل تعديل فاتورة قديمة كاش الأمس لليوم)
   const invs = state.invoices.filter(i => !i.isDeleted && i.status === 'active' && dayKey(i.originalCashTs || i.ts || 0) === today);
-  const dSales = (state.directSales||[]).filter(s => dayKey(s.ts||0) === today);
+  const dSales = (state.directSales||[]).filter(s => s && !s.isDeleted && dayKey(s.ts||0) === today);
   const pays = state.payments.filter(p => !p.isDeleted && dayKey(p.ts||0) === today);
   const purToday = (state.purchases||[]).filter(p => !p.isDeleted && dayKey(p.ts||0) === today);
   const compPaysToday = (state.companyPayments||[]).filter(cp => !cp.isDeleted && dayKey(cp.ts||0) === today);
@@ -5651,10 +5690,12 @@ function openDailyCloseModal() {
     <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2 flex justify-between"><span>الرصيد الافتتاحي للدرج:</span><span class="text-indigo-800 font-extrabold">${fmtCur(d.openingCash || 0)}</span></div>
     <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>النقد الداخل (مبيعات كاش فقط):</span><span class="text-emerald-800">${fmtCur(d.cashInSales)}</span></div>
     <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>تسديدات الزبائن:</span><span class="text-emerald-800">${fmtCur(d.cashInPays)}</span></div>
+    ${d.personalDebtCashIn > 0 ? `<div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2 flex justify-between"><span>قبض ديون شخصية نقداً:</span><span class="text-emerald-800">${fmtCur(d.personalDebtCashIn)}</span></div>` : ''}
     <div class="bg-rose-50 border border-rose-200 rounded-xl p-2 flex justify-between"><span>المشتريات النقدية:</span><span class="text-rose-700">-${fmtCur(d.cashOutPurchases)}</span></div>
     <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>تسديدات الشركات:</span><span class="text-rose-700">-${fmtCur(d.cashOutCompany)}</span></div>
     <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>المصاريف النقدية:</span><span class="text-rose-700">-${fmtCur(d.cashOutExpenses)}</span></div>
     <div class="bg-amber-50 border border-amber-200 rounded-xl p-2 flex justify-between"><span>مرتجع كاش من الصندوق:</span><span class="text-amber-800">-${fmtCur(d.cashOutReturns)}</span></div>
+    ${d.personalDebtCashOut > 0 ? `<div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2 flex justify-between"><span>دفع ديون شخصية نقداً:</span><span class="text-rose-700">-${fmtCur(d.personalDebtCashOut)}</span></div>` : ''}
     ${(d.nonCashSales + d.nonCashPays + d.nonCashCompany) > 0 ? `<div class="bg-slate-50 border border-slate-200 rounded-xl p-2 text-[11px] text-slate-600 flex justify-between"><span>حركات غير نقدية (تحويل/شيك — خارج الدرج):</span><span>داخل ${fmtCur((d.nonCashSales||0)+(d.nonCashPays||0))} | خارج ${fmtCur(d.nonCashCompany||0)}</span></div>` : ''}
     <div class="bg-slate-100 border rounded-xl p-2.5 flex justify-between"><span>النقد المتوقع في الدرج الآن:</span><span class="text-ashour font-extrabold">${fmtCur(d.expectedCash)}</span></div>`;
   $('dailyCloseActualCash').value = roundMoney(d.expectedCash);
