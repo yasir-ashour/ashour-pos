@@ -5053,7 +5053,7 @@ function renderInvoicesTable() {
   }).join('') || `<tr><td colspan="9" class="p-6 text-center text-slate-400 text-sm">لا توجد فواتير</td></tr>`;
 }
 
-function reprintInvoice(invId) { const inv = state.invoices.find(x => x.id === invId); if (inv) showReceiptModal(inv); }
+function reprintInvoice(invId) { const inv = state.invoices.find(x => String(x.id) === String(invId) && !x.isDeleted); if (inv) printInvoice(inv); }
 window.reprintInvoice = reprintInvoice;
 
 async function returnInvoiceToCart(invoiceId) {
