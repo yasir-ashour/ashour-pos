@@ -42,7 +42,7 @@
     if (!style) { style = document.createElement('style'); style.id = 'ashourPrinterDynamicStyle'; document.head.appendChild(style); }
     const saleZoom = Math.max(.8, Math.min(1.7, Number(sale.fontSize || 13) / 13));
     const payZoom = Math.max(.8, Math.min(1.7, Number(pay.fontSize || 13) / 13));
-    const saleWidth = Number(state.printerWidth) === 58 ? '49mm' : '76mm';
+    const saleWidth = Number(state.printerWidth) === 58 ? '49mm' : '78mm';
     const payWidth = Number(state.printerWidth) === 58 ? '49mm' : '70mm';
     style.textContent =
       '@media print {@page{size:' + (Number(state.printerWidth) === 58 ? '58mm' : '80mm') + ' auto;margin:0}' +
