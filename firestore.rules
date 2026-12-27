@@ -16,7 +16,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeAuthorized == true;
     }
 
-    // يمنع المتصفح من تغيير حالة الأرشفة أو الإلغاء؛ Cloud Functions فقط تستخدم Admin SDK.
+    // يسمح للمالك بإضافة علامات أرشفة وإلغاء أحادية الاتجاه فقط؛ الحذف الفعلي يبقى محمياً بقفل التصفير.
     function archiveStateUnchanged() {
       return request.resource.data.get('isDeleted', false) is bool
         && (request.resource.data.get('isDeleted', false) == resource.data.get('isDeleted', false)
