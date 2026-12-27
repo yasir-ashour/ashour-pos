@@ -472,12 +472,31 @@ function logAudit(type, details) {
 
 /* ---------- العملة والوضع ---------- */
 async function toggleCurrency() {
-  state.displayCurrency = state.displayCurrency === 'USD' ? 'SYP' : 'USD';
-  const label = state.displayCurrency === 'USD' ? 'USD' : 'ل.س.ج';
+  // لا نسمح بتغيير وحدة الإدخال أثناء تعديل فاتورة قائمة؛ قيم المدفوع والخصم
+  // في الفاتورة المخزنة بالليرة، وتغيير الوحدة أثناء التحرير قد يفسرها كدولار.
+  if (state.editingInvoiceId) {
+    return warn('إنهاء تعديل الفاتورة أولاً', 'احفظ تعديل الفاتورة أو ألغِه قبل تغيير العملة. تُجرى تعديلات الفواتير بالليرة السورية لضمان دقة المدفوع والخصم.', 'warning');
+  }
+
+  const oldCurrency = state.displayCurrency === 'USD' ? 'USD' : 'SYP';
+  const discountInput = String($('posDiscount')?.value ?? '').trim();
+  const paidInput = String($('posPaidAmount')?.value ?? '').trim();
+  const discountSyp = oldCurrency === 'USD' ? usdToSyp(discountInput) : roundMoney(discountInput);
+  const paidSyp = paidInput === '' ? null : parseEnteredSyp(paidInput, 0);
+
+  state.displayCurrency = oldCurrency === 'USD' ? 'SYP' : 'USD';
+  const newCurrency = state.displayCurrency;
+  if ($('posDiscount')) $('posDiscount').value = newCurrency === 'USD' ? sypToUsd(discountSyp) : roundMoney(discountSyp);
+  // الخانة الفارغة تعني دفع كامل الإجمالي؛ نحافظ عليها فارغة ولا نحوّلها إلى رقم.
+  if ($('posPaidAmount') && paidSyp !== null) $('posPaidAmount').value = newCurrency === 'USD' ? sypToUsd(paidSyp) : roundMoney(paidSyp);
+
+  const label = newCurrency === 'USD' ? 'USD' : 'ل.س.ج';
   const b = $('currencyToggleBtn'); const bD = $('currencyToggleBtnDesktop');
   if (b) b.textContent = label; if (bD) bD.textContent = label;
-  await saveToStorage(); renderAll();
-  toast(`تم التبديل إلى ${state.displayCurrency === 'USD' ? 'الدولار ($)' : 'الليرة السورية (ل.س.ج)'}`, 'info');
+  updatePaymentSummaryPreview();
+  await saveToStorage();
+  renderAll();
+  toast(`تم التبديل إلى ${newCurrency === 'USD' ? 'الدولار ($)' : 'الليرة السورية (ل.س.ج)'}`, 'info');
 }
 window.toggleCurrency = toggleCurrency;
 function applyTheme(isDark) { document.documentElement.classList.toggle('dark', !!isDark); }
@@ -1645,6 +1664,12 @@ function nextInvoiceNumber() {
 async function _checkoutPOSInner(shouldPrint = true) {
   if (isCheckoutSubmitting) return;
   if (!state.cart.length) return warn('السلة فارغة', 'أضف منتجات أولاً');
+  if (state.loadedOrderId) {
+    const sourceOrder = (state.orders || []).find(o => o && String(o.id) === String(state.loadedOrderId));
+    if (!sourceOrder || sourceOrder.isDeleted || (sourceOrder.status && sourceOrder.status !== 'pending')) {
+      return warn('الطلب لم يعد متاحاً', 'الطلب حُذف أو حُوّل بالفعل. لم نحفظ فاتورة جديدة لتجنب البيع المكرر.', 'error');
+    }
+  }
   const priceModeBadge = document.getElementById('posPriceTypeBadge');
   const currentPriceMode = priceModeBadge ? priceModeBadge.textContent.trim() : 'تجزئة';
   const confirmMode = await Swal.fire({
@@ -1679,10 +1704,13 @@ async function _checkoutPOSInner(shouldPrint = true) {
     if (!(info.unitPrice > 0)) return warn('سعر غير محدد', info.name, 'error');
   }
 
-  // الفاتورة التي يجري تعديلها (إن وُجدت)
+  // الفاتورة التي يجري تعديلها (إن وُجدت). لا نحول معرّف تعديل مفقوداً إلى بيع جديد.
   const oldInv = state.editingInvoiceId
     ? state.invoices.find(i => String(i.id) === String(state.editingInvoiceId) && !i.isDeleted && i.status === 'active')
     : null;
+  if (state.editingInvoiceId && !oldInv) {
+    return warn('تعذر تعديل الفاتورة', 'الفاتورة الأصلية لم تعد نشطة أو لم تتم مزامنتها. أوقفنا الحفظ حتى لا ننشئ فاتورة مكررة أو نغيّر رصيد الزبون خطأً.', 'error');
+  }
 
   const paid = parseEnteredSyp($('posPaidAmount').value, total);
   const paidRecorded = roundMoney(Math.min(paid, total));
@@ -2551,25 +2579,45 @@ function updateHeldInvoicesBadge() {
   else btn.classList.add('hidden');
 }
 
-function holdCurrentInvoice() {
+let _holdInvoiceBusy = false;
+async function holdCurrentInvoice() {
+  if (_holdInvoiceBusy) return;
   if (!state.cart.length) return warn('السلة فارغة', 'أضف منتجات أولاً');
   if (!Array.isArray(state.heldInvoices)) state.heldInvoices = [];
+  _holdInvoiceBusy = true;
   const { total, manualDiscount } = cartTotals();
   const held = {
-    id: 'HOLD-' + Date.now(), ts: Date.now(), date: nowStr(),
+    id: 'HOLD-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+    ts: Date.now(), date: nowStr(),
     cart: JSON.parse(JSON.stringify(state.cart)),
     clientId: $('posClientSelect').value, clientName: $('selectedClientText').textContent,
     discount: $('posDiscount').value, paid: $('posPaidAmount').value,
-    manualDiscountSyp: manualDiscount, paidSyp: parseEnteredSyp($('posPaidAmount').value, total),
-    displayCurrency: state.displayCurrency, editingInvoiceId: state.editingInvoiceId || null,
-    loadedOrderId: state.loadedOrderId || null, posPriceOverride: state.posPriceOverride, total
+    manualDiscountSyp: manualDiscount,
+    paidSyp: parseEnteredSyp($('posPaidAmount').value, total),
+    displayCurrency: state.displayCurrency,
+    editingInvoiceId: state.editingInvoiceId || null,
+    loadedOrderId: state.loadedOrderId || null,
+    posPriceOverride: state.posPriceOverride, total
   };
-  state.heldInvoices.push(held);
-  logAudit('تعليق فاتورة', `${held.cart.length} صنف — ${fmtCur(total)}`);
-  saveToStorage().catch(() => {});
-  clearCart(); updateHeldInvoicesBadge(); playSound('success');
-  toast(`تم تعليق الفاتورة (${state.heldInvoices.length} معلّقة)`);
-  setTimeout(() => $('quickEntryInput')?.focus(), 300);
+  const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
+  try {
+    state.heldInvoices.push(held);
+    logAudit('تعليق فاتورة', `${held.cart.length} صنف — ${fmtCur(total)}`);
+    const saved = await saveToStorage();
+    if (!saved) {
+      state.heldInvoices = state.heldInvoices.filter(x => x !== held);
+      if (Array.isArray(state.auditLog)) state.auditLog.splice(auditLength);
+      updateHeldInvoicesBadge();
+      return;
+    }
+    // لا نفرغ السلة إلا بعد تأكيد نجاح الحفظ المحلي.
+    clearCart();
+    updateHeldInvoicesBadge(); playSound('success');
+    toast(`تم تعليق الفاتورة (${state.heldInvoices.length} معلّقة)`);
+    setTimeout(() => $('quickEntryInput')?.focus(), 300);
+  } finally {
+    _holdInvoiceBusy = false;
+  }
 }
 window.holdCurrentInvoice = holdCurrentInvoice;
 
@@ -2593,30 +2641,67 @@ window.openHeldInvoicesModal = openHeldInvoicesModal;
 
 async function restoreHeldInvoice(idx) {
   const h = (state.heldInvoices || [])[idx]; if (!h) return;
+
+  // لا نحوّل عملية تعديل/طلب إلى بيع جديد إذا اختفى أصلها أو حُوّلت بالفعل.
+  if (h.editingInvoiceId) {
+    if (state.displayCurrency === 'USD') {
+      return warn('بدّل العملة أولاً', 'استرجاع فاتورة بغرض تعديلها يتطلب عرض الليرة السورية. بدّل العملة ثم أعد الاسترجاع.', 'warning');
+    }
+    const original = (state.invoices || []).find(i =>
+      String(i.id) === String(h.editingInvoiceId) && !i.isDeleted && i.status === 'active');
+    if (!original) return warn('تعذر استرجاع التعديل', 'الفاتورة الأصلية لم تعد نشطة. أوقفنا الاسترجاع حتى لا تُنشأ فاتورة مكررة أو يتغير رصيد الزبون.', 'error');
+  }
+  if (h.loadedOrderId) {
+    const order = (state.orders || []).find(o => o && String(o.id) === String(h.loadedOrderId));
+    if (!order || order.isDeleted || (order.status && order.status !== 'pending')) {
+      return warn('الطلب لم يعد متاحاً', 'الطلب حُذف أو حُوّل بالفعل. لم نسترجعه حتى لا يُباع مرتين.', 'error');
+    }
+  }
+
   if (state.cart.length > 0) {
-    const r = await Swal.fire({ title: 'استبدال السلة الحالية؟', text: 'السلة الحالية غير فارغة.', icon: 'question', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم، استبدل', cancelButtonText: 'إلغاء' });
+    const r = await Swal.fire({
+      title: 'استبدال السلة الحالية؟', text: 'السلة الحالية غير فارغة.',
+      icon: 'question', showCancelButton: true,
+      confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b',
+      confirmButtonText: 'نعم، استبدل', cancelButtonText: 'إلغاء'
+    });
     if (!r.isConfirmed) return;
   }
+
   const previous = {
     cart: state.cart, editingInvoiceId: state.editingInvoiceId, loadedOrderId: state.loadedOrderId,
     posPriceOverride: state.posPriceOverride, clientId: $('posClientSelect')?.value || 'c1',
     discount: $('posDiscount').value, paid: $('posPaidAmount').value
   };
-  state.editingInvoiceId = h.editingInvoiceId || null; state.loadedOrderId = h.loadedOrderId || null;
-  state.cart = JSON.parse(JSON.stringify(h.cart)); state.posPriceOverride = h.posPriceOverride;
-  const heldDiscountSyp = h.manualDiscountSyp != null ? toNum(h.manualDiscountSyp) : (h.displayCurrency === 'USD' ? usdToSyp(h.discount) : toNum(h.discount));
-  const heldPaidSyp = h.paidSyp != null ? toNum(h.paidSyp) : (h.displayCurrency === 'USD' ? usdToSyp(h.paid) : toNum(h.paid));
+
+  // اختيار الزبون قبل وضع السلة المسترجعة؛ onPosClientChange يمسح customPrice
+  // من السلة الحالية، لذلك يجب ألا نضع أصناف الفاتورة قبل هذا الاستدعاء.
+  if (h.clientId && state.clients.some(c => String(c.id) === String(h.clientId))) {
+    selectClientById(h.clientId, true);
+  }
+  state.cart = JSON.parse(JSON.stringify(h.cart || []));
+  state.editingInvoiceId = h.editingInvoiceId || null;
+  state.loadedOrderId = h.loadedOrderId || null;
+  state.posPriceOverride = h.posPriceOverride || null;
+
+  const heldDiscountSyp = h.manualDiscountSyp != null
+    ? toNum(h.manualDiscountSyp)
+    : (h.displayCurrency === 'USD' ? usdToSyp(h.discount) : toNum(h.discount));
+  const heldPaidSyp = h.paidSyp != null
+    ? toNum(h.paidSyp)
+    : (h.displayCurrency === 'USD' ? usdToSyp(h.paid) : toNum(h.paid));
   $('posDiscount').value = state.displayCurrency === 'USD' ? sypToUsd(heldDiscountSyp) : roundMoney(heldDiscountSyp);
   $('posPaidAmount').value = state.displayCurrency === 'USD' ? sypToUsd(heldPaidSyp) : roundMoney(heldPaidSyp);
-  if (h.clientId && state.clients.some(c => c.id === h.clientId)) selectClientById(h.clientId, true);
+
   state.heldInvoices.splice(idx, 1);
   const saved = await saveToStorage();
   if (!saved) {
     state.heldInvoices.splice(Math.min(idx, state.heldInvoices.length), 0, h);
-    state.cart = previous.cart; state.editingInvoiceId = previous.editingInvoiceId; state.loadedOrderId = previous.loadedOrderId;
-    state.posPriceOverride = previous.posPriceOverride;
+    state.editingInvoiceId = previous.editingInvoiceId;
+    state.loadedOrderId = previous.loadedOrderId; state.posPriceOverride = previous.posPriceOverride;
     $('posDiscount').value = previous.discount; $('posPaidAmount').value = previous.paid;
-    if (previous.clientId && state.clients.some(c => c.id === previous.clientId)) selectClientById(previous.clientId, true);
+    if (previous.clientId && state.clients.some(c => String(c.id) === String(previous.clientId))) selectClientById(previous.clientId, true);
+    state.cart = JSON.parse(JSON.stringify(previous.cart || []));
     updatePosPriceUI(); renderCart(); updateHeldInvoicesBadge(); return;
   }
   updatePosPriceUI(); renderCart(); updateHeldInvoicesBadge();
@@ -3361,46 +3446,146 @@ function deletePayment(payId) {
   });
 }
 window.deletePayment = deletePayment;
-function renderClientReturnsTab(clientId) {
-  const listEl = $('clientReturnableItemsList'), histEl = $('clientReturnsHistoryList'); if (!listEl) return;
-  const invs = state.invoices.filter(i => !i.isDeleted && String(i.clientId) === String(clientId) && i.status === 'active');
-  const map = new Map();
-  invs.forEach(inv => (inv.items||[]).forEach(it => {
-    if (it.isQuickOnly) return;
-    const key = `${it.productId}__${it.price}`;
-    if (!map.has(key)) map.set(key, { productId: it.productId, name: it.name, price: toNum(it.price), cost: toNum(it.cost), soldQty: 0, returnedQty: 0 });
-    map.get(key).soldQty = roundMoney(map.get(key).soldQty + toNum(it.qty));
-  }));
-  state.returns.filter(r => !r.isDeleted && String(r.clientId) === String(clientId)).forEach(ret => {
-    const key = `${ret.productId}__${ret.unitPrice}`;
-    if (!map.has(key)) map.set(key, { productId: ret.productId, name: ret.productName, price: toNum(ret.unitPrice), cost: 0, soldQty: 0, returnedQty: 0 });
-    map.get(key).returnedQty = roundMoney(map.get(key).returnedQty + toNum(ret.qty));
+function getClientReturnableRows(clientId) {
+  const same = id => String(id) === String(clientId);
+  const rows = [];
+  const byKey = new Map();
+  const invoices = (state.invoices || [])
+    .filter(inv => inv && !inv.isDeleted && inv.status === 'active' && same(inv.clientId))
+    .slice()
+    .sort((a, b) => toNum(a.ts) - toNum(b.ts));
+
+  invoices.forEach(inv => {
+    const items = Array.isArray(inv.items) ? inv.items : [];
+    // Quick-only lines participate in discount allocation, even though they are not returnable here.
+    const grossSubtotal = sumList(items, it => calcLineTotal(it.price, it.qty));
+    const storedDiscount = inv.manualDiscount != null
+      ? Math.max(0, toNum(inv.manualDiscount))
+      : Math.max(0, toNum(inv.discount) - toNum(inv.priceDiscount));
+    const manualDiscount = Math.min(grossSubtotal, storedDiscount);
+
+    items.forEach(it => {
+      if (!it || it.isQuickOnly) return;
+      const qty = Math.max(0, toNum(it.qty));
+      if (!(qty > 0)) return;
+      const unitPrice = roundMoney(it.price);
+      const key = String(inv.id) + '|' + String(it.productId) + '|' + unitPrice;
+      let row = byKey.get(key);
+      if (!row) {
+        row = {
+          key, invoiceId: inv.id, invoiceDate: inv.date || '',
+          productId: it.productId, name: it.name || 'صنف',
+          unitPrice, unitCost: toNum(it.cost), soldQty: 0,
+          grossTotal: 0, discountShare: 0, netTotal: 0,
+          returnedQty: 0, ts: toNum(inv.ts)
+        };
+        byKey.set(key, row);
+        rows.push(row);
+      }
+      row.soldQty = roundMoney(row.soldQty + qty);
+      row.grossTotal = roundMoney(row.grossTotal + calcLineTotal(unitPrice, qty));
+      if (it.cost != null) row.unitCost = toNum(it.cost);
+    });
+
+    const invoiceRows = rows.filter(row => String(row.invoiceId) === String(inv.id));
+    invoiceRows.forEach(row => {
+      const share = grossSubtotal > 0
+        ? roundMoney(manualDiscount * row.grossTotal / grossSubtotal)
+        : 0;
+      row.discountShare = share;
+      row.netTotal = Math.max(0, roundMoney(row.grossTotal - share));
+    });
   });
-  const rows = [...map.values()].map(x => ({ ...x, availQty: Math.max(0, roundMoney(x.soldQty - x.returnedQty)) })).filter(x => x.availQty > 0);
-  listEl.innerHTML = rows.length ? rows.map((r, idx) => `<div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-    <div><div class="font-bold text-sm text-slate-800">${esc(r.name)}</div><div class="text-xs text-slate-500 font-semibold">سعر: <b>${fmtCur(r.price)}</b> • متاح للإرجاع: <b class="text-emerald-700">${fmt(r.availQty)}</b></div></div>
-    <div class="flex items-center gap-1.5">
-      <input type="number" step="any" min="0.01" max="${r.availQty}" id="retQty_${idx}" placeholder="الكمية" class="w-24 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-sm font-bold text-center">
-      <button onclick="processClientItemReturn('${esc(clientId)}','${esc(r.productId)}',${r.price},${r.cost},${r.availQty},'retQty_${idx}')" class="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-rotate-left"></i> إرجاع</button>
-    </div>
-  </div>`).join('') : `<div class="text-center py-6 text-slate-400 text-sm font-bold">لا توجد أصناف قابلة للإرجاع</div>`;
-  const clientRets = state.returns.filter(r => !r.isDeleted && String(r.clientId) === String(clientId));
-  histEl.innerHTML = clientRets.length ? clientRets.map(r => `<div class="flex justify-between items-center border-b border-slate-200/70 pb-1"><span>${esc(r.date)} — <b>${esc(r.productName)}</b> (${fmt(r.qty)})</span><span class="text-emerald-700 font-bold">-${fmtCur(r.amount)}</span></div>`).join('') : `<div class="text-slate-400 text-xs">لا توجد مرتجعات</div>`;
+
+  const returns = (state.returns || [])
+    .filter(ret => ret && !ret.isDeleted && same(ret.clientId))
+    .slice()
+    .sort((a, b) => toNum(a.ts) - toNum(b.ts));
+
+  returns.filter(ret => ret.invoiceId).forEach(ret => {
+    const row = rows.find(item =>
+      String(item.invoiceId) === String(ret.invoiceId) &&
+      String(item.productId) === String(ret.productId) &&
+      Math.abs(toNum(item.unitPrice) - toNum(ret.unitPrice)) < 0.001
+    ) || rows.find(item =>
+      String(item.invoiceId) === String(ret.invoiceId) &&
+      String(item.productId) === String(ret.productId)
+    );
+    if (row) row.returnedQty = roundMoney(row.returnedQty + toNum(ret.qty));
+  });
+
+  // Allocate old unlinked returns FIFO to matching invoice lines.
+  returns.filter(ret => !ret.invoiceId).forEach(ret => {
+    let left = Math.max(0, toNum(ret.qty));
+    const matches = rows.filter(row =>
+      String(row.productId) === String(ret.productId) &&
+      Math.abs(toNum(row.unitPrice) - toNum(ret.unitPrice)) < 0.001
+    );
+    for (const row of matches) {
+      if (left <= 0) break;
+      const available = Math.max(0, roundMoney(row.soldQty - row.returnedQty));
+      const take = Math.min(left, available);
+      row.returnedQty = roundMoney(row.returnedQty + take);
+      left = roundMoney(left - take);
+    }
+  });
+
+  return rows.map(row => ({
+    ...row,
+    availQty: Math.max(0, roundMoney(row.soldQty - row.returnedQty)),
+    effectiveUnitPrice: row.soldQty > 0 ? roundMoney(row.netTotal / row.soldQty) : 0
+  })).filter(row => row.availQty > 0);
 }
 
-async function processClientItemReturn(clientId, productId, unitPrice, unitCost, maxQty, inputId) {
-  const c = state.clients.find(x => String(x.id) === String(clientId)); if (!c) return;
+function renderClientReturnsTab(clientId) {
+  const listEl = $('clientReturnableItemsList'), histEl = $('clientReturnsHistoryList');
+  if (!listEl) return;
+  const rows = getClientReturnableRows(clientId);
+  listEl.innerHTML = rows.length ? rows.map((row, idx) =>
+    '<div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">' +
+      '<div><div class="font-bold text-sm text-slate-800">' + esc(row.name) + '</div>' +
+      '<div class="text-xs text-slate-500 font-semibold">الفاتورة: <b>' + esc(row.invoiceId) + '</b> • ' + esc(row.invoiceDate) + '<br>' +
+      'السعر بعد توزيع الخصم: <b>' + fmtCur(row.effectiveUnitPrice) + '</b> • متاح للإرجاع: <b class="text-emerald-700">' + fmt(row.availQty) + '</b></div></div>' +
+      '<div class="flex items-center gap-1.5">' +
+      '<input type="number" step="any" min="0.01" max="' + row.availQty + '" id="retQty_' + idx + '" placeholder="الكمية" class="w-24 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-sm font-bold text-center">' +
+      '<button onclick="processClientItemReturn(\'' + esc(clientId) + '\',\'' + esc(row.invoiceId) + '\',\'' + esc(row.productId) + '\',' + row.unitPrice + ',' + row.unitCost + ',' + row.availQty + ',\'retQty_' + idx + '\',' + row.netTotal + ',' + row.soldQty + ')" class="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-rotate-left"></i> إرجاع</button>' +
+      '</div></div>'
+  ).join('') : '<div class="text-center py-6 text-slate-400 text-sm font-bold">لا توجد أصناف قابلة للإرجاع</div>';
+
+  const clientRets = (state.returns || []).filter(ret => !ret.isDeleted && String(ret.clientId) === String(clientId));
+  histEl.innerHTML = clientRets.length
+    ? clientRets.map(ret => '<div class="flex justify-between items-center border-b border-slate-200/70 pb-1"><span>' + esc(ret.date) + ' — <b>' + esc(ret.productName) + '</b> (' + fmt(ret.qty) + ')</span><span class="text-emerald-700 font-bold">-' + fmtCur(ret.amount != null ? ret.amount : ret.total) + '</span></div>').join('')
+    : '<div class="text-slate-400 text-xs">لا توجد مرتجعات</div>';
+}
+
+async function processClientItemReturn(clientId, invoiceId, productId, unitPrice, unitCost, maxQty, inputId, netLineTotal, soldQty) {
+  const client = state.clients.find(x => String(x.id) === String(clientId));
+  const invoice = (state.invoices || []).find(x =>
+    x && String(x.id) === String(invoiceId) && !x.isDeleted &&
+    x.status === 'active' && String(x.clientId) === String(clientId)
+  );
+  if (!client || !invoice) return warn('الفاتورة غير متاحة', 'تعذر العثور على الفاتورة الأصلية أو أنها لم تعد نشطة.', 'warning');
+
   const qty = roundMoney(toNum($(inputId)?.value));
+  const currentRow = getClientReturnableRows(clientId).find(row =>
+    String(row.invoiceId) === String(invoiceId) &&
+    String(row.productId) === String(productId) &&
+    Math.abs(toNum(row.unitPrice) - toNum(unitPrice)) < 0.001
+  );
   if (!(qty > 0)) return warn('خطأ', 'أدخل كمية صحيحة');
-  if (qty > maxQty) return warn('كمية أكبر', `الحد الأقصى ${fmt(maxQty)}`, 'error');
-  const amt = calcLineTotal(unitPrice, qty);
-  const prod = state.products.find(p => p.id === productId);
-  const retId = 'ret_' + Date.now();
-  
-  const profit = roundMoney(calcLineTotal(toNum(unitPrice) - toNum(unitCost), qty));
+  if (!currentRow || qty > currentRow.availQty || qty > maxQty) {
+    return warn('الكمية غير متاحة', 'الكمية المتاحة حالياً ' + fmt(currentRow ? currentRow.availQty : 0) + '. حدّث القائمة ثم حاول مجدداً.', 'error');
+  }
+
+  // Refund the proportional net line value after the original invoice discount.
+  const sourceSoldQty = Math.max(0, toNum(soldQty) || toNum(currentRow.soldQty));
+  const sourceNetTotal = Math.max(0, toNum(netLineTotal) || toNum(currentRow.netTotal));
+  if (!(sourceSoldQty > 0)) return warn('تعذر الحساب', 'كمية الصنف الأصلية غير صحيحة.', 'error');
+  const amount = roundMoney(sourceNetTotal * qty / sourceSoldQty);
+  const product = state.products.find(p => String(p.id) === String(productId));
   const retChoice = await Swal.fire({
     title: 'طريقة إرجاع المبلغ',
-    text: `قيمة المرتجع: ${fmtCur(amt)} (${c.name})`,
+    html: 'قيمة المرتجع بعد الخصم: <b>' + fmtCur(amount) + '</b><br>الفاتورة: <b>' + esc(invoiceId) + '</b> — ' + esc(client.name),
     icon: 'question',
     showDenyButton: true,
     showCancelButton: true,
@@ -3411,19 +3596,37 @@ async function processClientItemReturn(clientId, productId, unitPrice, unitCost,
     denyButtonColor: '#d97706'
   });
   if (retChoice.isDismissed) return;
+
   const refundType = retChoice.isDenied ? 'cash' : 'credit';
-  const retObj = { id: retId, ts: Date.now(), date: nowStr(), clientId, clientName: c.name, productId, productName: prod ? prod.name : 'صنف', qty, unitPrice, unitCost, amount: amt, total: amt, profit, refundType, exchangeRate: getRate(), _isDirty: true, _localTs: Date.now() };
+  const ts = Date.now();
+  const retObj = {
+    id: 'ret_' + ts + '_' + Math.random().toString(36).slice(2, 7),
+    ts, date: nowStr(), clientId: String(clientId), clientName: client.name,
+    invoiceId: String(invoiceId), productId, productName: product ? product.name : 'صنف',
+    qty, unitPrice: toNum(unitPrice), unitCost: toNum(unitCost),
+    amount, total: amount, profit: roundMoney(amount - calcLineTotal(unitCost, qty)),
+    refundType,
+    // Cash is paid out in full, while only the outstanding invoice debt is reduced.
+    debtApplied: refundType === 'cash' ? Math.min(amount, invOutstanding(invoice)) : 0,
+    exchangeRate: getRate(), _isDirty: true, _localTs: ts
+  };
+
   state.returns.push(retObj);
   recalculateClientAllocations(clientId);
-  logAudit('مرتجع زبون', `${c.name} أرجع ${fmt(qty)} × ${retObj.productName} بقيمة ${fmtCur(amt)}`);
+  logAudit('مرتجع زبون', client.name + ' أرجع ' + fmt(qty) + ' × ' + retObj.productName + ' من الفاتورة ' + invoiceId + ' بقيمة ' + fmtCur(amount));
   const ok = await saveToStorage();
   if (!ok) {
-    state.returns.pop();
+    state.returns = (state.returns || []).filter(ret => String(ret.id) !== String(retObj.id));
     recalculateClientAllocations(clientId);
     return;
   }
-  renderClientReturnsTab(clientId); renderClientLedger(clientId); renderClientsGrid(); renderAll(); playSound('success');
-  toast(`تم إرجاع ${fmt(qty)} × ${retObj.productName} (${fmtCur(amt)})`);
+
+  renderClientReturnsTab(clientId);
+  renderClientLedger(clientId);
+  renderClientsGrid();
+  renderAll();
+  playSound('success');
+  toast('تم إرجاع ' + fmt(qty) + ' × ' + retObj.productName + ' بقيمة ' + fmtCur(amount) + ' بعد الخصم');
 }
 window.processClientItemReturn = processClientItemReturn;
 
@@ -4789,12 +4992,20 @@ async function savePersonDebt() {
   if (!name) return warn('خطأ', 'أدخل الاسم');
   if (!(amount > 0)) return warn('خطأ', 'أدخل مبلغاً');
   const now = Date.now(), date = nowStr();
-  state.personDebts.push(touchItem({
-    id: 'pd_' + now, ts: now, date, name, phone, type, amount, notes, exchangeRate: getRate(),
+  const debtRecord = touchItem({
+    id: 'pd_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, name, phone, type, amount, notes, exchangeRate: getRate(),
     history: [{ id: 'pdh_' + now, ts: now, date, kind: 'add', amount, note: notes || 'رصيد بداية' }]
-  }));
-  logAudit('دين شخصي', `${type==='take'?'لي':'له'} — ${name}: ${fmtCur(amount)}`);
-  await saveToStorage(); closeModal('personDebtModal'); switchDebtTab(type); playSound('success'); toast('تم الحفظ');
+  });
+  const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
+  state.personDebts.push(debtRecord);
+  logAudit('دين شخصي', (type === 'take' ? 'لي' : 'له') + ' — ' + name + ': ' + fmtCur(amount));
+  const saved = await saveToStorage();
+  if (!saved) {
+    state.personDebts = state.personDebts.filter(x => x !== debtRecord);
+    if (Array.isArray(state.auditLog)) state.auditLog.splice(auditLength);
+    return;
+  }
+  closeModal('personDebtModal'); switchDebtTab(type); playSound('success'); toast('تم الحفظ');
 }
 window.savePersonDebt = savePersonDebt;
 
@@ -4865,23 +5076,32 @@ async function savePersonDebtAdjustment() {
   const delta = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
   if (!(delta > 0)) return warn('خطأ', 'أدخل مبلغاً صحيحاً');
   if (kind === 'pay' && delta > toNum(d.amount)) {
-    return warn('تنبيه', `المبلغ المدفوع (${fmtCur(delta)}) أكبر من الرصيد الحالي (${fmtCur(d.amount)})`);
+    return warn('تنبيه', 'المبلغ المدفوع (' + fmtCur(delta) + ') أكبر من الرصيد الحالي (' + fmtCur(d.amount) + ')');
   }
   const note = ($('pdAdjNote')?.value || '').trim() || (kind === 'pay' ? 'تسديد دفعة' : 'زيادة دين');
   const now = Date.now(), date = nowStr();
+  const previous = JSON.parse(JSON.stringify(d));
+  const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
   if (!Array.isArray(d.history)) {
     d.history = [{ id: 'pdh_init_' + now, ts: toNum(d.ts) || now, date: d.date || date, kind: 'add', amount: toNum(d.amount), note: d.notes || 'الرصيد السابق' }];
   }
-  d.history.push({ id: 'pdh_' + now, ts: now, date, kind, amount: delta, note, ...(kind === 'pay' ? { cashMovement: true, cashDirection: d.type === 'take' ? 'in' : 'out' } : {}) });
+  d.history.push({ id: 'pdh_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, kind, amount: delta, note, ...(kind === 'pay' ? { cashMovement: true, cashDirection: d.type === 'take' ? 'in' : 'out' } : {}) });
   d.amount = kind === 'pay' ? Math.max(0, roundMoney(toNum(d.amount) - delta)) : roundMoney(toNum(d.amount) + delta);
   d.notes = note;
   touchItem(d);
-  logAudit(kind === 'pay' ? 'تسديد دين شخصي' : 'زيادة دين شخصي', `${d.name}: ${kind === 'pay' ? '-' : '+'}${fmtCur(delta)} → المتبقي ${fmtCur(d.amount)}`);
-  await saveToStorage();
+  logAudit(kind === 'pay' ? 'تسديد دين شخصي' : 'زيادة دين شخصي', d.name + ': ' + (kind === 'pay' ? '-' : '+') + fmtCur(delta) + ' → المتبقي ' + fmtCur(d.amount));
+  const saved = await saveToStorage();
+  if (!saved) {
+    Object.keys(d).forEach(key => { if (!(key in previous)) delete d[key]; });
+    Object.assign(d, previous);
+    if (Array.isArray(state.auditLog)) state.auditLog.splice(auditLength);
+    renderPersonDebts();
+    return;
+  }
   closeModal('personDebtAdjustModal');
   renderPersonDebts();
   playSound('success');
-  toast(kind === 'pay' ? 'تم تسجيل التسديد' : 'تمت زيادة الدين');
+  toast(kind === 'pay' ? 'تم تسجيل التسديد نقداً من الدرج' : 'تمت زيادة الدين');
 }
 window.savePersonDebtAdjustment = savePersonDebtAdjustment;
 
@@ -5009,50 +5229,66 @@ async function returnInvoiceToCart(invoiceId) {
     return warn('تعديل جارٍ', 'احفظ الفاتورة المعدّلة الحالية أو أفرغ السلة أولاً.', 'info');
   }
 
-  const hasCart = state.cart.length > 0;
-  const r = await Swal.fire({
-    title: 'تعديل الفاتورة ' + inv.id,
-    text: hasCart
-      ? 'السلة غير فارغة. هل تستبدلها بأصناف الفاتورة أم تدمجها معها؟'
-      : 'ستُنقل أصناف الفاتورة إلى السلة لتعديلها، وتُؤرشف الفاتورة الأصلية عند حفظ المعدّلة.',
-    icon: 'question', showCancelButton: true, showDenyButton: hasCart,
-    confirmButtonText: hasCart ? 'استبدال السلة' : 'نعم، تعديل',
-    denyButtonText: 'دمج مع السلة', cancelButtonText: 'إلغاء',
-    confirmButtonColor: '#0F5C4E', denyButtonColor: '#475569'
-  });
-  if (r.isDismissed) return;
-  const merge = r.isDenied;
-
-  if (!merge) {
-    // اختيار الزبون أولاً لأنه يمسح الأسعار المخصصة داخل السلة
-    if (inv.clientId && state.clients.some(c => c.id === inv.clientId)) selectClientById(inv.clientId, true);
-    state.cart = [];
-    const md = toNum(inv.manualDiscount);
-    $('posDiscount').value = md > 0 ? roundMoney(md) : '';
-
+  // تعديل فاتورة يعني استبدالها بالكامل؛ الدمج مع سلة أخرى قد يخلط زبوناً
+  // أو خصماً أو دفعة بفاتورة مختلفة ويؤدي إلى رصيد غير صحيح.
+  if (state.cart.length > 0) {
+    const r = await Swal.fire({
+      title: 'استبدال السلة الحالية؟',
+      text: 'سيتم استبدال السلة الحالية بأصناف الفاتورة المحددة. الفاتورة الأصلية لن تتغير حتى تحفظ التعديل.',
+      icon: 'warning', showCancelButton: true,
+      confirmButtonText: 'استبدال السلة وتعديل الفاتورة',
+      cancelButtonText: 'إلغاء',
+      confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b'
+    });
+    if (!r.isConfirmed) return;
+  } else {
+    const r = await Swal.fire({
+      title: 'تعديل الفاتورة ' + inv.id,
+      text: 'ستُنقل أصناف الفاتورة إلى السلة، ولن تُؤرشف الفاتورة الأصلية إلا بعد نجاح حفظ النسخة المعدّلة.',
+      icon: 'question', showCancelButton: true,
+      confirmButtonText: 'نعم، تعديل',
+      cancelButtonText: 'إلغاء',
+      confirmButtonColor: '#0F5C4E'
+    });
+    if (!r.isConfirmed) return;
   }
 
+  // اختيار الزبون قبل وضع الأصناف في السلة؛ تغيير الزبون يمسح الأسعار المخصصة.
+  if (inv.clientId && state.clients.some(c => String(c.id) === String(inv.clientId))) {
+    selectClientById(inv.clientId, true);
+  }
+  state.cart = [];
+  state.posPriceOverride = null;
+  state.loadedOrderId = null;
+
+  // الأسعار داخل الأصناف محفوظة بالفعل بالقيمة المعتمدة وقت البيع.
   (inv.items || []).forEach((it, idx) => {
     if (it.isQuickOnly) {
-      state.cart.push({ isQuickOnly: true, quickId: 'q_' + Date.now() + '_' + idx + Math.random().toString(36).slice(2, 5), name: it.name, price: toNum(it.price), cost: toNum(it.cost), qty: toNum(it.qty) });
+      state.cart.push({
+        isQuickOnly: true,
+        quickId: 'q_' + Date.now() + '_' + idx + Math.random().toString(36).slice(2, 5),
+        name: it.name, price: toNum(it.price), cost: toNum(it.cost), qty: toNum(it.qty)
+      });
       return;
     }
     const itemPrice = toNum(it.price);
-    const prodObj = state.products.find(p => String(p.id) === String(it.productId));
-    const curClient = getSelectedPosClient();
-    const existing = state.cart.find(c => {
-      if (c.isQuickOnly || String(c.productId) !== String(it.productId)) return false;
-      const effPrice = c.customPrice != null
-        ? toNum(c.customPrice)
-        : (prodObj ? resolveProductPricing(prodObj, curClient, state.posPriceOverride).price : 0);
-      return Math.abs(effPrice - itemPrice) < 0.001;
-    });
+    const existing = state.cart.find(c => !c.isQuickOnly &&
+      String(c.productId) === String(it.productId) &&
+      Math.abs(toNum(c.customPrice) - itemPrice) < 0.001);
     if (existing) existing.qty = roundMoney(toNum(existing.qty) + toNum(it.qty));
     else state.cart.push({ productId: it.productId, qty: toNum(it.qty), customPrice: itemPrice });
   });
 
+  // manualDiscount هو الخصم النقدي الذي يُطرح من مجموع الأسعار المخزنة.
+  // في السجلات الأقدم قد يكون الحقل غائباً بينما discount يتضمن خصم السعر؛
+  // نطرح priceDiscount كي لا نكرر خصم السعر المضمّن أصلاً في أسعار الأصناف.
+  const manualDiscountSyp = inv.manualDiscount != null
+    ? Math.max(0, toNum(inv.manualDiscount))
+    : Math.max(0, toNum(inv.discount) - toNum(inv.priceDiscount));
   state.editingInvoiceId = inv.id;
+  $('posDiscount').value = manualDiscountSyp > 0 ? roundMoney(manualDiscountSyp) : '';
   $('posPaidAmount').value = roundMoney(toNum(inv.paid));
+
   updatePosPriceUI(); renderCart(); autoSaveCart();
   closeModal('receiptModal');
   switchTab('pos');
