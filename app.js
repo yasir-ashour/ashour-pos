@@ -3793,9 +3793,16 @@ function recalculateClientAllocations(clientId) {
   const now = Date.now();
   const client = (state.clients || []).find(c => same(c.id));
   if (client) {
+    const hadOpeningAllocations = toNum(client.openingDebtSettled) !== 0 ||
+      toNum(client.openingDebtPaymentSettled) !== 0 ||
+      toNum(client.openingDebtReturnSettled) !== 0;
     client.openingDebtSettled = 0;
     client.openingDebtPaymentSettled = 0;
     client.openingDebtReturnSettled = 0;
+    if (hadOpeningAllocations) {
+      client._isDirty = true;
+      client._localTs = now;
+    }
   }
   (state.invoices || []).forEach(inv => {
     if (!inv || !same(inv.clientId) || inv.isDeleted || inv.status !== 'active') return;
