@@ -528,7 +528,7 @@ const FireSync = {
           this._setLastSyncTs(uid, key, maxTs);
         }
         if (isFirst) this._noteFirstCol(key);
-        if (changed && !isFirst) {
+        if (changed && (!isFirst || this._loadedOnce)) {
           if (['clients', 'invoices', 'payments', 'returns', 'directSales', 'tombstones'].includes(key) &&
               typeof window.recalculateAllClientAllocationsLocal === 'function') {
             try { window.recalculateAllClientAllocationsLocal(); } catch (e) { console.error('recalculate remote receivables', e); }
