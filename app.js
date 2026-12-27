@@ -2117,6 +2117,7 @@ async function askArchivePin() {
   });
   return r.isConfirmed ? String(r.value) : null;
 }
+window.askArchivePin = askArchivePin;
 
 async function enqueuePendingArchive(op) {
   const queue = ensurePendingArchiveQueue();
