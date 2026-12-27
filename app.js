@@ -2254,7 +2254,7 @@ async function flushPendingArchives() {
   }
 }
 window.flushPendingArchives = flushPendingArchives;
-window.addEventListener('online', () => setTimeout(flushPendingArchives, 800));
+window.addEventListener('online', () => setTimeout(async () => { await ensureArchivePinConfigured(); await flushPendingArchives(); }, 800));
 if (window.firebaseAuth && typeof window.firebaseAuth.onAuthStateChanged === 'function') {
   window.firebaseAuth.onAuthStateChanged(user => {
     if (user) setTimeout(async () => {
