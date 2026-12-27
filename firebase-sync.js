@@ -1099,7 +1099,7 @@ const FireSync = {
       const clean = JSON.parse(JSON.stringify(invoice));
       delete clean._isDirty;
       delete clean._mirroredAt;
-      const jobKey = String(invoice.printJobId || (String(invoice.id) + '_' + Date.now())).replace(/\\//g, '_');
+      const jobKey = String(invoice.printJobId || (String(invoice.id) + '_' + Date.now())).replace(/\//g, '_');
       const ref = queueCol.doc(jobKey);
 
       // لا نعتمد على نبضة حضور منفصلة؛ قد تكون متأخرة رغم أن مستمع الطباعة يعمل.
