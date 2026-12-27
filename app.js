@@ -2110,7 +2110,7 @@ function getLocalArchivePin() {
 function archiveHex(bytes) { return Array.from(new Uint8Array(bytes)).map(x => x.toString(16).padStart(2, '0')).join(''); }
 function archiveUnhex(hex) { return new Uint8Array(String(hex).match(/.{2}/g).map(x => parseInt(x,16))); }
 async function archivePinDigest(pin, salt) {
-  if (!crypto || !crypto.subtle) throw new Error('المتصفح لا يدعم التشفير الآمن.');
+  if (!window.crypto || !window.crypto.subtle) throw new Error('المتصفح لا يدعم التشفير الآمن.');
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
   return archiveHex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:archiveUnhex(salt),iterations:210000,hash:'SHA-256'},key,256));
 }
@@ -2131,7 +2131,7 @@ async function checkLocalArchivePin(pin) {
   return ok;
 }
 
-function ensurePendingArchiveQueue()function ensurePendingArchiveQueue() {
+function ensurePendingArchiveQueue() {
   if (!Array.isArray(state.pendingArchiveOps)) state.pendingArchiveOps = [];
   return state.pendingArchiveOps;
 }
@@ -2187,7 +2187,7 @@ async function askArchivePin() {
     return String(r.value);
   } catch(e) { await warn('تعذر التحقق',e.message||'تعذر التحقق من الرمز.','error'); return null; }
 }
-window.askArchivePin = askArchivePin;window.askArchivePin = askArchivePin;
+window.askArchivePin = askArchivePin;
 
 async function enqueuePendingArchive(op) {
   const queue = ensurePendingArchiveQueue();
@@ -2262,46 +2262,25 @@ function queuePendingInvoiceEditRestore(invoiceId, replacementId) {
 
 let _flushingInvoiceEditRestores = false;
 async function flushPendingInvoiceEditRestores() {
-  if (_flushingInvoiceEditRestores || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
   if (!Array.isArray(state.pendingInvoiceEditRestores) || !state.pendingInvoiceEditRestores.length) return;
-  _flushingInvoiceEditRestores = true;
-  try {
-    const restore = firebase.functions().httpsCallable('restoreFailedInvoiceEdit');
-    while (state.pendingInvoiceEditRestores.length && navigator.onLine) {
-      const op = state.pendingInvoiceEditRestores[0];
-      try {
-        await restore({ invoiceId: String(op.invoiceId), replacementId: String(op.replacementId) });
-        const invoice = (state.invoices || []).find(x => String(x.id) === String(op.invoiceId));
-        if (invoice) {
-          delete invoice.isDeleted; delete invoice.deletedAt; delete invoice.deletedReason; delete invoice.replacedBy;
-          invoice._localTs = Date.now(); invoice._isDirty = true;
-        }
-        ['returns', 'payments'].forEach(collection => {
-          (state[collection] || []).forEach(item => {
-            if (!item || String(item.invoiceId) !== String(op.invoiceId) || item.deletedReason !== 'invoice_edited') return;
-            delete item.isDeleted; delete item.deletedAt; delete item.deletedReason;
-            item._localTs = Date.now(); item._isDirty = true;
-          });
-        });
-        if (invoice) recalculateClientAllocations(invoice.clientId);
-        state.pendingInvoiceEditRestores.shift();
-        await saveToStorage({ touchTime: false });
-        if (typeof renderAll === 'function') renderAll();
-      } catch (e) {
-        const code = String(e && e.code || '');
-        if (code === 'functions/failed-precondition' && (/الفاتورة البديلة موجودة|لا تنطبق شروط استعادة الفاتورة الأصلية/.test(String(e.message || '')))) {
-          // البديل موجود بالفعل أو لم ينجح أرشيف الأصل؛ لا حاجة إلى استعادة إضافية.
-          state.pendingInvoiceEditRestores.shift();
-          await saveToStorage({ touchTime: false });
-          continue;
-        }
-        console.error('flushPendingInvoiceEditRestores', e);
-        break;
-      }
+  const pending = state.pendingInvoiceEditRestores.slice();
+  for (const op of pending) {
+    const replacement = (state.invoices || []).find(x => String(x.id) === String(op.replacementId));
+    if (replacement) { state.pendingInvoiceEditRestores = state.pendingInvoiceEditRestores.filter(x => !(String(x.invoiceId)===String(op.invoiceId)&&String(x.replacementId)===String(op.replacementId))); continue; }
+    const invoice = (state.invoices || []).find(x => String(x.id) === String(op.invoiceId));
+    if (invoice && invoice.deletedReason === 'invoice_edited' && String(invoice.replacedBy || '') === String(op.replacementId)) {
+      delete invoice.isDeleted; delete invoice.deletedAt; delete invoice.deletedReason; delete invoice.replacedBy;
+      touchItem(invoice);
+      ['returns','payments'].forEach(collection => (state[collection] || []).forEach(item => {
+        if (!item || String(item.invoiceId)!==String(op.invoiceId) || item.deletedReason!=='invoice_edited') return;
+        delete item.isDeleted; delete item.deletedAt; delete item.deletedReason; touchItem(item);
+      }));
+      if (typeof recalculateClientAllocations==='function') recalculateClientAllocations(invoice.clientId);
     }
-  } finally {
-    _flushingInvoiceEditRestores = false;
+    state.pendingInvoiceEditRestores = state.pendingInvoiceEditRestores.filter(x => !(String(x.invoiceId)===String(op.invoiceId)&&String(x.replacementId)===String(op.replacementId)));
   }
+  await saveToStorage({touchTime:false});
+  if (typeof renderAll==='function') renderAll();
 }
 window.flushPendingInvoiceEditRestores = flushPendingInvoiceEditRestores;
 
