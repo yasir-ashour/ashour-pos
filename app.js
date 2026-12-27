@@ -1704,10 +1704,13 @@ async function _checkoutPOSInner(shouldPrint = true) {
     if (!(info.unitPrice > 0)) return warn('سعر غير محدد', info.name, 'error');
   }
 
-  // الفاتورة التي يجري تعديلها (إن وُجدت)
+  // الفاتورة التي يجري تعديلها (إن وُجدت). لا نحول معرّف تعديل مفقوداً إلى بيع جديد.
   const oldInv = state.editingInvoiceId
     ? state.invoices.find(i => String(i.id) === String(state.editingInvoiceId) && !i.isDeleted && i.status === 'active')
     : null;
+  if (state.editingInvoiceId && !oldInv) {
+    return warn('تعذر تعديل الفاتورة', 'الفاتورة الأصلية لم تعد نشطة أو لم تتم مزامنتها. أوقفنا الحفظ حتى لا ننشئ فاتورة مكررة أو نغيّر رصيد الزبون خطأً.', 'error');
+  }
 
   const paid = parseEnteredSyp($('posPaidAmount').value, total);
   const paidRecorded = roundMoney(Math.min(paid, total));
@@ -2694,10 +2697,11 @@ async function restoreHeldInvoice(idx) {
   const saved = await saveToStorage();
   if (!saved) {
     state.heldInvoices.splice(Math.min(idx, state.heldInvoices.length), 0, h);
-    state.cart = previous.cart; state.editingInvoiceId = previous.editingInvoiceId;
+    state.editingInvoiceId = previous.editingInvoiceId;
     state.loadedOrderId = previous.loadedOrderId; state.posPriceOverride = previous.posPriceOverride;
     $('posDiscount').value = previous.discount; $('posPaidAmount').value = previous.paid;
     if (previous.clientId && state.clients.some(c => String(c.id) === String(previous.clientId))) selectClientById(previous.clientId, true);
+    state.cart = JSON.parse(JSON.stringify(previous.cart || []));
     updatePosPriceUI(); renderCart(); updateHeldInvoicesBadge(); return;
   }
   updatePosPriceUI(); renderCart(); updateHeldInvoicesBadge();
