@@ -27,7 +27,7 @@ npm run test:rules --prefix functions
 
 أضفت سير عمل يدوي باسم **Deploy Firebase security backend**. بعد دمج ملفات إعداد النشر إلى الفرع الافتراضي سيظهر في Actions. لتفعيله:
 
-1. من Firebase Console أنشئ Service Account مخصصاً للنشر بصلاحيات Firebase Admin وCloud Functions Admin وFirestore Admin وCloud Build Editor وService Account User وArtifact Registry Administrator وService Usage Consumer.
+1. من Firebase Console أنشئ Service Account مخصصاً للنشر بصلاحيات Firebase Admin وCloud Functions Admin وFirestore Admin وCloud Build Editor وCloud Run Admin وEventarc Admin وService Account User وArtifact Registry Administrator وService Usage Consumer.
 2. أضف مفتاح JSON كـ GitHub Actions repository secret بالاسم `FIREBASE_SERVICE_ACCOUNT_ASHOUR_POS` من Settings → Secrets and variables → Actions.
 3. افتح Actions → Deploy Firebase security backend.
 4. اختر الفرع `phase-3-server-side-archive-security`، واختر `functions` أولاً واكتب `DEPLOY` في خانة التأكيد.
