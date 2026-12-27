@@ -819,10 +819,7 @@ const FireSync = {
       darkMode: !!s.darkMode,
       invoiceCounter: Number(s.invoiceCounter) || 1000,
       cloudEpoch: Number(s.cloudEpoch) || 0,
-      pinHash: s.pinHash || '',
-      pinSalt: s.pinSalt || '',
-      pinLength: Number(s.pinLength) || 4,
-      pinChangedByUser: !!s.pinChangedByUser
+      // PIN hashes are never synchronized in public store settings.
     };
   },
 
@@ -841,10 +838,7 @@ const FireSync = {
       darkMode: !!r.darkMode,
       invoiceCounter: Number(r.invoiceCounter) || 0,
       cloudEpoch: Number(r.cloudEpoch) || 0,
-      pinHash: r.pinHash || '',
-      pinSalt: r.pinSalt || '',
-      pinLength: Number(r.pinLength) || 4,
-      pinChangedByUser: !!r.pinChangedByUser
+      // PIN hashes are stored only in the server-protected security subcollection.
     };
   },
 
@@ -861,6 +855,13 @@ const FireSync = {
 
   _startSettingsListener(uid) {
     if (!window.firebaseDB) return;
+    // Remove legacy client-readable PIN hashes from the old settings document.
+    if (navigator.onLine && window.firebase && firebase.firestore && firebase.firestore.FieldValue) {
+      const legacyDelete = firebase.firestore.FieldValue.delete();
+      this._settingsRef(uid).update({
+        pinHash: legacyDelete, pinSalt: legacyDelete, pinLength: legacyDelete, pinChangedByUser: legacyDelete
+      }).catch(() => {});
+    }
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} }
     this._unsubscribeSettings = this._settingsRef(uid).onSnapshot({ includeMetadataChanges: true }, (doc) => {
       if (!this._settingsFirst) {
@@ -975,12 +976,6 @@ const FireSync = {
     if (typeof remote.darkMode === 'boolean') state.darkMode = remote.darkMode;
     if (Number(remote.invoiceCounter) > 0) state.invoiceCounter = Math.max(Number(state.invoiceCounter) || 0, Number(remote.invoiceCounter));
     if (remoteEpoch) state.cloudEpoch = Math.max(Number(state.cloudEpoch) || 0, remoteEpoch);
-    if (remote.pinHash) {
-      state.pinHash = remote.pinHash;
-      if (remote.pinSalt) state.pinSalt = remote.pinSalt;
-      if (Number(remote.pinLength) > 0) state.pinLength = Number(remote.pinLength);
-      state.pinChangedByUser = !!remote.pinChangedByUser;
-    }
     state.settingsUpdatedAt = remoteTs || state.settingsUpdatedAt || 0;
     if (typeof applyTheme === 'function') applyTheme(!!state.darkMode);
     if (typeof applyPrinterWidth === 'function') applyPrinterWidth(state.printerWidth);
@@ -1882,10 +1877,6 @@ const FireSync = {
       printerWidth: 80,
       darkMode: false,
       invoiceCounter: 1000,
-      pinHash: '',
-      pinSalt: '',
-      pinLength: 4,
-      pinChangedByUser: false,
       auditLog: [],
     };
     await this._settingsRef(uid).set(blank);
