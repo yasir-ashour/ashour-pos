@@ -1777,8 +1777,16 @@ async function _checkoutPOSInner(shouldPrint = true) {
 
     const balanceSnapshotBefore = getClientRawBalance(client.id || 'c1');
     const cashEditTs = Date.now();
+    let cashBaselineInvoice = oldInv;
+    const cashBaselineSeen = new Set();
+    while (cashBaselineInvoice && cashBaselineInvoice.editedFrom && !cashBaselineSeen.has(String(cashBaselineInvoice.id))) {
+      cashBaselineSeen.add(String(cashBaselineInvoice.id));
+      const parentInvoice = state.invoices.find(x => String(x.id) === String(cashBaselineInvoice.editedFrom));
+      if (!parentInvoice) break;
+      cashBaselineInvoice = parentInvoice;
+    }
     const cashPaidAtOriginal = oldInv
-      ? roundMoney(oldInv.cashPaidAtOriginal != null ? toNum(oldInv.cashPaidAtOriginal) : toNum(oldInv.paid))
+      ? roundMoney(oldInv.cashPaidAtOriginal != null ? toNum(oldInv.cashPaidAtOriginal) : (cashBaselineInvoice && cashBaselineInvoice.cashPaidAtOriginal != null ? toNum(cashBaselineInvoice.cashPaidAtOriginal) : toNum(cashBaselineInvoice ? cashBaselineInvoice.paid : oldInv.paid)))
       : paidRecorded;
     const cashAdjustments = oldInv && Array.isArray(oldInv.cashAdjustments)
       ? oldInv.cashAdjustments.slice()
