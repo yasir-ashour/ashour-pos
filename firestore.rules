@@ -9,6 +9,15 @@ service cloud.firestore {
       return v is number && v >= 0;
     }
 
+    function ownerHasWipeLock(uid) {
+      return isOwner(uid)
+        && exists(/databases/$(database)/documents/users/$(uid)/store/settings)
+        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true
+        && exists(/databases/$(database)/documents/users/$(uid)/security/archivePin)
+        && get(/databases/$(database)/documents/users/$(uid)/security/archivePin).data.maintenanceLock == true
+        && get(/databases/$(database)/documents/users/$(uid)/security/archivePin).data.maintenanceExpiresAt > request.time;
+    }
+
     function createNotArchived(uid) {
       return ownerHasWipeLock(uid)
         || ((!('isDeleted' in request.resource.data) || request.resource.data.isDeleted != true)
@@ -28,14 +37,7 @@ service cloud.firestore {
         || (('status' in resource.data) && resource.data.status == 'cancelled');
     }
 
-    function ownerHasWipeLock(uid) {
-      return isOwner(uid)
-        && exists(/databases/$(database)/documents/users/$(uid)/store/settings)
-        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true
-        && exists(/databases/$(database)/documents/users/$(uid)/security/archivePin)
-        && get(/databases/$(database)/documents/users/$(uid)/security/archivePin).data.maintenanceLock == true
-        && get(/databases/$(database)/documents/users/$(uid)/security/archivePin).data.maintenanceExpiresAt > request.time;
-    }
+
 
     // Settings are still synced by the signed-in owner. Server-only archive PIN
     // credentials live in /security/archivePin and are never client-readable.
