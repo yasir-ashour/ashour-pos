@@ -147,11 +147,13 @@ service cloud.firestore {
       allow create: if isOwner(uid) && collection in [
         'clients', 'products', 'orders', 'personDebts', 'companies',
         'heldInvoices', 'tombstones', 'print_queue'
-      ] && createAsActiveRecord();
+      ] && createAsActiveRecord()
+        && (collection != 'companies' || request.resource.data.get('archivedProductIds', []) == []);
       allow update: if isOwner(uid) && collection in [
         'clients', 'products', 'orders', 'personDebts', 'companies',
         'heldInvoices', 'tombstones', 'print_queue'
-      ] && archiveStateUnchanged();
+      ] && archiveStateUnchanged()
+        && (collection != 'companies' || request.resource.data.get('archivedProductIds', []) == resource.data.get('archivedProductIds', []));
       allow delete: if isOwner(uid) && collection in [
         'clients', 'products', 'orders', 'personDebts', 'companies',
         'heldInvoices', 'tombstones', 'print_queue'
