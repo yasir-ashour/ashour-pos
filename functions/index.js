@@ -69,7 +69,8 @@ function archiveRef(uid, collection, docId) {
 exports.getArchivePinStatus = onCall({ region: REGION }, async (request) => {
   const uid = requireUid(request);
   const snap = await pinRef(uid).get();
-  return { configured: snap.exists && !!(snap.data() && snap.data().algorithm === 'scrypt') };
+  const data = snap.exists ? (snap.data() || {}) : {};
+  return { configured: snap.exists && data.algorithm === 'scrypt', companyProductArchiveMigrationDone: Number(data.companyProductArchiveMigrationVersion || 0) >= 1 };
 });
 
 exports.setArchivePin = onCall({ region: REGION, timeoutSeconds: 30 }, async (request) => {
@@ -93,9 +94,11 @@ exports.setArchivePin = onCall({ region: REGION, timeoutSeconds: 30 }, async (re
         return { error: 'invalid-old-pin', attemptsRemaining: Math.max(0, MAX_PIN_ATTEMPTS - attempts), lockedUntil };
       }
     }
+    const previous = snap.exists ? (snap.data() || {}) : {};
     const next = makePinRecord(newPin);
-    next.createdAt = snap.exists ? Number((snap.data() || {}).createdAt || now) : now;
+    next.createdAt = snap.exists ? Number(previous.createdAt || now) : now;
     next.updatedAt = now;
+    next.companyProductArchiveMigrationVersion = Number(previous.companyProductArchiveMigrationVersion || 0);
     tx.set(ref, next);
     return { ok: true };
   });
@@ -307,6 +310,29 @@ function stableCompanyProductIdServer(companyId, index, name) {
 
 exports.migrateCompanyProductArchiveMarkers = onCall({ region: REGION, timeoutSeconds: 60 }, async (request) => {
   const uid = requireUid(request);
+  const pin = cleanPin(request.data && request.data.pin);
+  const securityRef = pinRef(uid);
+  const verified = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(securityRef);
+    const now = Date.now();
+    if (!snap.exists) return { error: 'pin-not-configured' };
+    const security = snap.data() || {};
+    if (Number(security.companyProductArchiveMigrationVersion || 0) >= 1) return { done: true };
+    if (Number(security.lockedUntil) > now) return { error: 'locked' };
+    if (!verifyPin(pin, security)) {
+      const attempts = Number(security.attempts || 0) + 1;
+      const lockedUntil = attempts >= MAX_PIN_ATTEMPTS ? now + LOCK_MS : 0;
+      tx.set(securityRef, { attempts: lockedUntil ? 0 : attempts, lockedUntil, updatedAt: now }, { merge: true });
+      return { error: 'invalid-pin' };
+    }
+    tx.set(securityRef, { attempts: 0, lockedUntil: 0, lastVerifiedAt: now, updatedAt: now }, { merge: true });
+    return { ok: true };
+  });
+  if (verified.error === 'pin-not-configured') throw new HttpsError('failed-precondition', 'يجب تعيين رمز PIN أولاً.');
+  if (verified.error === 'locked') throw new HttpsError('resource-exhausted', 'تم إيقاف محاولات PIN مؤقتاً. حاول لاحقاً.');
+  if (verified.error === 'invalid-pin') throw new HttpsError('permission-denied', 'رمز PIN غير صحيح.');
+  if (verified.done) return { ok: true, alreadyMigrated: true, companiesUpdated: 0 };
+
   const snap = await db.collection(`users/${uid}/companies`).get();
   let changed = 0;
   let batch = db.batch();
@@ -327,5 +353,6 @@ exports.migrateCompanyProductArchiveMarkers = onCall({ region: REGION, timeoutSe
     }
   }
   if (writes) await batch.commit();
+  await securityRef.set({ companyProductArchiveMigrationVersion: 1, updatedAt: Date.now() }, { merge: true });
   return { ok: true, companiesUpdated: changed };
 });
