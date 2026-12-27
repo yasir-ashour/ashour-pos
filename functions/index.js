@@ -244,9 +244,24 @@ exports.restoreFailedInvoiceEdit = onCall({ region: REGION, timeoutSeconds: 45 }
       return { error: 'not-eligible' };
     }
     const now = Date.now();
-    tx.update(originalRef, { isDeleted: false, restoredAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+    tx.update(originalRef, {
+      isDeleted: false,
+      deletedAt: admin.firestore.FieldValue.delete(),
+      deletedReason: admin.firestore.FieldValue.delete(),
+      replacedBy: admin.firestore.FieldValue.delete(),
+      restoredAt: now,
+      _localTs: now,
+      _serverTs: admin.firestore.FieldValue.serverTimestamp()
+    });
     for (const doc of returnsSnap.docs) {
-      if (doc.data().deletedReason === 'invoice_edited') tx.update(doc.ref, { isDeleted: false, restoredAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+      if (doc.data().deletedReason === 'invoice_edited') tx.update(doc.ref, {
+        isDeleted: false,
+        deletedAt: admin.firestore.FieldValue.delete(),
+        deletedReason: admin.firestore.FieldValue.delete(),
+        restoredAt: now,
+        _localTs: now,
+        _serverTs: admin.firestore.FieldValue.serverTimestamp()
+      });
     }
     for (const doc of paymentsSnap.docs) {
       if (doc.data().deletedReason === 'invoice_edited') tx.update(doc.ref, { isDeleted: false, restoredAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
