@@ -42,8 +42,8 @@
     if (!style) { style = document.createElement('style'); style.id = 'ashourPrinterDynamicStyle'; document.head.appendChild(style); }
     const saleZoom = Math.max(.8, Math.min(1.7, Number(sale.fontSize || 13) / 13));
     const payZoom = Math.max(.8, Math.min(1.7, Number(pay.fontSize || 13) / 13));
-    const saleWidth = Number(state.printerWidth) === 58 ? '54mm' : '76mm';
-    const payWidth = Number(state.printerWidth) === 58 ? '54mm' : '74mm';
+    const saleWidth = Number(state.printerWidth) === 58 ? '49mm' : '70mm';
+    const payWidth = Number(state.printerWidth) === 58 ? '49mm' : '70mm';
     style.textContent =
       '@media print {@page{size:' + (Number(state.printerWidth) === 58 ? '58mm' : '80mm') + ' auto;margin:0}' +
       '#printableReceipt{zoom:' + saleZoom + '!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;}' +
@@ -115,7 +115,7 @@
     if (!printStyle) {
       printStyle = document.createElement('style');
       printStyle.id = 'ashourDocumentPrintStyle';
-      printStyle.textContent = '#ashourPrintDocumentRoot{display:none}@media print{@page{size:80mm auto;margin:0}body.ashour-print-document-mode>*:not(#ashourPrintDocumentRoot){display:none!important}body.ashour-print-document-mode #ashourPrintDocumentRoot{display:block!important;position:static!important;width:100%!important;margin:0!important;padding:0!important;background:#fff!important;color:#000!important}.ashour-print-paper{display:block!important;box-sizing:border-box!important;width:74mm!important;max-width:74mm!important;margin:0 auto!important;padding:3mm 2mm 6mm!important;background:#fff!important;color:#000!important;font-family:Cairo,Tahoma,Arial,sans-serif!important;line-height:1.45!important;direction:rtl!important;text-align:right!important}.ashour-print-paper h2,.ashour-print-paper h3{text-align:center;font-weight:900;margin:5px 0}.ashour-print-logo{display:block;width:52mm;max-width:80%;height:auto;margin:0 auto 5px}.ashour-print-custom,.ashour-print-footer{text-align:center;font-weight:800;border-block:1px dashed #888;padding:5px;margin:6px 0}.ashour-print-meta{display:flex;justify-content:space-between;gap:6px;padding:3px 0;border-bottom:1px dotted #999;font-weight:700}.ashour-print-paper table{width:100%;border-collapse:collapse;margin:8px 0;table-layout:fixed}.ashour-print-paper th,.ashour-print-paper td{border:1px solid #111;padding:4px 2px;text-align:center;overflow-wrap:anywhere}.ashour-print-paper th{font-weight:900}.ashour-print-total{display:flex;justify-content:space-between;border:2px solid #111;padding:7px;margin-top:8px;font-weight:900}.ashour-print-notes{margin-top:7px;font-weight:700}}';
+      printStyle.textContent = '#ashourPrintDocumentRoot{display:none}@media print{@page{size:80mm auto;margin:0}body.ashour-print-document-mode>*:not(#ashourPrintDocumentRoot){display:none!important}body.ashour-print-document-mode #ashourPrintDocumentRoot{display:block!important;position:static!important;width:100%!important;margin:0!important;padding:0!important;background:#fff!important;color:#000!important}.ashour-print-paper{display:block!important;box-sizing:border-box!important;width:70mm!important;max-width:70mm!important;margin:0 auto!important;padding:3mm 2.5mm 6mm!important;overflow:hidden!important;background:#fff!important;color:#000!important;font-family:Cairo,Tahoma,Arial,sans-serif!important;line-height:1.45!important;direction:rtl!important;text-align:right!important}.ashour-print-paper h2,.ashour-print-paper h3{text-align:center;font-weight:900;margin:5px 0}.ashour-print-logo{display:block;width:52mm;max-width:80%;height:auto;margin:0 auto 5px}.ashour-print-custom,.ashour-print-footer{text-align:center;font-weight:800;border-block:1px dashed #888;padding:5px;margin:6px 0}.ashour-print-meta{display:flex;flex-direction:row;direction:ltr;justify-content:space-between;gap:6px;padding:3px 0;border-bottom:1px dotted #999;font-weight:700;text-align:left}.ashour-print-meta>*{direction:rtl;text-align:right;min-width:0}.ashour-print-paper table{width:100%;border-collapse:collapse;margin:8px 0;table-layout:fixed;direction:ltr}.ashour-print-paper th,.ashour-print-paper td{border:1px solid #111;padding:4px 2px;text-align:center;direction:rtl;unicode-bidi:plaintext;overflow-wrap:anywhere;word-break:normal}.ashour-print-paper th{font-weight:900}.ashour-print-total{display:flex;flex-direction:row;direction:ltr;justify-content:space-between;border:2px solid #111;padding:7px;margin-top:8px;font-weight:900}.ashour-print-total>*{direction:rtl;text-align:right}.ashour-print-notes{margin-top:7px;font-weight:700;direction:rtl;text-align:right}}';
       document.head.appendChild(printStyle);
     }
     const panel = document.createElement('section');
@@ -205,8 +205,8 @@
       const paper = root.querySelector('.ashour-print-paper');
       if (paper) {
         const narrow = Number(state.printerWidth) === 58;
-        paper.style.width = narrow ? '54mm' : '74mm';
-        paper.style.maxWidth = narrow ? '54mm' : '74mm';
+        paper.style.width = narrow ? '49mm' : '70mm';
+        paper.style.maxWidth = narrow ? '49mm' : '70mm';
         const style = $('ashourDocumentPrintStyle');
         if (style) style.textContent = style.textContent.replace(/@page\{size:[^;]+;/, '@page{size:' + (narrow ? '58mm' : '80mm') + ' auto;');
       }
