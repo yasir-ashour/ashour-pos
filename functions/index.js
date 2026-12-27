@@ -128,7 +128,9 @@ exports.archiveRecord = functions.region(REGION).https.onCall(async (data, conte
   if (!ids.length || ids.length > 100 || ids.some(id => !id || id.length > 180 || id.includes('/'))) {
     fail('invalid-argument', 'معرّف السجل غير صالح.');
   }
-  if (collection === 'invoices' && !['archive', 'cancel'].includes(operation)) fail('invalid-argument', 'عملية الفاتورة غير صالحة.');
+  if (collection === 'invoices' && (ids.length !== 1 || !['archive', 'cancel'].includes(operation))) {
+    fail('invalid-argument', 'يجب معالجة فاتورة واحدة في كل طلب.');
+  }
   if (collection !== 'invoices' && operation !== 'archive') fail('invalid-argument', 'نوع العملية غير مدعوم.');
 
   await checkStoredPin(uid, String((data && data.pin) || ''));
@@ -137,11 +139,34 @@ exports.archiveRecord = functions.region(REGION).https.onCall(async (data, conte
   const changed = await db.runTransaction(async tx => {
     const refs = ids.map(id => userRef.collection(collection).doc(id));
     const snaps = await Promise.all(refs.map(ref => tx.get(ref)));
-    const docs = snaps.map((snap, i) => ({ snap, ref: refs[i] })).filter(x => x.snap.exists);
-    if (docs.length !== ids.length) fail('not-found', 'بعض السجلات لم تعد موجودة. حدّث البيانات ثم حاول مجدداً.');
+    const docs = snaps.map((snap, i) => ({ snap, ref: refs[i] }));
+    if (docs.some(x => !x.snap.exists)) fail('not-found', 'بعض السجلات لم تعد موجودة. حدّث البيانات ثم حاول مجدداً.');
     if (collection === 'dailyCloses' && docs.some(x => x.snap.get('type') !== 'expense')) {
       fail('failed-precondition', 'يمكن أرشفة المصروفات فقط من سجل الصندوق.');
     }
+
+    // اجمع كل القراءات المرتبطة قبل تنفيذ أي كتابة داخل المعاملة.
+    let related = [];
+    if (collection === 'invoices') {
+      const invoiceId = ids[0];
+      const [returnsSnap, paymentsSnap] = await Promise.all([
+        tx.get(userRef.collection('returns').where('invoiceId', '==', invoiceId)),
+        tx.get(userRef.collection('payments').where('invoiceId', '==', invoiceId))
+      ]);
+      returnsSnap.forEach(doc => { if (!doc.get('isDeleted')) related.push({ ref: doc.ref, collection: 'returns' }); });
+      paymentsSnap.forEach(doc => {
+        if (doc.get('isDeleted')) return;
+        const method = String(doc.get('method') || '');
+        const notes = String(doc.get('notes') || '');
+        if (method.includes('فائض فاتورة') || notes.includes('فائض الفاتورة')) {
+          related.push({ ref: doc.ref, collection: 'payments' });
+        }
+      });
+    }
+    if (docs.length + related.length > MAX_ARCHIVE_DOCS) {
+      fail('resource-exhausted', 'عدد السجلات المرتبطة كبير جداً. يرجى تقسيم العملية بعد مراجعة البيانات.');
+    }
+
     const updates = [];
     for (const item of docs) {
       const patch = {
@@ -160,36 +185,17 @@ exports.archiveRecord = functions.region(REGION).https.onCall(async (data, conte
       tx.update(item.ref, patch);
       updates.push({ collection, id: item.ref.id, patch: { ...patch, _serverTs: now } });
     }
-
-    if (collection === 'invoices') {
-      const invoiceId = ids[0];
-      const [returnsSnap, paymentsSnap] = await Promise.all([
-        tx.get(userRef.collection('returns').where('invoiceId', '==', invoiceId)),
-        tx.get(userRef.collection('payments').where('invoiceId', '==', invoiceId))
-      ]);
-      const related = [];
-      returnsSnap.forEach(doc => { if (!doc.get('isDeleted')) related.push({ ref: doc.ref, collection: 'returns', id: doc.id }); });
-      paymentsSnap.forEach(doc => {
-        if (doc.get('isDeleted')) return;
-        const method = String(doc.get('method') || '');
-        const notes = String(doc.get('notes') || '');
-        if (method.includes('فائض فاتورة') || notes.includes('فائض الفاتورة')) {
-          related.push({ ref: doc.ref, collection: 'payments', id: doc.id });
-        }
-      });
-      if (updates.length + related.length > MAX_ARCHIVE_DOCS) fail('resource-exhausted', 'عدد السجلات المرتبطة كبير جداً. يرجى تقسيم العملية بعد مراجعة البيانات.');
-      for (const item of related) {
-        const patch = {
-          isDeleted: true,
-          deletedAt: now,
-          deletedReason: 'invoice_' + (operation === 'cancel' ? 'cancelled' : 'archived'),
-          updatedAt: now,
-          _localTs: now,
-          _serverTs: FieldValue.serverTimestamp()
-        };
-        tx.update(item.ref, patch);
-        updates.push({ collection: item.collection, id: item.id, patch: { ...patch, _serverTs: now } });
-      }
+    for (const item of related) {
+      const patch = {
+        isDeleted: true,
+        deletedAt: now,
+        deletedReason: 'invoice_' + (operation === 'cancel' ? 'cancelled' : 'archived'),
+        updatedAt: now,
+        _localTs: now,
+        _serverTs: FieldValue.serverTimestamp()
+      };
+      tx.update(item.ref, patch);
+      updates.push({ collection: item.collection, id: item.ref.id, patch: { ...patch, _serverTs: now } });
     }
     return updates;
   });
