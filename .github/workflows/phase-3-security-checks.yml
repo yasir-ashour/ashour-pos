@@ -41,5 +41,7 @@ jobs:
           }
           process.stdout.write(`Parsed ${scripts.length} inline script(s).\n`);
           NODE
+      - name: Test customer financial allocation regressions
+        run: npm run test:finance --prefix functions
       - name: Test Firestore security rules in emulator
         run: npm run test:rules --prefix functions
