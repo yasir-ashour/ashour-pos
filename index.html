@@ -105,7 +105,7 @@ tailwind.config = {
   @media print {
     @page { size: 80mm auto; margin: 0; }
     /* --rw: عرض الطباعة (صغّره إن انقصّ الطرف الأيمن، كبّره إن بقي فراغ) | --ox: إزاحة الفاتورة نحو اليمين */
-    :root { --rw: 67mm; --ox: 0mm; }
+    :root { --rw: 76mm; --ox: 0mm; }
 
     html, body {
       width: 100% !important;
@@ -226,7 +226,7 @@ tailwind.config = {
       position: static !important;
       width: var(--rw) !important;
       max-width: var(--rw) !important;
-      margin: 0 auto 0 var(--ox) !important;
+      margin: 0 auto !important;
       padding: 0 0.5mm !important;
       box-sizing: border-box !important;
       border: none !important;
@@ -241,7 +241,7 @@ tailwind.config = {
       visibility: visible !important;
       color: #000 !important;
       font-family: 'Cairo', sans-serif !important;
-      font-size: 14px !important;
+      font-size: 15px !important;
       font-weight: 900 !important;
     }
 
@@ -266,7 +266,7 @@ tailwind.config = {
     #printableReceipt td {
       border: 1.5px solid #000 !important;
       padding: 4px 1px !important;
-      font-size: 15px !important;
+      font-size: 16px !important;
       text-align: center !important;
       word-wrap: break-word !important;
       background: #fff !important;
@@ -1875,7 +1875,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
   <div class="bg-white rounded-2xl max-w-md w-full p-4 shadow-2xl relative my-8 border-2 border-ashour/20 modal-anim">
     <button onclick="closeModal('receiptModal')" class="absolute left-3 top-3 text-slate-400 hover:text-slate-700 text-2xl font-bold z-10">&times;</button>
     
-    <div id="printableReceipt" class="receipt-shot p-4 text-sm text-black border border-dashed border-slate-400 bg-white rounded-xl num-tabular">
+    <div id="printableReceipt" dir="rtl" class="receipt-shot p-4 text-sm text-black border border-dashed border-slate-400 bg-white rounded-xl num-tabular">
       <!-- الرأس -->
       <div class="text-center mb-1 mt-2">
         <img src="./logo.png" alt="Logo" style="max-width: 170px; margin: 0 auto; display: block;">
@@ -2162,15 +2162,15 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=137"></script>
-<script src="firebase-sync.js?v=137"></script>
-<script src="db.js?v=137"></script>
-<script src="app.js?v=137"></script>
-<script src="updates.js?v=137"></script>
-<script src="upgrade.js?v=137"></script>
-<script src="local-sync.js?v=137"></script>
-<script src="printer-settings.js?v=137"></script>
-<script src="dashboard.js?v=137"></script>
+<script src="auth-login.js?v=138"></script>
+<script src="firebase-sync.js?v=138"></script>
+<script src="db.js?v=138"></script>
+<script src="app.js?v=138"></script>
+<script src="updates.js?v=138"></script>
+<script src="upgrade.js?v=138"></script>
+<script src="local-sync.js?v=138"></script>
+<script src="printer-settings.js?v=138"></script>
+<script src="dashboard.js?v=138"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
