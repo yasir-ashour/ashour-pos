@@ -83,8 +83,8 @@ test('FIFO allocation pays older direct sales before newer invoices', () => {
   assert.equal(state.directSales[0].settled, 40);
   assert.equal(state.invoices[0].settled, 30);
   assert.deepEqual(JSON.parse(JSON.stringify(allocations)), [
-    { directSaleId: 'sale-old', type: 'directSale', amount: 40 },
-    { invoiceId: 'invoice-new', amount: 30 }
+    { directSaleId: 'sale-old', type: 'directSale', amount: 40, source: 'payment' },
+    { invoiceId: 'invoice-new', amount: 30, source: 'payment' }
   ]);
 });
 
@@ -100,8 +100,31 @@ test('recalculation rebuilds invoice and direct-sale allocations deterministical
   assert.equal(state.directSales[0].settled, 30);
   assert.equal(state.invoices[0].settled, 50);
   assert.deepEqual(JSON.parse(JSON.stringify(state.payments[0].allocations)), [
-    { directSaleId: 'sale-1', type: 'directSale', amount: 30 },
-    { invoiceId: 'invoice-1', amount: 50 }
+    { directSaleId: 'sale-1', type: 'directSale', amount: 30, source: 'payment' },
+    { invoiceId: 'invoice-1', amount: 50, source: 'payment' }
+  ]);
+});
+
+
+test('unlinked returns reduce the oldest receivable without being counted as cash paid', () => {
+  const state = fixture({
+    directSales: [{ id: 'sale-1', clientId: 'c2', ts: 10, remaining: 30 }],
+    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', ts: 20, remaining: 100 }],
+    returns: [{ id: 'return-1', clientId: 'c2', ts: 30, refundType: 'credit', amount: 45 }]
+  });
+  const h = createHarness(state);
+  h.recalculateClientAllocations('c2');
+
+  assert.equal(state.directSales[0].settled, 30);
+  assert.equal(state.directSales[0].returnSettled, 30);
+  assert.equal(state.directSales[0].paymentSettled || 0, 0);
+  assert.equal(state.invoices[0].settled, 15);
+  assert.equal(state.invoices[0].returnSettled, 15);
+  assert.equal(h.directSalePaidTotal(state.directSales[0]), 0);
+  assert.equal(h.invoicePaidTotal(state.invoices[0]), 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.returns[0].allocations)), [
+    { directSaleId: 'sale-1', type: 'directSale', amount: 30, source: 'return' },
+    { invoiceId: 'invoice-1', amount: 15, source: 'return' }
   ]);
 });
 
