@@ -1807,7 +1807,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
       const balAfterPay = roundMoney(Math.max(0, balBeforePay - debtPayFromExcess));
       const allocs = allocatePaymentToInvoices(client.id, debtPayFromExcess);
       excessPayment = {
-        id: 'pay_' + invId + '_ex',
+        id: 'pay_' + Date.now() + '_ex',
         ts: Date.now() + 1,
         date: nowStr(),
         clientId: String(client.id),
