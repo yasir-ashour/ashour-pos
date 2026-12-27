@@ -9,11 +9,13 @@ service cloud.firestore {
       return v is number && v >= 0;
     }
 
-    function createNotArchived() {
+    function createNotArchived(uid) {
+      return ownerHasWipeLock(uid)
+        || (
       return (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted != true)
         && !('deletedAt' in request.resource.data)
         && !('deletedReason' in request.resource.data)
-        && !('cancelledAt' in request.resource.data);
+        && !('cancelledAt' in request.resource.data));
     }
 
     function updateDoesNotArchive() {
@@ -46,8 +48,8 @@ service cloud.firestore {
     match /users/{uid}/invoices/{docId} {
       allow read: if isOwner(uid);
       allow create: if isOwner(uid)
-        && createNotArchived()
-        && (!('status' in request.resource.data) || request.resource.data.status != 'cancelled')
+        && createNotArchived(uid)
+        && (ownerHasWipeLock(uid) || !('status' in request.resource.data) || request.resource.data.status != 'cancelled')
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
@@ -62,7 +64,7 @@ service cloud.firestore {
 
     match /users/{uid}/payments/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived()
+      allow create: if isOwner(uid) && createNotArchived(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow update: if isOwner(uid) && updateDoesNotArchive()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
@@ -71,7 +73,7 @@ service cloud.firestore {
 
     match /users/{uid}/returns/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived()
+      allow create: if isOwner(uid) && createNotArchived(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow update: if isOwner(uid) && updateDoesNotArchive()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
@@ -80,7 +82,7 @@ service cloud.firestore {
 
     match /users/{uid}/purchases/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived()
+      allow create: if isOwner(uid) && createNotArchived(uid)
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
       allow update: if isOwner(uid) && updateDoesNotArchive()
@@ -91,7 +93,7 @@ service cloud.firestore {
 
     match /users/{uid}/companyPayments/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived()
+      allow create: if isOwner(uid) && createNotArchived(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow update: if isOwner(uid) && updateDoesNotArchive()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
@@ -100,7 +102,7 @@ service cloud.firestore {
 
     match /users/{uid}/directSales/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived()
+      allow create: if isOwner(uid) && createNotArchived(uid)
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
@@ -113,7 +115,7 @@ service cloud.firestore {
 
     match /users/{uid}/refunds/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived()
+      allow create: if isOwner(uid) && createNotArchived(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total));
       allow update: if isOwner(uid) && updateDoesNotArchive()
@@ -124,7 +126,7 @@ service cloud.firestore {
 
     match /users/{uid}/dailyCloses/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived()
+      allow create: if isOwner(uid) && createNotArchived(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('actualCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.actualCash))
         && (!('expectedCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.expectedCash));
@@ -137,7 +139,7 @@ service cloud.firestore {
 
     match /users/{uid}/noInvoiceItems/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived()
+      allow create: if isOwner(uid) && createNotArchived(uid)
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
       allow update: if isOwner(uid) && updateDoesNotArchive()
@@ -148,28 +150,28 @@ service cloud.firestore {
 
     match /users/{uid}/personDebts/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived();
+      allow create: if isOwner(uid) && createNotArchived(uid);
       allow update: if isOwner(uid) && updateDoesNotArchive();
       allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/products/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived();
+      allow create: if isOwner(uid) && createNotArchived(uid);
       allow update: if isOwner(uid) && updateDoesNotArchive();
       allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/orders/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived();
+      allow create: if isOwner(uid) && createNotArchived(uid);
       allow update: if isOwner(uid) && updateDoesNotArchive();
       allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/heldInvoices/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createNotArchived();
+      allow create: if isOwner(uid) && createNotArchived(uid);
       allow update: if isOwner(uid) && updateDoesNotArchive();
       allow delete: if ownerHasWipeLock(uid);
     }
