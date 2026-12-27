@@ -280,6 +280,9 @@
         if (anyChanged) {
           this._applyingRemote = true;
           try {
+            if (typeof window.recalculateAllClientAllocationsLocal === 'function') {
+              try { window.recalculateAllClientAllocationsLocal(); } catch (e) { console.error('recalculate LAN receivables', e); }
+            }
             if (typeof window._origSaveToStorage === 'function') {
               await window._origSaveToStorage({ touchTime: false });
             }
