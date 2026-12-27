@@ -1832,11 +1832,14 @@ async function _checkoutPOSInner(shouldPrint = true) {
     }
     let excessPayment = null;
     if (debtPayFromExcess > 0) {
+      const excessPaymentUid = window.crypto && typeof window.crypto.randomUUID === 'function'
+        ? window.crypto.randomUUID()
+        : Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12);
       const balBeforePay = getClientDebt(client.id);
       const balAfterPay = roundMoney(Math.max(0, balBeforePay - debtPayFromExcess));
       const allocs = allocatePaymentToInvoices(client.id, debtPayFromExcess);
       excessPayment = {
-        id: 'pay_' + Date.now() + '_ex',
+        id: 'pay_' + invId + '_ex_' + excessPaymentUid,
         ts: Date.now() + 1,
         date: nowStr(),
         clientId: String(client.id),
