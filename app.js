@@ -2981,7 +2981,7 @@ function renderClientLedger(clientId) {
   const pays = state.payments.filter(p => !p.isDeleted && String(p.clientId) === String(clientId));
   const rets = state.returns.filter(r => !r.isDeleted && String(r.clientId) === String(clientId));
   const salesSum = sumList(invs, i => i.total) + sumList(dSales, s => s.total);
-  const retsSum = sumList(rets.filter(r => r.refundType !== 'cash'), r => r.amount != null ? r.amount : r.total);
+  const retsSum = sumList(rets, r => r.refundType === 'cash' ? toNum(r.debtApplied) : (r.amount != null ? r.amount : r.total));
   const paidSum = sumList(invs, i => i.paid) + sumList(dSales, s => s.paid) + sumList(pays, p => p.amount);
   const rawBal = getClientRawBalance(clientId), netDebt = Math.max(0, rawBal), adv = Math.max(0, -rawBal);
   if ($('ledgerSummaryCards')) {
@@ -3093,8 +3093,8 @@ function renderClientLedger(clientId) {
     const reasonTxt = r.reason ? ` — ${r.reason}` : '';
     rows.push({
       ts: r.ts, date: r.date,
-      details: `مرتجع${isCashRet ? ' (كاش من الدرج — لا يغيّر الرصيد)' : ''}: ${r.productName} (${r.qty})${reasonTxt}`,
-      debit: 0, credit: isCashRet ? 0 : toNum(r.amount),
+      details: `مرتجع${isCashRet ? ' (كاش من الدرج — خفض الدين بمقدار ' + fmtCur(r.debtApplied) + ')' : ''}: ${r.productName} (${r.qty})${reasonTxt}`,
+      debit: 0, credit: isCashRet ? toNum(r.debtApplied) : toNum(r.amount),
       displayAmount: toNum(r.amount), isCashReturn: isCashRet, canDelete: false
     });
   });
@@ -3149,7 +3149,7 @@ function renderClientLedger(clientId) {
           </div>
           <div class="flex items-center justify-between md:justify-end gap-4 border-t md:border-t-0 pt-2 md:pt-0">
             <div class="text-left">
-              <span class="block text-[10px] text-slate-400 font-bold">${r.isCashReturn ? 'مرتجع كاش (لا يغيّر الرصيد)' : kindLabel}</span>
+              <span class="block text-[10px] text-slate-400 font-bold">${r.isCashReturn ? (toNum(r.credit) > 0 ? 'مرتجع كاش + خصم من الدين' : 'مرتجع كاش (لا يوجد دين غير مسدد)') : kindLabel}</span>
               <span class="font-bold text-base ${r.isCashReturn ? 'text-amber-700' : amountClass} num-tabular">${r.isCashReturn ? fmtCur(r.displayAmount) : amountText}</span>
               <span class="block text-[10px] font-bold num-tabular ${toNum(r.runningBalance) > 0 ? 'text-rose-600' : (toNum(r.runningBalance) < 0 ? 'text-emerald-700' : 'text-slate-400')}">الرصيد بعد: ${toNum(r.runningBalance) > 0 ? fmtCur(r.runningBalance) : (toNum(r.runningBalance) < 0 ? 'دائن ' + fmtCur(Math.abs(r.runningBalance)) : '0')}</span>
             </div>
@@ -3225,8 +3225,9 @@ function recalculateClientAllocations(clientId) {
           allocs.push({ invoiceId: linked.id, amount: take });
         }
       } else {
-        // مرتجع قديم غير مرتبط بفاتورة: يوزّع على أقدم الفواتير المفتوحة
-        allocs = allocatePaymentToInvoices(clientId, toNum(r.amount));
+        // مرتجع قديم غير مرتبط بفاتورة: يوزّع أثره المحاسبي على أقدم الفواتير المفتوحة
+        const unlinkedReturnDebt = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
+        allocs = allocatePaymentToInvoices(clientId, unlinkedReturnDebt);
       }
       const before = JSON.stringify(r.allocations || []);
       if (before !== JSON.stringify(allocs)) {
@@ -3275,7 +3276,7 @@ function recalculateClientAllocationsLocalOnly(clientId) {
         linked.debtClosed = invOutstanding(linked) <= 0;
       }
     } else {
-      allocLocal(toNum(r.amount));
+      allocLocal(r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
     }
   });
 }
@@ -5417,7 +5418,7 @@ function computeWeeklyReconciliation() {
   const sumCreditInvoices = sumList((state.invoices || []).filter(i => !i.isDeleted && i.status === 'active' && clientIds.has(String(i.clientId))), i => toNum(i.remaining));
   const sumDirectSales = sumList((state.directSales || []).filter(s => s && !s.isDeleted && clientIds.has(String(s.clientId))), s => toNum(s.remaining));
   const sumPayments = sumList((state.payments || []).filter(p => !p.isDeleted && clientIds.has(String(p.clientId))), p => toNum(p.amount));
-  const sumNonCashReturns = sumList((state.returns || []).filter(r => !r.isDeleted && r.refundType !== 'cash' && clientIds.has(String(r.clientId))), r => toNum(r.amount));
+  const sumNonCashReturns = sumList((state.returns || []).filter(r => !r.isDeleted && clientIds.has(String(r.clientId))), r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
   const expectedTotal = roundMoney(sumOpening + sumCreditInvoices + sumDirectSales - sumPayments - sumNonCashReturns);
   const actualSumBalances = roundMoney(sumList(clients, c => getClientRawBalance(c.id)));
   const diff = roundMoney(actualSumBalances - expectedTotal);
