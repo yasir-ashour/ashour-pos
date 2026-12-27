@@ -1557,7 +1557,12 @@ async function dispatchPrintJob(inv) {
   logPrintJob(job, 'out', 'queued');
   let ok = false;
   try {
-    if (navigator.onLine && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
+    // Preserve the original laptop popup flow over LocalSync first.
+    if (window.LocalSync && window.LocalSync.isEnabled() && window.LocalSync.connected) {
+      ok = !!window.LocalSync.sendPrintJob(job);
+    }
+    // Use the cloud queue only when the direct device channel is unavailable.
+    if (!ok && navigator.onLine && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
       ok = !!(await window.FireSync.sendPrintJobToCloud(job));
     }
   } catch (_) { ok = false; }
