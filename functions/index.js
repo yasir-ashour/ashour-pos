@@ -133,6 +133,30 @@ exports.setArchivePin = functions.region(REGION).https.onCall(async (data, conte
   return { ok: true, message: 'تم تحديث رمز الأرشفة على الخادم.' };
 });
 
+function normalizeCompanyProductName(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[أآإٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[ؤئ]/g, 'ء')
+    .replace(/گ/g, 'ك')
+    .replace(/پ/g, 'ب')
+    .replace(/[\\u064b-\\u065f\\u0670]/g, '')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
+function stableCompanyProductId(companyId, index, name) {
+  const hash = value => {
+    let h = 2166136261;
+    for (const ch of String(value || '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(36);
+  };
+  return 'cp_' + hash(companyId) + '_' + Math.max(0, Number(index) || 0) + '_' + hash(normalizeCompanyProductName(String(name || '').trim()));
+}
+
 exports.saveCompanyProducts = functions.region(REGION).https.onCall(async (data, context) => {
   const uid = requireAuth(context);
   const companyId = String((data && data.companyId) || '');
@@ -152,7 +176,8 @@ exports.saveCompanyProducts = functions.region(REGION).https.onCall(async (data,
   const result = await db.runTransaction(async tx => {
     const snap = await tx.get(companyRef);
     if (!snap.exists) fail('not-found', 'الشركة غير موجودة على الخادم.');
-    const current = Array.isArray(snap.get('products')) ? snap.get('products') : [];
+    const currentRaw = Array.isArray(snap.get('products')) ? snap.get('products') : [];
+    const current = currentRaw.map((p, index) => p && typeof p === 'object' ? { ...p, id: p.id == null ? stableCompanyProductId(companyId, index, p.name) : String(p.id) } : p);
     const currentById = new Map(current.filter(p => p && p.id != null).map(p => [String(p.id), p]));
     const incomingIds = new Set();
     const incomingById = new Map();
