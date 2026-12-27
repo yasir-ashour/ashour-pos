@@ -1357,8 +1357,18 @@ window.verifyCartItem = verifyCartItem;
 
 function setPaidExact() { $('posPaidAmount').value = ''; updatePaymentSummaryPreview(); }
 function setCreditMode() { $('posPaidAmount').value = 0; updatePaymentSummaryPreview(); }
+function setPartialMode() {
+  const input = $('posPaidAmount');
+  if (!input) return;
+  input.value = '0';
+  input.placeholder = 'أدخل مبلغ الدفعة الجزئية';
+  updatePaymentSummaryPreview();
+  input.focus();
+  input.select();
+}
 window.setPaidExact = setPaidExact;
 window.setCreditMode = setCreditMode;
+window.setPartialMode = setPartialMode;
 
 function parseEnteredSyp(rawStr, fallbackSyp) {
   const trimmed = String(rawStr || '').trim();
@@ -2825,7 +2835,25 @@ function renderClientsGrid() {
       return tokens.every(t => h.includes(t));
     });
   }
-  clients.sort((a, b) => getClientRawBalance(b.id) - getClientRawBalance(a.id));
+  // رتب أصحاب الديون حسب أقدم فاتورة ما زالت غير مسددة، ثم قيمة الدين.
+  const oldestDebtTs = (clientId) => {
+    let oldest = Infinity;
+    (state.invoices || []).forEach(inv => {
+      if (!inv || inv.isDeleted || inv.status !== 'active' || String(inv.clientId) !== String(clientId)) return;
+      if (invOutstanding(inv) > 0) oldest = Math.min(oldest, Number(inv.ts) || Infinity);
+    });
+    (state.directSales || []).forEach(sale => {
+      if (!sale || sale.isDeleted || String(sale.clientId) !== String(clientId)) return;
+      if (toNum(sale.remaining) > 0) oldest = Math.min(oldest, Number(sale.ts) || Infinity);
+    });
+    return oldest;
+  };
+  clients.sort((a, b) => {
+    const aDebt = getClientRawBalance(a.id) > 0, bDebt = getClientRawBalance(b.id) > 0;
+    if (aDebt !== bDebt) return aDebt ? -1 : 1;
+    const ageDiff = oldestDebtTs(a.id) - oldestDebtTs(b.id);
+    return ageDiff || (getClientRawBalance(b.id) - getClientRawBalance(a.id));
+  });
 
   grid.innerHTML = clients.map(c => {
     const balance = getClientRawBalance(c.id);
@@ -2912,6 +2940,12 @@ async function saveClient() {
   const creditLimitRaw = Math.max(0, toNum(creditInput));
   const creditLimit = roundMoney(creditLimitRaw);
   if (!name) return warn('خطأ', 'أدخل الاسم');
+  const normalizedName = normalizeArabic(name);
+  const duplicate = (state.clients || []).find(c =>
+    c && !c.isDeleted && String(c.id) !== String(editId || '') &&
+    normalizeArabic(c.name) === normalizedName
+  );
+  if (duplicate) return warn('اسم مكرر', 'يوجد زبون مسجل بهذا الاسم بالفعل. افتح سجله لتعديله بدلاً من إنشاء سجل مكرر.', 'warning');
 
   const snapshot = (editId && _clientEditSnapshot && _clientEditSnapshot.id === String(editId)) ? _clientEditSnapshot : null;
   // لا نرسل الرصيد الافتتاحي أو الحد الائتماني إذا لم يغيّرهما المستخدم فعلياً
@@ -2930,7 +2964,7 @@ async function saveClient() {
     Object.assign(c, payload, { _localTs: Date.now(), _isDirty: true });
     logAudit('تعديل زبون', name);
   } else {
-    newClient = { id: 'c_' + Date.now(), ...payload, customPrices: {}, _localTs: Date.now(), _isDirty: true };
+    newClient = { id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), ...payload, customPrices: {}, _localTs: Date.now(), _isDirty: true };
     state.clients.push(newClient);
     logAudit('إضافة زبون', name);
   }
