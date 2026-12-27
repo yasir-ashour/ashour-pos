@@ -200,6 +200,11 @@ const FireSync = {
       const local = map.get(key);
       const localTs = this._touched(local);
       const remoteTs = this._touched(remote);
+      const specialMerge = local && typeof window.mergeSyncedRecord === 'function'
+        ? window.mergeSyncedRecord(local, remote, collectionName, remoteTs >= localTs)
+        : null;
+      const specialNeedsPush = !!(specialMerge && specialMerge.changed);
+      const specialMergeTs = Math.max(localTs, remoteTs) + 1;
 
       if (!local || typeof local !== 'object') {
         const fresh = this._normalizeProductPrices({ ...remote });
@@ -210,6 +215,13 @@ const FireSync = {
       }
 
       if (localTs > remoteTs) {
+        if (specialMerge) Object.assign(local, specialMerge.fields);
+        if (specialNeedsPush) {
+          local._isDirty = true;
+          local._localTs = specialMergeTs;
+          local.updatedAt = specialMergeTs;
+          delete local._mirroredAt;
+        }
         // التعديل المحلي أحدث: لا يجوز لحذف قديم من جهاز آخر أن يمحوه
         if (remote.isDeleted && !local.isDeleted) {
           local._isDirty = true;
@@ -222,6 +234,7 @@ const FireSync = {
       }
 
       const merged = { ...remote };
+      if (specialMerge) Object.assign(merged, specialMerge.fields);
       // لا يُعتمد حقل settled أو debtClosed من المزامنة كحقيقة نهائية؛ يُعاد حسابهما محلياً من الدفعات والمرتجعات
       if (collectionName === 'invoices') {
         merged.settled = Number(local.settled) || 0;
@@ -235,7 +248,13 @@ const FireSync = {
         delete merged.isDeleted;
         delete merged.deletedAt;
       }
-      delete merged._isDirty;
+      if (specialNeedsPush) {
+        merged._isDirty = true;
+        merged._localTs = specialMergeTs;
+        merged.updatedAt = specialMergeTs;
+      } else {
+        delete merged._isDirty;
+      }
       merged._mirroredAt = Math.max(Date.now(), this._touched(merged));
       map.set(key, this._normalizeProductPrices(merged));
     });
