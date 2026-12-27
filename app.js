@@ -2086,7 +2086,17 @@ function applyServerArchiveResult(op, result) {
     else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = op.action === 'replace' ? 'invoice_edited' : (result && result.relatedReason && op.collection === 'invoices' ? result.relatedReason : 'pin_authorized_archive'); if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
     item._localTs = now; item._isDirty = true;
   };
-  update(op.collection, op.docId, op.action);
+  if (op.action === 'archive-company-product') {
+    const company = (state.companies || []).find(x => String(x.id) === String(op.docId));
+    if (company) {
+      const ids = new Set((Array.isArray(company.archivedProductIds) ? company.archivedProductIds : []).map(String));
+      ids.add(String(op.productId));
+      company.archivedProductIds = Array.from(ids);
+      company._localTs = now; company._isDirty = true;
+    }
+  } else {
+    update(op.collection, op.docId, op.action);
+  }
   if (result && result.relatedIds) {
     (result.relatedIds.returns || []).forEach(id => update('returns', id, 'archive'));
     (result.relatedIds.payments || []).forEach(id => update('payments', id, 'archive'));
@@ -2126,7 +2136,7 @@ window.askArchivePin = askArchivePin;
 
 async function enqueuePendingArchive(op) {
   const queue = ensurePendingArchiveQueue();
-  if (!queue.some(x => x.collection === op.collection && String(x.docId) === String(op.docId) && x.action === op.action)) {
+  if (!queue.some(x => x.collection === op.collection && String(x.docId) === String(op.docId) && x.action === op.action && String(x.productId || '') === String(op.productId || ''))) {
     queue.push({ ...op, id: 'pending_archive_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), requestedAt: Date.now() });
     await saveToStorage({ touchTime: false });
   }
@@ -2136,7 +2146,7 @@ async function enqueuePendingArchive(op) {
 
 async function executePendingArchive(op, pin) {
   const call = firebase.functions('us-central1').httpsCallable('archiveRecord');
-  const response = await call({ collection: op.collection, docId: String(op.docId), action: op.action || 'archive', replacementId: op.replacementId || null, pin });
+  const response = await call({ collection: op.collection, docId: String(op.docId), action: op.action || 'archive', replacementId: op.replacementId || null, productId: op.productId || null, productIndex: op.productIndex == null ? null : op.productIndex, pin });
   const result = response && response.data ? response.data : {};
   applyServerArchiveResult(op, result);
   logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
@@ -2150,7 +2160,7 @@ async function executePendingArchive(op, pin) {
 }
 
 async function requestSecureArchive(collection, docId, options = {}) {
-  const op = { collection, docId: String(docId), action: options.action || 'archive', replacementId: options.replacementId || null, auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
+  const op = { collection, docId: String(docId), action: options.action || 'archive', replacementId: options.replacementId || null, productId: options.productId || null, productIndex: options.productIndex == null ? null : options.productIndex, auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
   if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return enqueuePendingArchive(op);
   const pin = await askArchivePin();
   if (!pin) return { cancelled: true };
@@ -2194,7 +2204,14 @@ async function ensureArchivePinConfigured() {
   try {
     const statusCall = firebase.functions('us-central1').httpsCallable('getArchivePinStatus');
     const status = await statusCall({});
-    if (status && status.data && status.data.configured) return true;
+    if (status && status.data && status.data.configured) {
+      if (!window._companyArchiveMarkerMigrationDone) {
+        const migrate = firebase.functions('us-central1').httpsCallable('migrateCompanyProductArchiveMarkers');
+        await migrate({});
+        window._companyArchiveMarkerMigrationDone = true;
+      }
+      return true;
+    }
     const r = await Swal.fire({
       title: 'تعيين رمز الحماية مطلوب',
       text: 'أزلنا الرمز الافتراضي. عيّن الآن رمزاً جديداً من أربعة أرقام لحماية الأرشفة والدفعات.',
@@ -2216,6 +2233,11 @@ async function ensureArchivePinConfigured() {
     state.pinLength = 4; state.pinChangedByUser = true;
     state.pinAttempts = 0; state.pinLockUntil = 0;
     await saveToStorage({ touchTime: false });
+    if (!window._companyArchiveMarkerMigrationDone) {
+      const migrate = firebase.functions('us-central1').httpsCallable('migrateCompanyProductArchiveMarkers');
+      await migrate({});
+      window._companyArchiveMarkerMigrationDone = true;
+    }
     resetAutoLock();
     toast('تم تعيين رمز الحماية بنجاح.');
     return true;
@@ -4348,12 +4370,15 @@ function renderCompanyProducts(compArg) {
   const grid = $('companyProductsGrid');
   if (!c || !grid) return;
   const allProds = Array.isArray(c.products) ? c.products : [];
-  const activeProductCount = allProds.filter(p => p && !p.isDeleted).length;
+  const archivedProductIds = new Set((Array.isArray(c.archivedProductIds) ? c.archivedProductIds : []).map(String));
+  const hasArchiveMarkerMigration = Array.isArray(c.archivedProductIds);
+  const isArchivedCompanyProduct = (p, idx) => p && (archivedProductIds.has(String(p.id || stableCompanyProductId(c.id, idx, p.name))) || (!hasArchiveMarkerMigration && p.isDeleted === true));
+  const activeProductCount = allProds.filter((p, idx) => p && !isArchivedCompanyProduct(p, idx)).length;
   if ($('compDetailProductsCount')) $('compDetailProductsCount').textContent = String(activeProductCount);
   const q = normalizeArabic(($('companyProductSearch')?.value || '').trim());
   const rows = allProds
     .map((p, idx) => ({ p, idx }))
-    .filter(({ p }) => p && !p.isDeleted && (!q || normalizeArabic(p.name || '').includes(q)));
+    .filter(({ p, idx }) => p && !isArchivedCompanyProduct(p, idx) && (!q || normalizeArabic(p.name || '').includes(q)));
 
   if (!rows.length) {
     grid.innerHTML = `<div class="col-span-full text-center py-10 text-slate-400 text-sm font-bold"><i class="fa-solid fa-box-open text-3xl mb-2 block opacity-40"></i>${activeProductCount ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد منتجات مسجّلة لهذه الشركة بعد — اضغط «إضافة منتج» للبدء'}</div>`;
@@ -4500,33 +4525,26 @@ async function saveCompanyProductEdit() {
 window.saveCompanyProductEdit = saveCompanyProductEdit;
 
 async function deleteCompanyProduct(idx) {
-  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c || !c.products?.[idx]) return;
-  const prodName = c.products[idx].name || 'هذا المنتج';
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId));
+  if (!c || !c.products?.[idx]) return;
+  const product = c.products[idx];
+  const productId = String(product.id || stableCompanyProductId(c.id, idx, product.name));
   const r = await Swal.fire({
-    title: 'حذف المنتج؟',
-    text: `هل أنت متأكد من حذف «${prodName}» من منتجات الشركة؟`,
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc2626',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'نعم، حذف',
-    cancelButtonText: 'إلغاء'
+    title: 'أرشفة منتج الشركة؟',
+    text: `هل تريد أرشفة «${product.name || 'هذا المنتج'}»؟ لن يُحذف من السجل.`,
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#dc2626', cancelButtonColor: '#64748b',
+    confirmButtonText: 'نعم، أرشفة', cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  const product = c.products[idx];
-  const previousProducts = JSON.parse(JSON.stringify(c.products));
-  const previousCompanyMeta = { updatedAt: c.updatedAt, _localTs: c._localTs, _isDirty: c._isDirty };
-  product.isDeleted = true; product.deletedAt = Date.now(); product.updatedAt = Date.now(); product._localTs = product.updatedAt;
-  touchItem(c);
-  const saved = await saveToStorage();
-  if (!saved) {
-    c.products = previousProducts;
-    ['updatedAt','_localTs','_isDirty'].forEach(k => { if (previousCompanyMeta[k] === undefined) delete c[k]; else c[k] = previousCompanyMeta[k]; });
-    return warn('تعذر الحفظ', 'لم يتم حذف منتج الشركة. حاول مرة أخرى.', 'error');
+  const result = await requestSecureArchive('companies', c.id, {
+    action: 'archive-company-product', productId, productIndex: idx,
+    auditType: 'أرشفة منتج شركة', auditDetails: `${c.name || c.companyName || c.id}: ${product.name || productId}`
+  });
+  if (result && result.ok) {
+    renderCompanyProducts(c); renderCompaniesGrid();
+    toast('تم اعتماد أرشفة منتج الشركة من الخادم');
   }
-  renderCompanyProducts(c);
-  renderCompaniesGrid();
-  toast('تم حذف المنتج');
 }
 window.deleteCompanyProduct = deleteCompanyProduct;
 
@@ -5339,8 +5357,10 @@ function mergeSyncedRecord(local, remote, collectionName, preferRemote) {
   const base = preferRemote ? remote : local;
   if (collectionName === 'companies') {
     const products = mergeCompanyProductArrays(local.products, remote.products, local.id || remote.id, preferRemote);
-    const changed = JSON.stringify(products) !== JSON.stringify(Array.isArray(base.products) ? base.products : []);
-    return { fields: { products }, changed };
+    const archivedProductIds = Array.from(new Set([...(Array.isArray(local.archivedProductIds) ? local.archivedProductIds : []), ...(Array.isArray(remote.archivedProductIds) ? remote.archivedProductIds : [])].map(String)));
+    const fields = { products, archivedProductIds };
+    const changed = JSON.stringify(fields) !== JSON.stringify({ products: Array.isArray(base.products) ? base.products : [], archivedProductIds: Array.isArray(base.archivedProductIds) ? base.archivedProductIds.map(String) : [] });
+    return { fields, changed };
   }
   if (collectionName === 'personDebts') {
     const byId = new Map();
