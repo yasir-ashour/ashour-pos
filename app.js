@@ -3659,7 +3659,9 @@ function renderClientLedger(clientId) {
     rows.push({
       ts: 0,
       date: 'افتتاحي',
-      details: `رصيد افتتاحي — مسدد ${fmtCur(odPaid)} — متبقي ${fmtCur(odRemaining)}`,
+      details: od < 0
+        ? `رصيد افتتاحي دائن ${fmtCur(Math.abs(od))}`
+        : `رصيد افتتاحي — مسدد ${fmtCur(odPaid)} — متبقي ${fmtCur(odRemaining)}`,
       debit: od > 0 ? od : 0,
       credit: od < 0 ? -od : 0,
       canDelete: false
