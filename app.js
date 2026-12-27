@@ -3732,6 +3732,10 @@ function allocatePaymentToInvoices(clientId, amount, markDirty = true, allocatio
   const allocs = [];
   const now = Date.now();
   const receivables = [];
+  const client = (state.clients || []).find(c => String(c.id) === String(clientId));
+  if (client && Math.max(0, roundMoney(toNum(client.openingDebt) - toNum(client.openingDebtSettled))) > 0) {
+    receivables.push({ kind: 'openingDebt', record: client, ts: 0 });
+  }
 
   (state.invoices || []).forEach(inv => {
     if (inv && !inv.isDeleted && inv.status === 'active' &&
@@ -3751,19 +3755,28 @@ function allocatePaymentToInvoices(clientId, amount, markDirty = true, allocatio
     const record = entry.record;
     const outstanding = entry.kind === 'invoice'
       ? invOutstanding(record)
-      : directSaleOutstanding(record);
+      : entry.kind === 'directSale'
+        ? directSaleOutstanding(record)
+        : Math.max(0, roundMoney(toNum(record.openingDebt) - toNum(record.openingDebtSettled)));
     const take = Math.min(left, outstanding);
     if (!(take > 0)) return;
 
-    record.settled = roundMoney(toNum(record.settled) + take);
     const sourceField = allocationSource === 'return' ? 'returnSettled' : 'paymentSettled';
-    record[sourceField] = roundMoney(toNum(record[sourceField]) + take);
-    if (entry.kind === 'invoice') {
-      record.debtClosed = invOutstanding(record) <= 0;
-      allocs.push({ invoiceId: record.id, amount: take, source: allocationSource });
+    if (entry.kind === 'openingDebt') {
+      record.openingDebtSettled = roundMoney(toNum(record.openingDebtSettled) + take);
+      record.openingDebtPaymentSettled = roundMoney(toNum(record.openingDebtPaymentSettled) + (allocationSource === 'payment' ? take : 0));
+      record.openingDebtReturnSettled = roundMoney(toNum(record.openingDebtReturnSettled) + (allocationSource === 'return' ? take : 0));
+      allocs.push({ clientId: String(clientId), openingDebt: true, amount: take, source: allocationSource });
     } else {
-      record.debtClosed = directSaleOutstanding(record) <= 0;
-      allocs.push({ directSaleId: record.id, type: 'directSale', amount: take, source: allocationSource });
+      record.settled = roundMoney(toNum(record.settled) + take);
+      record[sourceField] = roundMoney(toNum(record[sourceField]) + take);
+      if (entry.kind === 'invoice') {
+        record.debtClosed = invOutstanding(record) <= 0;
+        allocs.push({ invoiceId: record.id, amount: take, source: allocationSource });
+      } else {
+        record.debtClosed = directSaleOutstanding(record) <= 0;
+        allocs.push({ directSaleId: record.id, type: 'directSale', amount: take, source: allocationSource });
+      }
     }
     if (markDirty) {
       record._isDirty = true;
@@ -3778,6 +3791,12 @@ function recalculateClientAllocations(clientId) {
   if (!clientId || String(clientId) === 'c1') return;
   const same = (id) => String(id) === String(clientId);
   const now = Date.now();
+  const client = (state.clients || []).find(c => same(c.id));
+  if (client) {
+    client.openingDebtSettled = 0;
+    client.openingDebtPaymentSettled = 0;
+    client.openingDebtReturnSettled = 0;
+  }
   (state.invoices || []).forEach(inv => {
     if (!inv || !same(inv.clientId) || inv.isDeleted || inv.status !== 'active') return;
     if (toNum(inv.settled) !== 0 || toNum(inv.paymentSettled) !== 0 || toNum(inv.returnSettled) !== 0 || inv.debtClosed) {
@@ -3849,6 +3868,12 @@ function recalculateAllClientAllocationsLocal() {
 function recalculateClientAllocationsLocalOnly(clientId) {
   if (!clientId || String(clientId) === 'c1') return;
   const same = (id) => String(id) === String(clientId);
+  const client = (state.clients || []).find(c => same(c.id));
+  if (client) {
+    client.openingDebtSettled = 0;
+    client.openingDebtPaymentSettled = 0;
+    client.openingDebtReturnSettled = 0;
+  }
   (state.invoices || []).forEach(inv => {
     if (!inv || !same(inv.clientId) || inv.isDeleted || inv.status !== 'active') return;
     inv.settled = 0;
@@ -3896,6 +3921,16 @@ window.recalculateAllClientAllocationsLocal = recalculateAllClientAllocationsLoc
 function shiftAllocations(allocs, sign) {
   (allocs || []).forEach(a => {
     const amount = sign * toNum(a.amount);
+    if (a.openingDebt === true) {
+      const client = (state.clients || []).find(c => String(c.id) === String(a.clientId));
+      if (!client) return;
+      client.openingDebtSettled = Math.max(0, roundMoney(toNum(client.openingDebtSettled) + amount));
+      const sourceField = a.source === 'return' ? 'openingDebtReturnSettled' : 'openingDebtPaymentSettled';
+      client[sourceField] = Math.max(0, roundMoney(toNum(client[sourceField]) + amount));
+      client._isDirty = true;
+      client._localTs = Date.now();
+      return;
+    }
     if (a.directSaleId != null || a.type === 'directSale') {
       const sale = (state.directSales || []).find(s => String(s.id) === String(a.directSaleId));
       if (!sale) return;
