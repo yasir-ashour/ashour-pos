@@ -419,7 +419,7 @@ async function submitPin() {
 }
 window.submitPin = submitPin;
 
-function lockApp() { $('pinOverlay').classList.remove('hidden'); clearPin(); $('pinError').classList.add('hidden'); }
+function lockApp() { if (!state.pinHash || !state.pinChangedByUser) return; $('pinOverlay').classList.remove('hidden'); clearPin(); $('pinError').classList.add('hidden'); }
 window.lockApp = lockApp;
 
 let autoLockTimer = null, lastActivity = 0;
@@ -2070,7 +2070,7 @@ function applyServerArchiveResult(op, result) {
     const item = (state[collection] || []).find(x => String(x.id) === String(id));
     if (!item) return;
     if (action === 'cancel') { item.status = 'cancelled'; item.cancelledAt = now; }
-    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = 'pin_authorized_archive'; }
+    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = 'pin_authorized_archive'; if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
     item._localTs = now; item._isDirty = true;
   };
   update(op.collection, op.docId, op.action);
@@ -2117,7 +2117,7 @@ async function enqueuePendingArchive(op) {
 
 async function executePendingArchive(op, pin) {
   const call = firebase.functions('us-central1').httpsCallable('archiveRecord');
-  const response = await call({ collection: op.collection, docId: String(op.docId), action: op.action || 'archive', pin });
+  const response = await call({ collection: op.collection, docId: String(op.docId), action: op.action || 'archive', replacementId: op.replacementId || null, pin });
   const result = response && response.data ? response.data : {};
   applyServerArchiveResult(op, result);
   logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
@@ -2127,7 +2127,7 @@ async function executePendingArchive(op, pin) {
 }
 
 async function requestSecureArchive(collection, docId, options = {}) {
-  const op = { collection, docId: String(docId), action: options.action || 'archive', auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
+  const op = { collection, docId: String(docId), action: options.action || 'archive', replacementId: options.replacementId || null, auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
   if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return enqueuePendingArchive(op);
   const pin = await askArchivePin();
   if (!pin) return { cancelled: true };
@@ -2848,7 +2848,7 @@ async function restoreHeldInvoice(idx) {
     cart: state.cart, editingInvoiceId: state.editingInvoiceId, loadedOrderId: state.loadedOrderId,
     posPriceOverride: state.posPriceOverride, clientId: $('posClientSelect')?.value || 'c1',
     discount: $('posDiscount').value, paid: $('posPaidAmount').value,
-    heldMeta: { isDeleted: h.isDeleted, deletedAt: h.deletedAt, restoredAt: h.restoredAt, _localTs: h._localTs, _isDirty: h._isDirty, updatedAt: h.updatedAt }
+    heldMeta: { restoredAt: h.restoredAt, consumedAt: h.consumedAt, _localTs: h._localTs, _isDirty: h._isDirty, updatedAt: h.updatedAt }
   };
 
   // اختيار الزبون قبل وضع السلة المسترجعة؛ onPosClientChange يمسح customPrice
@@ -2870,10 +2870,10 @@ async function restoreHeldInvoice(idx) {
   $('posDiscount').value = state.displayCurrency === 'USD' ? sypToUsd(heldDiscountSyp) : roundMoney(heldDiscountSyp);
   $('posPaidAmount').value = state.displayCurrency === 'USD' ? sypToUsd(heldPaidSyp) : roundMoney(heldPaidSyp);
 
-  h.isDeleted = true; h.deletedAt = Date.now(); h.restoredAt = Date.now(); touchItem(h);
+  h.restoredAt = Date.now(); h.consumedAt = h.restoredAt; touchItem(h);
   const saved = await saveToStorage();
   if (!saved) {
-    ['isDeleted','deletedAt','restoredAt','_localTs','_isDirty','updatedAt'].forEach(k => {
+    ['restoredAt','consumedAt','_localTs','_isDirty','updatedAt'].forEach(k => {
       if (previous.heldMeta[k] === undefined) delete h[k]; else h[k] = previous.heldMeta[k];
     });
     state.editingInvoiceId = previous.editingInvoiceId;
