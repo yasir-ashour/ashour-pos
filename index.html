@@ -103,13 +103,13 @@ tailwind.config = {
   .tab-btn.active { background-color: rgba(255, 255, 255, 0.22); box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
 
   @media print {
-    @page { size: 80mm auto; margin: 0; }
+    @page { size: 80mm auto; margin: 0 2mm; }
     /* مساحة ورق ثابتة، ومحتوى أضيق قليلاً ليبقى داخل حدود الطابعة ومتمركزاً تلقائياً */
     :root { --rw: 76mm; }
 
     html, body {
-      width: 80mm !important;
-      max-width: 80mm !important;
+      width: 76mm !important;
+      max-width: 76mm !important;
       height: auto !important;
       min-height: 0 !important;
       margin: 0 !important;
@@ -126,8 +126,8 @@ tailwind.config = {
       box-sizing: border-box !important;
       position: static !important;
       inset: auto !important;
-      width: 80mm !important;
-      max-width: 80mm !important;
+      width: 76mm !important;
+      max-width: 76mm !important;
       height: auto !important;
       max-height: none !important;
       margin: 0 !important;
@@ -138,8 +138,8 @@ tailwind.config = {
 
     #receiptModal > div {
       position: static !important;
-      width: 80mm !important;
-      max-width: 80mm !important;
+      width: 76mm !important;
+      max-width: 76mm !important;
       margin: 0 !important;
       padding: 0 !important;
       border: 0 !important;
@@ -2415,15 +2415,15 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=156"></script>
-<script src="firebase-sync.js?v=156"></script>
-<script src="db.js?v=156"></script>
-<script src="app.js?v=156"></script>
-<script src="updates.js?v=156"></script>
-<script src="upgrade.js?v=156"></script>
-<script src="local-sync.js?v=156"></script>
-<script src="printer-settings.js?v=156"></script>
-<script src="dashboard.js?v=156"></script>
+<script src="auth-login.js?v=157"></script>
+<script src="firebase-sync.js?v=157"></script>
+<script src="db.js?v=157"></script>
+<script src="app.js?v=157"></script>
+<script src="updates.js?v=157"></script>
+<script src="upgrade.js?v=157"></script>
+<script src="local-sync.js?v=157"></script>
+<script src="printer-settings.js?v=157"></script>
+<script src="dashboard.js?v=157"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
