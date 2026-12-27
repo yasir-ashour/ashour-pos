@@ -16,7 +16,7 @@ function fail(code, message) {
 }
 
 function validPin(pin) {
-  return typeof pin === 'string' && /^\\d{4}$/.test(pin);
+  return typeof pin === 'string' && /^\d{4}$/.test(pin);
 }
 
 function makePinHash(pin, salt) {
