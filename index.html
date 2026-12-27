@@ -301,38 +301,44 @@ tailwind.config = {
       text-align: right !important;
       unicode-bidi: isolate !important;
     }
-    /* صفوف بيانات الفاتورة: شبكة ثابتة تمنع اختفاء النص عند اختلاف طول القيمة */
+    /* صفوف الفاتورة: عمودان متقابلان بتوزيع مرن يمنع تكدس القيم أو اختفاء أطرافها */
     #printableReceipt .receipt-meta-row {
-      display: grid !important;
-      grid-template-columns: minmax(0, 60%) minmax(0, 40%) !important;
+      display: flex !important;
+      flex-direction: row !important;
+      justify-content: space-between !important;
+      align-items: baseline !important;
+      gap: 2mm !important;
       direction: rtl !important;
-      align-items: center !important;
-      column-gap: 0 !important;
       width: 100% !important;
       min-width: 0 !important;
       box-sizing: border-box !important;
+      padding: 0.35mm 0 !important;
     }
     #printableReceipt .receipt-meta-row > span {
       display: block !important;
+      flex: 0 1 50% !important;
       min-width: 0 !important;
-      max-width: 100% !important;
+      max-width: 50% !important;
       white-space: normal !important;
       overflow: visible !important;
-      overflow-wrap: anywhere !important;
+      overflow-wrap: break-word !important;
       word-break: normal !important;
-      line-height: 1.35 !important;
+      line-height: 1.4 !important;
       unicode-bidi: plaintext !important;
       box-sizing: border-box !important;
     }
     #printableReceipt .receipt-meta-row.hidden { display: none !important; }
     #printableReceipt .receipt-meta-row > span:first-child {
+      flex: 1 1 50% !important;
       text-align: right !important;
       direction: rtl !important;
     }
     #printableReceipt .receipt-meta-row > span:last-child {
-      text-align: right !important;
-      direction: rtl !important;
-      padding-right: 1mm !important;
+      flex: 1 1 50% !important;
+      text-align: left !important;
+      direction: auto !important;
+      padding: 0 !important;
+      font-variant-numeric: tabular-nums !important;
     }
     #printableReceipt table {
       direction: rtl !important;
