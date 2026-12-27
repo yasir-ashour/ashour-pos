@@ -1,3 +1,9 @@
+
+exports.getArchivePinStatus = onCall({ region: REGION }, async (request) => {
+  const uid = requireUid(request);
+  const snap = await pinRef(uid).get();
+  return { configured: snap.exists && !!(snap.data() && snap.data().algorithm === 'scrypt') };
+});
 'use strict';
 
 const crypto = require('node:crypto');
