@@ -267,6 +267,114 @@ const ALLOWED_COLLECTIONS = new Set([
   'directSales', 'noInvoiceItems', 'refunds'
 ]);
 
+exports.replaceInvoice = functions.region(REGION).https.onCall(async (data, context) => {
+  const uid = requireAuth(context);
+  const oldInvoiceId = String((data && data.oldInvoiceId) || '');
+  const invoice = data && data.invoice;
+  const excessPayment = data && data.excessPayment ? data.excessPayment : null;
+  if (!oldInvoiceId || oldInvoiceId.includes('/') || oldInvoiceId.length > 180) fail('invalid-argument', 'معرّف الفاتورة الأصلية غير صالح.');
+  if (!invoice || typeof invoice !== 'object' || invoice.id == null) fail('invalid-argument', 'بيانات الفاتورة الجديدة غير صالحة.');
+  const newInvoiceId = String(invoice.id);
+  if (!newInvoiceId || newInvoiceId === oldInvoiceId || newInvoiceId.includes('/') || newInvoiceId.length > 180) {
+    fail('invalid-argument', 'معرّف الفاتورة الجديدة غير صالح.');
+  }
+  const total = Number(invoice.total), paid = Number(invoice.paid), remaining = Number(invoice.remaining);
+  if (![total, paid, remaining].every(Number.isFinite) || total < 0 || paid < 0 || remaining < 0 || paid > total + 0.01 || Math.abs(total - paid - remaining) > 0.05) {
+    fail('invalid-argument', 'قيم إجمالي الفاتورة والمدفوع والمتبقي غير متطابقة.');
+  }
+  if (!Array.isArray(invoice.items) || invoice.items.length > 500 || !invoice.clientId || invoice.status !== 'active') {
+    fail('invalid-argument', 'تفاصيل الفاتورة الجديدة غير مكتملة.');
+  }
+  if (excessPayment) {
+    if (!excessPayment.id || String(excessPayment.invoiceId) !== newInvoiceId ||
+        String(excessPayment.clientId) !== String(invoice.clientId) ||
+        !Number.isFinite(Number(excessPayment.amount)) || Number(excessPayment.amount) <= 0) {
+      fail('invalid-argument', 'دفعة فائض الفاتورة غير صالحة.');
+    }
+  }
+
+  await checkStoredPin(uid, String((data && data.pin) || ''));
+  const userRef = db.collection('users').doc(uid);
+  const oldRef = userRef.collection('invoices').doc(oldInvoiceId);
+  const newRef = userRef.collection('invoices').doc(newInvoiceId);
+  const excessRef = excessPayment ? userRef.collection('payments').doc(String(excessPayment.id)) : null;
+  const now = Date.now();
+
+  const changed = await db.runTransaction(async tx => {
+    const [oldSnap, newSnap, excessSnap] = await Promise.all([
+      tx.get(oldRef),
+      tx.get(newRef),
+      excessRef ? tx.get(excessRef) : Promise.resolve(null)
+    ]);
+    if (!oldSnap.exists || oldSnap.get('isDeleted') === true || oldSnap.get('status') !== 'active') {
+      fail('failed-precondition', 'الفاتورة الأصلية لم تعد نشطة. حدّث البيانات قبل التعديل.');
+    }
+    if (newSnap.exists) fail('already-exists', 'رقم الفاتورة الجديدة مستخدم بالفعل.');
+    if (excessSnap && excessSnap.exists) fail('already-exists', 'معرّف دفعة الفائض مستخدم بالفعل.');
+
+    const [returnsSnap, paymentsSnap] = await Promise.all([
+      tx.get(userRef.collection('returns').where('invoiceId', '==', oldInvoiceId)),
+      tx.get(userRef.collection('payments').where('invoiceId', '==', oldInvoiceId))
+    ]);
+    const related = [];
+    returnsSnap.forEach(doc => { if (!doc.get('isDeleted')) related.push({ ref: doc.ref, collection: 'returns' }); });
+    paymentsSnap.forEach(doc => {
+      if (doc.get('isDeleted')) return;
+      const method = String(doc.get('method') || '');
+      const notes = String(doc.get('notes') || '');
+      if (method.includes('فائض فاتورة') || notes.includes('فائض الفاتورة')) {
+        related.push({ ref: doc.ref, collection: 'payments' });
+      }
+    });
+    if (related.length > MAX_ARCHIVE_DOCS - 2) fail('resource-exhausted', 'عدد السجلات المرتبطة كبير جداً ولا يمكن تعديل الفاتورة بأمان.');
+
+    const updates = [];
+    const oldPatch = {
+      isDeleted: true,
+      deletedAt: now,
+      deletedReason: 'invoice_edited',
+      replacedBy: newInvoiceId,
+      updatedAt: now,
+      _localTs: now,
+      _serverTs: FieldValue.serverTimestamp()
+    };
+    tx.update(oldRef, oldPatch);
+    updates.push({ collection: 'invoices', id: oldInvoiceId, patch: { ...oldPatch, _serverTs: now } });
+
+    for (const item of related) {
+      const patch = {
+        isDeleted: true,
+        deletedAt: now,
+        deletedReason: 'invoice_edited',
+        updatedAt: now,
+        _localTs: now,
+        _serverTs: FieldValue.serverTimestamp()
+      };
+      tx.update(item.ref, patch);
+      updates.push({ collection: item.collection, id: item.ref.id, patch: { ...patch, _serverTs: now } });
+    }
+
+    const cleanInvoice = { ...invoice, id: newInvoiceId, updatedAt: now, _localTs: now, _serverTs: FieldValue.serverTimestamp() };
+    delete cleanInvoice._isDirty;
+    delete cleanInvoice._mirroredAt;
+    delete cleanInvoice._cloudFail;
+    tx.create(newRef, cleanInvoice);
+    updates.push({ collection: 'invoices', id: newInvoiceId, patch: { ...cleanInvoice, _serverTs: now } });
+
+    if (excessPayment) {
+      const cleanPayment = { ...excessPayment, id: String(excessPayment.id), updatedAt: now, _localTs: now, _serverTs: FieldValue.serverTimestamp() };
+      delete cleanPayment._isDirty;
+      delete cleanPayment._mirroredAt;
+      delete cleanPayment._cloudFail;
+      tx.create(excessRef, cleanPayment);
+      updates.push({ collection: 'payments', id: String(excessPayment.id), patch: { ...cleanPayment, _serverTs: now } });
+    }
+    return updates;
+  });
+
+  return { ok: true, changed, processedAt: now };
+});
+
 exports.archiveRecord = functions.region(REGION).https.onCall(async (data, context) => {
   const uid = requireAuth(context);
   const collection = String((data && data.collection) || '');
