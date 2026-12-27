@@ -23,7 +23,7 @@ The Functions deployment requires a Firebase project with Cloud Functions enable
 ## Important rollout order
 
 1. Deploy Functions and Firestore rules first.
-2. Confirm both callable functions are deployed in `us-central1`.
+2. Confirm all four callable functions are deployed in `us-central1`.
 3. Only then publish the updated static app on GitHub Pages.
 
 Do not publish the updated app before the backend and rules are deployed: the new archive buttons intentionally refuse to make local archive changes when the server cannot authorize them.
@@ -34,4 +34,4 @@ Open Store Settings, enter the current local PIN and a new four-digit PIN, then 
 
 ## Testing boundary
 
-JavaScript syntax checks do not replace Firebase Emulator tests or a real deployment test. Before using this on live data, test allowed and denied writes with the Firebase Emulator, then test invoice archive/cancel, client payment archive, company payment archive, returns, purchases, expenses and offline queue replay using a backup or test account.
+JavaScript syntax checks do not replace Firebase Emulator tests or a real deployment test. Before using this on live data, test allowed and denied writes with the Firebase Emulator, then test invoice archive/cancel/replacement, client payment archive, company payment archive, company product edits/archives, returns, purchases, expenses and offline queue replay using a backup or test account.
