@@ -3944,11 +3944,12 @@ function recalculateClientAllocationsLocalOnly(clientId) {
   (state.payments || [])
     .filter(p => p && !p.isDeleted && same(p.clientId))
     .sort((a, b) => (a.ts || 0) - (b.ts || 0))
-    .forEach(p => { allocatePaymentToInvoices(clientId, toNum(p.amount), false); });
+    .forEach(p => { p.allocations = allocatePaymentToInvoices(clientId, toNum(p.amount), false); });
   (state.returns || [])
     .filter(r => r && !r.isDeleted && same(r.clientId) && (r.refundType !== 'cash' || toNum(r.debtApplied) > 0))
     .sort((a, b) => (a.ts || 0) - (b.ts || 0))
     .forEach(r => {
+      let allocations = [];
       const linked = r.invoiceId
         ? (state.invoices || []).find(i => i && String(i.id) === String(r.invoiceId) && !i.isDeleted && i.status === 'active' && same(i.clientId))
         : null;
@@ -3959,10 +3960,12 @@ function recalculateClientAllocationsLocalOnly(clientId) {
           linked.settled = roundMoney(toNum(linked.settled) + take);
           linked.returnSettled = roundMoney(toNum(linked.returnSettled) + take);
           linked.debtClosed = invOutstanding(linked) <= 0;
+          allocations.push({ invoiceId: linked.id, amount: take, source: 'return' });
         }
       } else {
-        allocatePaymentToInvoices(clientId, r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount), false, 'return');
+        allocations = allocatePaymentToInvoices(clientId, r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount), false, 'return');
       }
+      r.allocations = allocations;
     });
 }
 window.recalculateAllClientAllocationsLocal = recalculateAllClientAllocationsLocal;
