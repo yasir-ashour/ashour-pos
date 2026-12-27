@@ -1134,9 +1134,9 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
             <div class="flex justify-between items-center">
               <label class="text-[11px] font-bold text-slate-600">المدفوع:</label>
               <div class="flex gap-2 w-full">
-                <button type="button" onclick="setPaidExact()" class="flex-1 bg-emerald-600 text-white hover:bg-emerald-700 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1"><i class="fa-solid fa-money-bill-wave"></i> نقدي كامل</button>
-                <button type="button" onclick="setPartialMode()" class="flex-1 bg-amber-600 text-white hover:bg-amber-700 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1"><i class="fa-solid fa-coins"></i> جزئي</button>
-                <button type="button" onclick="setCreditMode()" class="flex-1 bg-rose-600 text-white hover:bg-rose-700 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1"><i class="fa-solid fa-clock"></i> آجل (دين)</button>
+                <button type="button" id="posPayCashBtn" onclick="setPaidExact()" aria-pressed="false" class="flex-1 bg-emerald-600 text-white hover:bg-emerald-700 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1"><i class="fa-solid fa-money-bill-wave"></i> نقدي كامل</button>
+                <button type="button" id="posPayPartialBtn" onclick="setPartialMode()" aria-pressed="false" class="flex-1 bg-amber-600 text-white hover:bg-amber-700 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1"><i class="fa-solid fa-coins"></i> جزئي</button>
+                <button type="button" id="posPayCreditBtn" onclick="setCreditMode()" aria-pressed="false" class="flex-1 bg-rose-600 text-white hover:bg-rose-700 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1"><i class="fa-solid fa-clock"></i> آجل (دين)</button>
               </div>
             </div>
             <input type="number" step="any" min="0" id="posPaidAmount" oninput="updatePaymentSummaryPreview()" onkeydown="if(event.key==='Enter')checkoutPOS()" placeholder="المبلغ المدفوع" class="w-full bg-slate-50 border rounded-lg p-2 text-xs font-bold">
@@ -1144,6 +1144,12 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
               <span id="posBalanceLabel" class="text-slate-600">المتبقي (دين):</span>
               <span id="posBalanceValue" class="text-rose-600 font-bold">0 ل.س.ج</span>
             </div>
+          </div>
+          <div id="posCheckoutSummary" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center num-tabular">
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-2"><span class="block text-[10px] text-slate-500">الإجمالي</span><b id="posSummaryTotal" class="block text-xs text-slate-900 mt-0.5">0</b></div>
+            <div class="bg-amber-50 border border-amber-200 rounded-lg p-2"><span class="block text-[10px] text-amber-700">الخصم</span><b id="posSummaryDiscount" class="block text-xs text-amber-900 mt-0.5">0</b></div>
+            <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-2"><span class="block text-[10px] text-emerald-700">المدفوع</span><b id="posSummaryPaid" class="block text-xs text-emerald-900 mt-0.5">0</b></div>
+            <div class="bg-rose-50 border border-rose-200 rounded-lg p-2"><span class="block text-[10px] text-rose-700">المتبقي</span><b id="posSummaryRemaining" class="block text-xs text-rose-900 mt-0.5">0</b></div>
           </div>
           <div class="grid grid-cols-1 gap-1.5">
             <button type="button" onclick="addCartToOrdersAndPrint()" class="bg-amber-600 hover:bg-amber-700 text-white font-bold py-2 rounded-lg shadow-sm transition text-[11px]"><i class="fa-solid fa-clipboard-check"></i> طلب + طباعة</button>
@@ -2418,15 +2424,15 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=172"></script>
-<script src="firebase-sync.js?v=172"></script>
-<script src="db.js?v=172"></script>
-<script src="app.js?v=172"></script>
-<script src="updates.js?v=172"></script>
-<script src="upgrade.js?v=172"></script>
-<script src="local-sync.js?v=172"></script>
-<script src="printer-settings.js?v=172"></script>
-<script src="dashboard.js?v=172"></script>
+<script src="auth-login.js?v=173"></script>
+<script src="firebase-sync.js?v=173"></script>
+<script src="db.js?v=173"></script>
+<script src="app.js?v=173"></script>
+<script src="updates.js?v=173"></script>
+<script src="upgrade.js?v=173"></script>
+<script src="local-sync.js?v=173"></script>
+<script src="printer-settings.js?v=173"></script>
+<script src="dashboard.js?v=173"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
