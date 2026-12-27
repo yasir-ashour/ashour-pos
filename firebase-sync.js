@@ -1864,6 +1864,12 @@ const FireSync = {
       if (prev && prev.exists) epoch = (Number((prev.data() || {}).cloudEpoch) || 0) + 1;
     } catch (_) {}
 
+    const pin = typeof window.askArchivePin === 'function' ? await window.askArchivePin() : null;
+    if (!pin) throw new Error('تأكيد تصفير السحابة يتطلب رمز PIN.');
+    if (!window.firebase || !firebase.functions) throw new Error('مكتبة Firebase Functions غير متاحة.');
+    const authorizeWipe = firebase.functions('us-central1').httpsCallable('authorizeCloudWipe');
+    await authorizeWipe({ pin, epoch });
+
     const blank = {
       cloudEpoch: epoch,
       wipeLock: true,
