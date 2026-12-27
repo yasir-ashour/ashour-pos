@@ -8,16 +8,17 @@ const assert = require('node:assert/strict');
 
 const app = fs.readFileSync(path.join(__dirname, '../../app.js'), 'utf8');
 
-function section(startMarker, endMarker) {
+function section(startMarker, endMarker, includeEnd = true) {
   const start = app.indexOf(startMarker);
   const end = app.indexOf(endMarker, start);
   assert.ok(start >= 0 && end > start, 'Unable to locate production source section: ' + startMarker);
-  return app.slice(start, end + endMarker.length);
+  return app.slice(start, includeEnd ? end + endMarker.length : end);
 }
 
 const balanceSource = section(
   'function getClientRawBalance(clientId) {',
-  'function getClientDebt(clientId)'
+  'function getClientDebt(clientId)',
+  false
 );
 const allocationSource = section(
   'function invOutstanding(inv) {',
@@ -25,7 +26,8 @@ const allocationSource = section(
 );
 const shiftSource = section(
   'function shiftAllocations(allocs, sign) {',
-  'async function recordDebtPayment()'
+  'async function recordDebtPayment()',
+  false
 );
 const reconciliationSource = section(
   'function computeWeeklyReconciliation() {',
