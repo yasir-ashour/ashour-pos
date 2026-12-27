@@ -6182,17 +6182,33 @@ function printInvoiceByRemoteJob(invoiceData, onSuccess, onFail) {
     }
     _isPrinting = true;
     if (typeof showReceiptModal === 'function') showReceiptModal(invoiceData);
-    setTimeout(() => {
-      try {
-        window.print();
+    let finished = false;
+    let fallbackTimer = null;
+    const finish = (ok) => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener('afterprint', afterPrint);
+      clearTimeout(fallbackTimer);
+      _isPrinting = false;
+      if (ok) {
         setPrintJobStatus(invoiceData.id, 'in', 'dialog_closed');
         if (typeof onSuccess === 'function') onSuccess();
-      } catch (_) {
+      } else {
         setPrintJobStatus(invoiceData.id, 'in', 'failed');
         if (typeof onFail === 'function') onFail();
       }
-      _isPrinting = false;
-    }, 100);
+    };
+    const afterPrint = () => finish(true);
+    window.addEventListener('afterprint', afterPrint, { once: true });
+    setTimeout(() => {
+      try {
+        window.print();
+        // لا نعتبر استدعاء window.print نجاحاً؛ ننتظر إغلاق نافذة الطباعة فعلياً.
+        fallbackTimer = setTimeout(() => finish(false), 180000);
+      } catch (_) {
+        finish(false);
+      }
+    }, 120);
   };
   runPrint();
 }
