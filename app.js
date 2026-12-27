@@ -2103,14 +2103,15 @@ async function callServerArchive(request, pin) {
     throw new Error('تعذر الاتصال بخدمة الأمان. تأكد من تسجيل الدخول وأن خدمة Firebase Functions منشورة.');
   }
   const callable = window.firebaseFunctions.httpsCallable('archiveRecord');
-  const response = await callable({
+  const payload = {
     collection: request.collection,
-    id: request.id || undefined,
-    ids: request.ids || undefined,
     operation: request.operation || 'archive',
     reason: request.reason || 'archived',
     pin
-  });
+  };
+  if (request.id != null) payload.id = String(request.id);
+  if (Array.isArray(request.ids)) payload.ids = request.ids.map(String);
+  const response = await callable(payload);
   if (!response || !response.data || response.data.ok !== true) throw new Error('لم يؤكد الخادم الأرشفة.');
   return response.data;
 }
@@ -2145,7 +2146,9 @@ async function requestSecureArchive(request) {
 }
 
 let _processingPendingArchives = false;
+let _pendingArchivePromptAfter = 0;
 async function processPendingArchiveRequests() {
+  if (Date.now() < _pendingArchivePromptAfter) return;
   if (_processingPendingArchives || !navigator.onLine || !window.FireSync || !window.FireSync.currentUser) return;
   if (!Array.isArray(state.pendingArchiveRequests) || !state.pendingArchiveRequests.length) return;
   _processingPendingArchives = true;
@@ -2153,7 +2156,7 @@ async function processPendingArchiveRequests() {
     for (const request of [...state.pendingArchiveRequests]) {
       if (!navigator.onLine) break;
       const pin = await askForArchivePin();
-      if (!pin) break;
+      if (!pin) { _pendingArchivePromptAfter = Date.now() + 60000; break; }
       try {
         await callServerArchive(request, pin);
         state.pendingArchiveRequests = state.pendingArchiveRequests.filter(x => x.requestId !== request.requestId);
@@ -2163,6 +2166,7 @@ async function processPendingArchiveRequests() {
         const code = String(error && (error.code || error.message) || '');
         if (!navigator.onLine || /offline|unavailable|deadline-exceeded|network-request-failed/i.test(code)) break;
         await warn('تعذر اعتماد طلب الأرشفة', error && error.message ? error.message : 'رفض الخادم الطلب.', 'error');
+        _pendingArchivePromptAfter = Date.now() + 60000;
         break;
       }
     }
