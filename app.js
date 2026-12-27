@@ -1387,6 +1387,27 @@ function resetCartItemPrice(key) {
 }
 window.resetCartItemPrice = resetCartItemPrice;
 
+async function confirmRemoveCartItem(key) {
+  const item = (state.cart || []).find(i => String(i.quickId || i.productId) === String(key));
+  if (!item) return;
+  const info = getCartItemInfo(item);
+  const result = await Swal.fire({
+    icon: 'warning',
+    title: 'تأكيد حذف الصنف',
+    text: 'هل تريد حذف «' + (info && info.name ? info.name : 'هذا الصنف') + '» من سلة الفاتورة؟',
+    showCancelButton: true,
+    confirmButtonText: 'نعم، احذف الصنف',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#dc2626',
+    cancelButtonColor: '#64748b',
+    reverseButtons: true
+  });
+  if (!result.isConfirmed) return;
+  setCartItemQtyDirect(key, 0);
+  toast('تم حذف الصنف من السلة');
+}
+window.confirmRemoveCartItem = confirmRemoveCartItem;
+
 function renderCart(animateLast = false) {
   const container = $('cartItemsList'); if (!container) return;
   const { subtotal, total, discount, discountPct } = cartTotals();
@@ -1425,7 +1446,7 @@ function renderCart(animateLast = false) {
           <button onclick="updateCartQty('${esc(info.key)}', 1)" class="qty-btn w-8 h-8 bg-slate-200 hover:bg-ashour hover:text-white rounded-lg text-lg leading-none font-bold">+</button>
         </div>
         <div class="text-left font-bold text-xs text-ashour min-w-[80px] cart-line-total">${fmtCur(calcLineTotal(info.unitPrice, item.qty))}</div>
-        <button type="button" class="cart-remove-btn" onclick="setCartItemQtyDirect(\'${esc(info.key)}\', 0)" aria-label="حذف ${esc(info.name)} من الفاتورة" title="حذف الصنف"><i class="fa-solid fa-trash-can"></i></button>
+        <button type="button" class="cart-remove-btn" onclick="confirmRemoveCartItem('${esc(info.key)}')"" aria-label="حذف ${esc(info.name)} من الفاتورة" title="حذف الصنف"><i class="fa-solid fa-trash-can"></i></button>
       </div>`;
     }).join('');
   }
@@ -5284,7 +5305,7 @@ function showReceiptModal(inv) {
 }
 window.showReceiptModal = showReceiptModal;
 
-function applyPrinterWidth(w) { const r = $('printableReceipt'); if (!r) return; r.style.maxWidth = Number(w) === 58 ? '54mm' : '76mm'; r.style.fontSize = Number(w) === 58 ? '10px' : '11px'; }
+function applyPrinterWidth(w) { const r = $('printableReceipt'); if (!r) return; const width = Number(w) === 58 ? '54mm' : '76mm'; r.style.setProperty('--rw', width); r.style.width = width; r.style.maxWidth = width; r.style.fontSize = Number(w) === 58 ? '10px' : '11px'; r.setAttribute('dir', 'rtl'); }
 async function savePrinterWidth() { state.printerWidth = Number($('setPrinterWidth').value) || 80; applyPrinterWidth(state.printerWidth); if (window.AshourPrinter && typeof window.AshourPrinter.apply === 'function') window.AshourPrinter.apply(); await saveToStorage(); toast('تم حفظ عرض الورق'); }
 window.savePrinterWidth = savePrinterWidth;
 
