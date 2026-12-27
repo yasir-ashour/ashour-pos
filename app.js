@@ -3179,7 +3179,13 @@ function buildClientGridStats() {
   const invoiceSums = new Map(), directSums = new Map(), paymentSums = new Map(), returnSums = new Map();
   const openCounts = new Map(), oldestDebt = new Map(), lastInvoiceTs = new Map(), lastPaymentTs = new Map();
   const add = (map, id, value) => { const key = String(id); map.set(key, roundMoney((map.get(key) || 0) + toNum(value))); };
-  const setMin = (map, id, value) => { const key = String(id), v = Number(value) || Infinity; map.set(key, Math.min(map.get(key) || Infinity, v)); };
+  const setMin = (map, id, value) => {
+    const key = String(id);
+    const parsed = Number(value);
+    const v = Number.isFinite(parsed) ? parsed : Infinity;
+    const current = map.has(key) ? map.get(key) : Infinity;
+    map.set(key, Math.min(current, v));
+  };
   const setMax = (map, id, value) => { const key = String(id), v = Number(value) || 0; map.set(key, Math.max(map.get(key) || 0, v)); };
 
   (state.clients || []).forEach(client => {
