@@ -179,7 +179,7 @@ let tempPurchaseItems = [];
 
 function defaultState() {
   return {
-    pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0, pinChangedByUser: false, pendingArchiveOps: [],
+    pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0, pinChangedByUser: false, pendingArchiveOps: [], pendingInvoiceEditRestores: [],
     settings: { role: 'admin' },
     storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
     displayCurrency: 'SYP', exchangeRate: 15000, printerWidth: 80, darkMode: false,
@@ -1897,8 +1897,17 @@ async function _checkoutPOSInner(shouldPrint = true) {
           serverOriginalRestored = true;
         } catch (restoreError) {
           console.error('restoreFailedInvoiceEdit', restoreError);
-          warn('تنبيه مهم', 'تعذر استعادة الفاتورة الأصلية تلقائياً بعد فشل الحفظ. بقيت مؤرشفة على الخادم، راجع الأرشيف قبل إعادة المحاولة.', 'warning');
+          const code = String(restoreError && restoreError.code || '');
+          if (/unavailable|deadline-exceeded|network-request-failed/.test(code) || !navigator.onLine) {
+            queuePendingInvoiceEditRestore(oldInv.id, inv.id);
+            warn('تم تعليق الاستعادة', 'حُفظ طلب استعادة الفاتورة الأصلية محلياً، وسيُعاد تنفيذه عند عودة الاتصال.');
+          } else {
+            warn('تنبيه مهم', 'تعذر استعادة الفاتورة الأصلية تلقائياً بعد فشل الحفظ. بقيت مؤرشفة على الخادم، راجع الأرشيف قبل إعادة المحاولة.', 'warning');
+          }
         }
+      } else if (archivedOld) {
+        queuePendingInvoiceEditRestore(oldInv.id, inv.id);
+        warn('تم تعليق الاستعادة', 'حُفظ طلب استعادة الفاتورة الأصلية محلياً، وسيُعاد تنفيذه عند عودة الاتصال.');
       }
       if (serverOriginalRestored) {
         const restoreLinked = (arr) => (arr || []).forEach(item => {
@@ -2265,6 +2274,60 @@ async function ensureArchivePinConfigured() {
 }
 window.ensureArchivePinConfigured = ensureArchivePinConfigured;
 
+function queuePendingInvoiceEditRestore(invoiceId, replacementId) {
+  if (!Array.isArray(state.pendingInvoiceEditRestores)) state.pendingInvoiceEditRestores = [];
+  const id = String(invoiceId), replacement = String(replacementId);
+  if (!state.pendingInvoiceEditRestores.some(x => String(x.invoiceId) === id && String(x.replacementId) === replacement)) {
+    state.pendingInvoiceEditRestores.push({ invoiceId: id, replacementId: replacement, requestedAt: Date.now() });
+  }
+  if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state).catch(() => {});
+}
+
+let _flushingInvoiceEditRestores = false;
+async function flushPendingInvoiceEditRestores() {
+  if (_flushingInvoiceEditRestores || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
+  if (!Array.isArray(state.pendingInvoiceEditRestores) || !state.pendingInvoiceEditRestores.length) return;
+  _flushingInvoiceEditRestores = true;
+  try {
+    const restore = firebase.functions('us-central1').httpsCallable('restoreFailedInvoiceEdit');
+    while (state.pendingInvoiceEditRestores.length && navigator.onLine) {
+      const op = state.pendingInvoiceEditRestores[0];
+      try {
+        await restore({ invoiceId: String(op.invoiceId), replacementId: String(op.replacementId) });
+        const invoice = (state.invoices || []).find(x => String(x.id) === String(op.invoiceId));
+        if (invoice) {
+          delete invoice.isDeleted; delete invoice.deletedAt; delete invoice.deletedReason; delete invoice.replacedBy;
+          invoice._localTs = Date.now(); invoice._isDirty = true;
+        }
+        ['returns', 'payments'].forEach(collection => {
+          (state[collection] || []).forEach(item => {
+            if (!item || String(item.invoiceId) !== String(op.invoiceId) || item.deletedReason !== 'invoice_edited') return;
+            delete item.isDeleted; delete item.deletedAt; delete item.deletedReason;
+            item._localTs = Date.now(); item._isDirty = true;
+          });
+        });
+        recalculateClientAllocations(invoice && invoice.clientId);
+        state.pendingInvoiceEditRestores.shift();
+        await saveToStorage({ touchTime: false });
+        if (typeof renderAll === 'function') renderAll();
+      } catch (e) {
+        const code = String(e && e.code || '');
+        if (code === 'functions/failed-precondition' && /الفاتورة البديلة موجودة/.test(String(e.message || ''))) {
+          // البديل وصل إلى الخادم بالفعل؛ نبقي الأصل مؤرشفاً ونزيل طلب الاستعادة.
+          state.pendingInvoiceEditRestores.shift();
+          await saveToStorage({ touchTime: false });
+          continue;
+        }
+        console.error('flushPendingInvoiceEditRestores', e);
+        break;
+      }
+    }
+  } finally {
+    _flushingInvoiceEditRestores = false;
+  }
+}
+window.flushPendingInvoiceEditRestores = flushPendingInvoiceEditRestores;
+
 let _flushingArchiveQueue = false;
 async function flushPendingArchives() {
   if (_flushingArchiveQueue || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
@@ -2292,11 +2355,12 @@ async function flushPendingArchives() {
   }
 }
 window.flushPendingArchives = flushPendingArchives;
-window.addEventListener('online', () => setTimeout(async () => { await ensureArchivePinConfigured(); await flushPendingArchives(); }, 800));
+window.addEventListener('online', () => setTimeout(async () => { await ensureArchivePinConfigured(); await flushPendingInvoiceEditRestores(); await flushPendingArchives(); }, 800));
 if (window.firebaseAuth && typeof window.firebaseAuth.onAuthStateChanged === 'function') {
   window.firebaseAuth.onAuthStateChanged(user => {
     if (user) setTimeout(async () => {
       await ensureArchivePinConfigured();
+      await flushPendingInvoiceEditRestores();
       await flushPendingArchives();
     }, 1200);
   });
@@ -2304,6 +2368,7 @@ if (window.firebaseAuth && typeof window.firebaseAuth.onAuthStateChanged === 'fu
 setTimeout(async () => {
   if (window.firebaseAuth && window.firebaseAuth.currentUser) {
     await ensureArchivePinConfigured();
+    await flushPendingInvoiceEditRestores();
     await flushPendingArchives();
   }
 }, 2500);
