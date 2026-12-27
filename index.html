@@ -579,6 +579,13 @@ tailwind.config = {
     transform: none;
   }
 }
+/* Manual product-card drag and drop */
+#posProductsGrid > [data-pos-product-id]{position:relative;touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:grab}
+#posProductsGrid .pos-card-grip{position:absolute;top:.38rem;left:.42rem;width:1.35rem;height:1.35rem;display:flex;align-items:center;justify-content:center;border-radius:.4rem;color:#94a3b8;background:#f1f5f9;font-size:.72rem;opacity:.85;pointer-events:none}
+#posProductsGrid .pos-card-dragging{z-index:20;opacity:.9;transform:scale(1.035) rotate(-1deg);border:2px solid #0f766e!important;box-shadow:0 16px 34px rgba(15,118,110,.24)!important;cursor:grabbing}
+#posProductsGrid.pos-grid-drag-active{outline:2px dashed rgba(15,118,110,.18);outline-offset:4px}
+#posProductsGrid.pos-grid-drag-active > [data-pos-product-id]{transition:transform .12s ease,box-shadow .12s ease}
+@media(prefers-reduced-motion:reduce){#posProductsGrid.pos-grid-drag-active > [data-pos-product-id]{transition:none}}
 /* ---------- End cashier UI polish ---------- */
 
 /* ---------- Cashier phase 2: cart and payment clarity ---------- */
