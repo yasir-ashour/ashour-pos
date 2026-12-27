@@ -4265,7 +4265,7 @@ function printClientStatementPDF() {
 
     <h3>الفواتير (${invs.length})</h3>
     <table><thead><tr><th>التاريخ</th><th>رقم الفاتورة</th><th>الإجمالي</th><th>المدفوع</th><th>المرتجعات/التسويات</th><th>المتبقي</th></tr></thead><tbody>
-      ${invs.map(i => `<tr><td>${esc(i.date)}</td><td>${esc(i.id)}</td><td>${fmtCur(i.total)}</td><td>${fmtCur(invoicePaidTotal(i))}</td><td>${fmtCur(i.returnSettled)}</td><td style="font-weight:700;color:${invOutstanding(i)>0?'#be123c':'#047857'}">${fmtCur(invOutstanding(i))}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد فواتير</td></tr>'}
+      ${invs.map(i => `<tr><td>${esc(i.date)}</td><td>${esc(i.id)}</td><td>${fmtCur(i.total)}</td><td>${fmtCur(invoicePaidTotal(i))}</td><td>${fmtCur(i.returnSettled)}</td><td style="font-weight:700;color:${invOutstanding(i)>0?'#be123c':'#047857'}">${fmtCur(invOutstanding(i))}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#64748b">لا توجد فواتير</td></tr>'}
     </tbody></table>
 
     ${dSales.length ? `<h3>المبيعات المباشرة (${dSales.length})</h3>
