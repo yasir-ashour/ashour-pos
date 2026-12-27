@@ -104,11 +104,12 @@ tailwind.config = {
 
   @media print {
     @page { size: 80mm auto; margin: 0; }
-    /* --rw: عرض الطباعة (صغّره إن انقصّ الطرف الأيمن، كبّره إن بقي فراغ) | --ox: إزاحة الفاتورة نحو اليمين */
-    :root { --rw: 76mm; --ox: 0mm; }
+    /* مساحة ورق ثابتة، ومحتوى أضيق قليلاً ليبقى داخل حدود الطابعة ومتمركزاً تلقائياً */
+    :root { --rw: 70mm; }
 
     html, body {
-      width: 100% !important;
+      width: 80mm !important;
+      max-width: 80mm !important;
       height: auto !important;
       min-height: 0 !important;
       margin: 0 !important;
@@ -122,9 +123,11 @@ tailwind.config = {
 
     #receiptModal {
       display: block !important;
+      box-sizing: border-box !important;
       position: static !important;
       inset: auto !important;
-      width: 100% !important;
+      width: 80mm !important;
+      max-width: 80mm !important;
       height: auto !important;
       max-height: none !important;
       margin: 0 !important;
@@ -135,8 +138,8 @@ tailwind.config = {
 
     #receiptModal > div {
       position: static !important;
-      width: 100% !important;
-      max-width: 100% !important;
+      width: 80mm !important;
+      max-width: 80mm !important;
       margin: 0 !important;
       padding: 0 !important;
       border: 0 !important;
@@ -178,9 +181,10 @@ tailwind.config = {
       display: block !important;
       position: static !important;
       box-sizing: border-box !important;
-      width: 74mm !important;
-      max-width: 74mm !important;
-      margin: 0 auto !important;
+      width: 70mm !important;
+      max-width: 70mm !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
       padding: 2mm 3mm !important;
       border: 0 !important;
       border-radius: 0 !important;
@@ -224,9 +228,15 @@ tailwind.config = {
     #printableReceipt {
       display: block !important;
       position: static !important;
-      width: var(--rw) !important;
-      max-width: var(--rw) !important;
-      margin: 0 auto !important;
+      width: var(--rw, 70mm) !important;
+      max-width: calc(80mm - 10mm) !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+      position: relative !important;
+      left: auto !important;
+      right: auto !important;
+      transform: none !important;
+      direction: rtl !important;
       padding: 0 0.5mm !important;
       box-sizing: border-box !important;
       border: none !important;
