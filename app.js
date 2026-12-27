@@ -2187,6 +2187,7 @@ window.processPendingArchiveRequests = processPendingArchiveRequests;
 
 async function saveCompanyProductsToServer(company, archiveProductIds = []) {
   if (!company || company.id == null) return { error: true };
+  company.products = mergeCompanyProductArrays(company.products || [], company.products || [], company.id, true);
   if (!Array.isArray(state.pendingCompanyProductUpdates)) state.pendingCompanyProductUpdates = [];
   const prior = state.pendingCompanyProductUpdates.find(x => String(x.companyId) === String(company.id));
   const archiveIds = [...new Set([...(prior && prior.archiveProductIds || []), ...(archiveProductIds || []).map(String)])];
@@ -4613,6 +4614,7 @@ window.saveCompanyProductEdit = saveCompanyProductEdit;
 async function deleteCompanyProduct(idx) {
   const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId));
   if (!c || !c.products?.[idx]) return;
+  c.products = mergeCompanyProductArrays(c.products, c.products, c.id, true);
   const prodName = c.products[idx].name || 'هذا المنتج';
   const r = await Swal.fire({
     title: 'أرشفة منتج الشركة؟',
