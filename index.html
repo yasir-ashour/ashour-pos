@@ -228,8 +228,8 @@ tailwind.config = {
     #printableReceipt {
       display: block !important;
       position: static !important;
-      width: var(--rw, 76mm) !important;
-      max-width: 76mm !important;
+      width: var(--rw, 78mm) !important;
+      max-width: 78mm !important;
       margin-left: auto !important;
       margin-right: auto !important;
       position: relative !important;
@@ -339,6 +339,81 @@ tailwind.config = {
       direction: auto !important;
       padding: 0 !important;
       font-variant-numeric: tabular-nums !important;
+    }
+    /* تصميم حراري فقط: بيانات الفاتورة في عمودين متقابلين دون صناديق سوداء */
+    #printableReceipt .receipt-details-grid {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      direction: rtl !important;
+      column-gap: 3mm !important;
+      row-gap: 1.2mm !important;
+      width: 100% !important;
+      box-sizing: border-box !important;
+      padding: 1mm 0 !important;
+      border-top: 1px dashed #555 !important;
+      border-bottom: 1px dashed #555 !important;
+    }
+    #printableReceipt .receipt-details-grid .receipt-meta-row {
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: flex-start !important;
+      align-items: stretch !important;
+      gap: .3mm !important;
+      min-width: 0 !important;
+      max-width: none !important;
+      padding: .4mm 0 !important;
+      border: 0 !important;
+    }
+    #printableReceipt .receipt-details-grid .receipt-meta-row > span {
+      display: block !important;
+      flex: 0 1 auto !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      text-align: right !important;
+      white-space: normal !important;
+      overflow-wrap: anywhere !important;
+      line-height: 1.25 !important;
+    }
+    #printableReceipt .receipt-details-grid .receipt-meta-row > span:first-child {
+      font-size: 10px !important;
+      font-weight: 700 !important;
+    }
+    #printableReceipt .receipt-details-grid .receipt-meta-row > span:last-child {
+      font-size: 12px !important;
+      font-weight: 900 !important;
+      direction: auto !important;
+      unicode-bidi: plaintext !important;
+    }
+    /* إبراز مجموع الفاتورة والدين الكامل بنفس النمط، بخطوط فاصلة فقط لا بإطارات مربعة */
+    #printableReceipt .receipt-total-highlight {
+      display: flex !important;
+      flex-direction: row !important;
+      justify-content: space-between !important;
+      align-items: baseline !important;
+      gap: 2mm !important;
+      width: 100% !important;
+      box-sizing: border-box !important;
+      border-top: 1px dashed #555 !important;
+      border-bottom: 1px dashed #555 !important;
+      padding: 1.2mm 0 !important;
+      margin: 1mm 0 !important;
+      font-size: 14px !important;
+      font-weight: 900 !important;
+    }
+    #printableReceipt .receipt-total-highlight > span:first-child {
+      flex: 1 1 auto !important;
+      max-width: 68% !important;
+      text-align: right !important;
+    }
+    #printableReceipt .receipt-total-highlight > span:last-child {
+      flex: 0 1 auto !important;
+      max-width: 48% !important;
+      text-align: left !important;
+      direction: auto !important;
+      white-space: normal !important;
+      overflow-wrap: anywhere !important;
+      font-size: 15px !important;
+      font-weight: 900 !important;
     }
     #printableReceipt table {
       direction: rtl !important;
@@ -1973,10 +2048,12 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       <div class="text-center text-[11px] font-bold border-t border-b border-black py-0.5 my-1">مبيعات</div>
       
       <div class="space-y-0.5 text-[11px] font-bold mb-1">
-        <div class="receipt-meta-row"><span>رقم الفاتورة:</span><span id="recNum"></span></div>
-        <div class="receipt-meta-row"><span>طريقة الدفع:</span><span id="recPaymentType"></span></div>
-        <div class="receipt-meta-row"><span>التاريخ:</span><span id="recDate"></span></div>
-        <div class="receipt-meta-row"><span>الزبون:</span><span id="recClient"></span></div>
+        <div class="receipt-details-grid">
+          <div class="receipt-meta-row"><span>رقم الفاتورة:</span><span id="recNum"></span></div>
+          <div class="receipt-meta-row"><span>طريقة الدفع:</span><span id="recPaymentType"></span></div>
+          <div class="receipt-meta-row"><span>التاريخ:</span><span id="recDate"></span></div>
+          <div class="receipt-meta-row"><span>الزبون:</span><span id="recClient"></span></div>
+        </div>
       </div>
       
       <div class="border-b border-black border-dashed my-1"></div>
@@ -1990,12 +2067,12 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       
       <div class="space-y-0.5 text-[11px] font-bold">
         <div class="receipt-meta-row"><span>الدين السابق:</span><span id="recPrevBalance">0</span></div>
-        <div class="receipt-meta-row"><span>مجموع الفاتورة:</span><span id="recSubtotal">0</span></div>
+        <div class="receipt-meta-row receipt-total-highlight"><span>مجموع الفاتورة:</span><span id="recSubtotal">0</span></div>
         <div id="recDiscountRow" class="receipt-meta-row hidden"><span>الخصم:</span><span id="recDiscount">0</span></div>
         <div class="receipt-meta-row"><span>الصافي:</span><span id="recTotal">0</span></div>
         <div class="receipt-meta-row"><span>المدفوع:</span><span id="recPaid">0</span></div>
         <div class="receipt-meta-row"><span>الباقي:</span><span id="recRemaining">0</span></div>
-        <div class="receipt-meta-row"><span>المبلغ المتبقي الكامل:</span><span id="recCurrentBalance">0</span></div>
+        <div class="receipt-meta-row receipt-total-highlight"><span>المبلغ المتبقي الكامل:</span><span id="recCurrentBalance">0</span></div>
       </div>
       
       <div class="border-b border-black border-dashed my-1.5"></div>
@@ -2243,15 +2320,15 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=150"></script>
-<script src="firebase-sync.js?v=150"></script>
-<script src="db.js?v=150"></script>
-<script src="app.js?v=150"></script>
-<script src="updates.js?v=150"></script>
-<script src="upgrade.js?v=150"></script>
-<script src="local-sync.js?v=150"></script>
-<script src="printer-settings.js?v=150"></script>
-<script src="dashboard.js?v=150"></script>
+<script src="auth-login.js?v=151"></script>
+<script src="firebase-sync.js?v=151"></script>
+<script src="db.js?v=151"></script>
+<script src="app.js?v=151"></script>
+<script src="updates.js?v=151"></script>
+<script src="upgrade.js?v=151"></script>
+<script src="local-sync.js?v=151"></script>
+<script src="printer-settings.js?v=151"></script>
+<script src="dashboard.js?v=151"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
