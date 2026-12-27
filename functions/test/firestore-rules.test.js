@@ -12,7 +12,9 @@ const {
   doc,
   setDoc,
   updateDoc,
-  deleteDoc
+  deleteDoc,
+  deleteField,
+  writeBatch
 } = require('firebase/firestore');
 
 (async () => {
@@ -30,7 +32,8 @@ const {
       id: 'inv-1', status: 'active', total: 100, paid: 0, remaining: 100
     }));
     await assertSucceeds(updateDoc(invoice, { paid: 20, remaining: 80 }));
-    await assertFails(updateDoc(invoice, { isDeleted: true }));
+    await assertSucceeds(updateDoc(invoice, { isDeleted: true, deletedAt: Date.now(), deletedReason: 'pin_authorized_archive' }));
+    await assertFails(updateDoc(invoice, { isDeleted: false, deletedAt: deleteField(), deletedReason: deleteField() }));
     await assertFails(updateDoc(invoice, { status: 'cancelled' }));
     await assertFails(deleteDoc(invoice));
 
@@ -44,19 +47,92 @@ const {
     await assertFails(updateDoc(cancelledInvoice, { status: 'active' }));
     await assertSucceeds(updateDoc(cancelledInvoice, { notes: 'ملاحظة مسموحة دون تغيير حالة الإلغاء' }));
 
-    // An archived record can only be restored by the trusted server function.
+    // Ordinary archives remain irreversible from the browser.
     const archivedInvoice = doc(db, 'users/owner-1/invoices/inv-archived');
     await env.withSecurityRulesDisabled(async (adminContext) => {
       await setDoc(doc(adminContext.firestore(), 'users/owner-1/invoices/inv-archived'), {
-        id: 'inv-archived', status: 'active', total: 50, paid: 0, remaining: 50, isDeleted: true
+        id: 'inv-archived', status: 'active', total: 50, paid: 0, remaining: 50,
+        isDeleted: true, deletedAt: Date.now(), deletedReason: 'pin_authorized_archive'
       });
     });
-    await assertFails(updateDoc(archivedInvoice, { isDeleted: false }));
+    await assertFails(updateDoc(archivedInvoice, { isDeleted: false, deletedAt: deleteField(), deletedReason: deleteField() }));
     await assertSucceeds(updateDoc(archivedInvoice, { notes: 'ملاحظة دون إلغاء علامة الأرشفة' }));
+
+    const failedEdit = doc(db, 'users/owner-1/invoices/inv-failed-edit');
+    await env.withSecurityRulesDisabled(async (adminContext) => {
+      await setDoc(doc(adminContext.firestore(), 'users/owner-1/invoices/inv-failed-edit'), {
+        id: 'inv-failed-edit', status: 'active', total: 50, paid: 0, remaining: 50,
+        isDeleted: true, deletedAt: Date.now(), deletedReason: 'invoice_edited', replacedBy: 'replacement-missing'
+      });
+    });
+    await assertSucceeds(updateDoc(failedEdit, {
+      isDeleted: false, deletedAt: deleteField(), deletedReason: deleteField(), replacedBy: deleteField(),
+      restoredAt: Date.now(), updatedAt: Date.now(), _localTs: Date.now()
+    }));
+
+    const replacementExists = doc(db, 'users/owner-1/invoices/inv-replacement-exists');
+    const blockedRestore = doc(db, 'users/owner-1/invoices/inv-blocked-restore');
+    await env.withSecurityRulesDisabled(async (adminContext) => {
+      const adb = adminContext.firestore();
+      await setDoc(replacementExists, { id: 'inv-replacement-exists', status: 'active' });
+      await setDoc(blockedRestore, {
+        id: 'inv-blocked-restore', status: 'active', isDeleted: true,
+        deletedReason: 'invoice_edited', replacedBy: 'inv-replacement-exists'
+      });
+    });
+    await assertFails(updateDoc(blockedRestore, {
+      isDeleted: false, deletedAt: deleteField(), deletedReason: deleteField(), replacedBy: deleteField(),
+      restoredAt: Date.now(), updatedAt: Date.now(), _localTs: Date.now()
+    }));
 
     const payment = doc(db, 'users/owner-1/payments/pay-1');
     await assertSucceeds(setDoc(payment, { id: 'pay-1', amount: 20 }));
-    await assertFails(updateDoc(payment, { isDeleted: true }));
+    await assertSucceeds(setDoc(doc(db, 'users/owner-1/payments/pay-linked'), {
+      id: 'pay-linked', amount: 10, invoiceId: 'inv-1'
+    }));
+    await assertFails(setDoc(doc(db, 'users/owner-1/payments/pay-archived-parent'), {
+      id: 'pay-archived-parent', amount: 10, invoiceId: 'inv-archived'
+    }));
+    await assertSucceeds(updateDoc(payment, {
+      isDeleted: true, deletedAt: Date.now(), deletedReason: 'pin_authorized_archive'
+    }));
+    await assertFails(updateDoc(payment, { isDeleted: false, deletedAt: deleteField(), deletedReason: deleteField() }));
+
+    const linkedReturn = doc(db, 'users/owner-1/returns/ret-linked');
+    await assertSucceeds(setDoc(linkedReturn, { id: 'ret-linked', amount: 5, invoiceId: 'inv-1' }));
+    await assertFails(setDoc(doc(db, 'users/owner-1/returns/ret-archived-parent'), {
+      id: 'ret-archived-parent', amount: 5, invoiceId: 'inv-archived'
+    }));
+
+    const restoreInvoice = doc(db, 'users/owner-1/invoices/inv-restore-with-links');
+    const restorePayment = doc(db, 'users/owner-1/payments/pay-restore-with-links');
+    const restoreReturn = doc(db, 'users/owner-1/returns/ret-restore-with-links');
+    await env.withSecurityRulesDisabled(async (adminContext) => {
+      const adb = adminContext.firestore();
+      await setDoc(doc(adb, 'users/owner-1/invoices/inv-restore-with-links'), {
+        id: 'inv-restore-with-links', status: 'active', isDeleted: true, deletedAt: Date.now(),
+        deletedReason: 'invoice_edited', replacedBy: 'replacement-not-created'
+      });
+      await setDoc(doc(adb, 'users/owner-1/payments/pay-restore-with-links'), {
+        id: 'pay-restore-with-links', amount: 15, invoiceId: 'inv-restore-with-links',
+        isDeleted: true, deletedAt: Date.now(), deletedReason: 'invoice_edited'
+      });
+      await setDoc(doc(adb, 'users/owner-1/returns/ret-restore-with-links'), {
+        id: 'ret-restore-with-links', amount: 5, invoiceId: 'inv-restore-with-links',
+        isDeleted: true, deletedAt: Date.now(), deletedReason: 'invoice_edited'
+      });
+    });
+    await assertFails(updateDoc(restorePayment, { isDeleted: false, deletedAt: deleteField(), deletedReason: deleteField() }));
+    const restoreBatch = writeBatch(db);
+    restoreBatch.update(restoreInvoice, {
+      isDeleted: false, deletedAt: deleteField(), deletedReason: deleteField(), replacedBy: deleteField(),
+      restoredAt: Date.now(), updatedAt: Date.now(), _localTs: Date.now()
+    });
+    [restorePayment, restoreReturn].forEach(ref => restoreBatch.update(ref, {
+      isDeleted: false, deletedAt: deleteField(), deletedReason: deleteField(),
+      restoredAt: Date.now(), updatedAt: Date.now(), _localTs: Date.now()
+    }));
+    await assertSucceeds(restoreBatch.commit());
 
     const product = doc(db, 'users/owner-1/products/product-1');
     await assertSucceeds(setDoc(product, { id: 'product-1', name: 'Product' }));
@@ -78,7 +154,8 @@ const {
       id: 'company-1', name: 'Company', products: [{ id: 'p-1', name: 'Item' }],
       archivedProductIds: []
     }));
-    await assertFails(updateDoc(company, { archivedProductIds: ['p-1'] }));
+    await assertSucceeds(updateDoc(company, { archivedProductIds: ['p-1'] }));
+    await assertFails(updateDoc(company, { archivedProductIds: [] }));
     await assertFails(updateDoc(company, { products: [] }));
     await assertSucceeds(updateDoc(company, { products: [{ id: 'p-1', name: 'Renamed' }] }));
 
