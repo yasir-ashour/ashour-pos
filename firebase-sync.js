@@ -1844,6 +1844,20 @@ const FireSync = {
   async wipeAllCloud() {
     if (!this.currentUser || !window.firebaseDB) return { skipped: true };
     if (!navigator.onLine) throw new Error('لا يوجد اتصال. التصفير السحابي يحتاج إنترنت حتى تُمسح البيانات من كل الأجهزة.');
+
+    // تحقق PIN على الخادم قبل إيقاف المزامنة أو مسح أي طابور محلي.
+    const pin = typeof window.askArchivePin === 'function' ? await window.askArchivePin() : null;
+    if (!pin) throw new Error('تم إلغاء التصفير؛ لم تتغير البيانات.');
+    if (!window.firebase || !firebase.functions) throw new Error('مكتبة Firebase Functions غير متاحة.');
+    const uid = this.currentUser.uid;
+    let epoch = 1;
+    try {
+      const prev = await this._settingsRef(uid).get();
+      if (prev && prev.exists) epoch = (Number((prev.data() || {}).cloudEpoch) || 0) + 1;
+    } catch (_) {}
+    const authorizeWipe = firebase.functions('us-central1').httpsCallable('authorizeCloudWipe');
+    await authorizeWipe({ pin, epoch });
+
     this._wiping = true;
     this._pendingSave = null;
     clearTimeout(this._retryTimer);
@@ -1857,18 +1871,6 @@ const FireSync = {
     try { localStorage.removeItem('ashour_bundle_loaded_' + uid); } catch (_) {}
     this._cloudDocMap.clear();
     if (window.AshourDB && typeof AshourDB.clearSyncQueue === 'function') await AshourDB.clearSyncQueue();
-
-    let epoch = 1;
-    try {
-      const prev = await this._settingsRef(uid).get();
-      if (prev && prev.exists) epoch = (Number((prev.data() || {}).cloudEpoch) || 0) + 1;
-    } catch (_) {}
-
-    const pin = typeof window.askArchivePin === 'function' ? await window.askArchivePin() : null;
-    if (!pin) throw new Error('تأكيد تصفير السحابة يتطلب رمز PIN.');
-    if (!window.firebase || !firebase.functions) throw new Error('مكتبة Firebase Functions غير متاحة.');
-    const authorizeWipe = firebase.functions('us-central1').httpsCallable('authorizeCloudWipe');
-    await authorizeWipe({ pin, epoch });
 
     const blank = {
       cloudEpoch: epoch,
