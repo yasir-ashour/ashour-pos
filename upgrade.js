@@ -812,7 +812,7 @@ header .theme-toggle{width:46px;height:46px}
     $id('rtTitle').textContent = 'مرتجع من فاتورة ' + inv.id; $id('rtSub').textContent = (inv.clientName || '') + ' • ' + (inv.date || '') + (ret.ratio < 1 ? ' (يشمل خصماً يدوياً)' : '');
     renderRet(); $id('abRet').classList.add('show');
   };
-  async function confirmReturn() {
+  async function confirmReturnUnlocked() {
     if (!ret) return;
     const picked = ret.lines.filter((l) => l.take > 0); if (!picked.length) return;
     const invoiceForReturn = (state.invoices || []).find(i => i && String(i.id) === String(ret.invId) && !i.isDeleted);
@@ -901,6 +901,13 @@ header .theme-toggle{width:46px;height:46px}
       html: added.map((x) => esc(fmt(x.qty) + ' × ' + x.productName)).join('<br>') + '<br><b>' + fmtCur(sum) + '</b><br><small>الطريقة: ' + esc(refundLabel) + ' • السبب: ' + esc(reason) + '</small><br><small>رصيد الزبون الآن: ' + fmtCur(getClientRawBalance(cid)) + '</small>',
       showCancelButton: true, confirmButtonText: 'تم', cancelButtonText: 'طباعة إيصال المرتجع', confirmButtonColor: '#0F5C4E', cancelButtonColor: '#d97706'
     }).then((res) => { if (res.dismiss === Swal.DismissReason.cancel && typeof g.printReturnReceipt === 'function') g.printReturnReceipt(batchId); });
+  }
+  let _returnActionBusy = false;
+  async function confirmReturn() {
+    if (_returnActionBusy) return;
+    _returnActionBusy = true;
+    try { return await confirmReturnUnlocked(); }
+    finally { _returnActionBusy = false; }
   }
 
   /* ====================== حذف زبون وحذف فاتورة ====================== */
