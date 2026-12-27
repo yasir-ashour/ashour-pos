@@ -1734,6 +1734,9 @@ async function _checkoutPOSInner(shouldPrint = true) {
   if (state.editingInvoiceId && !oldInv) {
     return warn('تعذر تعديل الفاتورة', 'الفاتورة الأصلية لم تعد نشطة أو لم تتم مزامنتها. أوقفنا الحفظ حتى لا ننشئ فاتورة مكررة أو نغيّر رصيد الزبون خطأً.', 'error');
   }
+  if (oldInv && (!navigator.onLine || !window.firebaseFunctions || !window.FireSync || !window.FireSync.currentUser)) {
+    return warn('يلزم الاتصال بخادم المتجر', 'تعديل فاتورة محفوظة يتطلب اعتماداً ذرياً من الخادم حتى لا تتكرر الديون. يمكنك متابعة البيع والعمل دون إنترنت، ثم تعديل الفاتورة عند عودة الاتصال.', 'warning');
+  }
 
   const paid = parseEnteredSyp($('posPaidAmount').value, total);
   const paidRecorded = roundMoney(Math.min(paid, total));
@@ -1769,7 +1772,9 @@ async function _checkoutPOSInner(shouldPrint = true) {
   isCheckoutSubmitting = true;
   saveBtns.forEach(b => { b.disabled = true; });
   const prevInvs = [...state.invoices];
+  const oldInvSnapshot = oldInv ? JSON.parse(JSON.stringify(oldInv)) : null;
   let archivedOld = false;
+  let serverCommitted = false;
 
   try {
     let convertedOrder = null, convertedOrderSnapshot = null;
@@ -1886,12 +1891,12 @@ async function _checkoutPOSInner(shouldPrint = true) {
       recalculateClientAllocations(oldInv.clientId);
       if (String(oldInv.clientId) !== String(client.id)) recalculateClientAllocations(client.id);
     }
-    logAudit('بيع فاتورة', `فاتورة ${inv.id} للزبون ${client.name} بمبلغ ${fmtCur(total)} — متبقٍ ${fmtCur(remaining)}`);
-    if (oldInv) logAudit('تعديل فاتورة', `${oldInv.id} ← ${inv.id}`);
-
-    const ok = await saveToStorage();
-    if (!ok) {
+    const rollbackLocalCheckout = async () => {
       state.invoices = prevInvs;
+      if (oldInv && oldInvSnapshot) {
+        Object.keys(oldInv).forEach(k => { if (!(k in oldInvSnapshot)) delete oldInv[k]; });
+        Object.assign(oldInv, oldInvSnapshot);
+      }
       prevSettledSnap.forEach(s => {
         s.inv.settled = s.settled;
         s.inv.debtClosed = s.debtClosed;
@@ -1905,9 +1910,8 @@ async function _checkoutPOSInner(shouldPrint = true) {
       restoreArchivedExcessPayments(excessPaymentChanges);
       if (excessPayment) {
         if (typeof shiftAllocations === 'function') shiftAllocations(excessPayment.allocations, -1);
-        state.payments.pop();
+        state.payments = state.payments.filter(p => String(p.id) !== String(excessPayment.id));
       }
-      if (archivedOld) { delete oldInv.isDeleted; delete oldInv.deletedAt; delete oldInv.replacedBy; }
       if (convertedOrder && convertedOrderSnapshot) {
         Object.keys(convertedOrderSnapshot).forEach(k => {
           if (convertedOrderSnapshot[k] === undefined) delete convertedOrder[k];
@@ -1918,6 +1922,56 @@ async function _checkoutPOSInner(shouldPrint = true) {
         recalculateClientAllocations(oldInv.clientId);
         if (String(oldInv.clientId) !== String(client.id)) recalculateClientAllocations(client.id);
       }
+      if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
+    };
+
+    if (oldInv) {
+      const pin = await askForArchivePin();
+      if (!pin) { await rollbackLocalCheckout(); return; }
+      try {
+        const callable = window.firebaseFunctions.httpsCallable('replaceInvoice');
+        const response = await callable({
+          oldInvoiceId: String(oldInv.id),
+          invoice: inv,
+          excessPayment: excessPayment || null,
+          pin
+        });
+        if (!response || !response.data || response.data.ok !== true || !Array.isArray(response.data.changed)) {
+          throw new Error('لم يؤكد الخادم استبدال الفاتورة.');
+        }
+        for (const change of response.data.changed) {
+          const arr = state[change.collection];
+          if (!Array.isArray(arr)) continue;
+          let item = arr.find(x => String(x.id) === String(change.id));
+          if (!item) { item = { id: String(change.id) }; arr.push(item); }
+          const patch = { ...(change.patch || {}) };
+          delete patch._serverTs;
+          Object.assign(item, patch);
+          delete item._isDirty;
+          delete item._cloudFail;
+          if (window.FireSync && typeof window.FireSync._rememberCloudDoc === 'function') {
+            window.FireSync._rememberCloudDoc(change.collection, item);
+          }
+        }
+        serverCommitted = true;
+      } catch (error) {
+        await rollbackLocalCheckout();
+        await warn('تعذر اعتماد تعديل الفاتورة', error && error.message ? error.message : 'رفض الخادم استبدال الفاتورة. لم يتم حفظ التعديل.', 'error');
+        return;
+      }
+    }
+
+    logAudit('بيع فاتورة', `فاتورة ${inv.id} للزبون ${client.name} بمبلغ ${fmtCur(total)} — متبقٍ ${fmtCur(remaining)}`);
+    if (oldInv) logAudit('تعديل فاتورة', `${oldInv.id} ← ${inv.id}`);
+
+    const ok = await saveToStorage();
+    if (!ok) {
+      if (serverCommitted) {
+        await refreshAfterServerArchive();
+        await warn('تم اعتماد الفاتورة على الخادم', 'تم استبدال الفاتورة وحفظها سحابياً، لكن تعذر تحديث التخزين المحلي. أعد تحميل الصفحة لمزامنة العرض.', 'warning');
+        return;
+      }
+      await rollbackLocalCheckout();
       playSound('error');
       return;
     }
