@@ -3764,7 +3764,9 @@ function renderCompaniesGrid() {
     const pays = (state.companyPayments || []).filter(p => same(p.companyId) && !p.isDeleted).slice().sort((a, b) => toNum(a.ts) - toNum(b.ts));
     const totalAccount = roundMoney(toNum(c.openingDebt) + sumList(purchases, p => p.total != null ? p.total : p.remaining));
     const totalPaid = roundMoney(sumList(purchases, p => p.paid || 0) + sumList(pays, cp => cp.amount));
-    const debt = getCompanyBalance(c.id);
+    const rawBalance = getCompanyRawBalance(c.id);
+    const debt = Math.max(0, rawBalance);
+    const credit = Math.max(0, -rawBalance);
     const lastPur = purchases.length ? new Date(purchases[purchases.length - 1].ts).toLocaleDateString('ar-EG') : 'لا يوجد';
     const lastPayObj = pays.length ? pays[pays.length - 1] : null;
     const lastPayTxt = lastPayObj
@@ -3775,10 +3777,11 @@ function renderCompaniesGrid() {
         <div class="flex justify-between items-start mb-2">
           <h3 class="font-extrabold text-base text-slate-800">${esc(c.name)}</h3>
         </div>
-        <div class="grid grid-cols-3 gap-1.5 text-center text-xs font-bold mb-2.5 border-t border-slate-100 pt-2">
+        <div class="grid grid-cols-4 gap-1.5 text-center text-xs font-bold mb-2.5 border-t border-slate-100 pt-2">
           <div class="bg-slate-50 rounded-lg p-1.5"><span class="text-slate-500 block text-[10px]">إجمالي الحساب</span><span class="text-slate-800">${fmtCur(totalAccount)}</span></div>
           <div class="bg-emerald-50 rounded-lg p-1.5"><span class="text-emerald-700 block text-[10px]">المدفوع</span><span class="text-emerald-700">${fmtCur(totalPaid)}</span></div>
-          <div class="bg-rose-50 rounded-lg p-1.5"><span class="text-rose-600 block text-[10px]">المتبقي</span><span class="${debt > 0 ? 'text-rose-600' : 'text-emerald-600'}">${fmtCur(debt)}</span></div>
+          <div class="bg-rose-50 rounded-lg p-1.5"><span class="text-rose-600 block text-[10px]">المتبقي علينا</span><span class="${debt > 0 ? 'text-rose-600' : 'text-emerald-600'}">${fmtCur(debt)}</span></div>
+          <div class="bg-indigo-50 rounded-lg p-1.5"><span class="text-indigo-700 block text-[10px]">رصيد دائن لنا</span><span class="text-indigo-700">${fmtCur(credit)}</span></div>
         </div>
         <div class="flex justify-between text-[11px] font-semibold text-slate-500 mb-2.5 px-0.5">
           <span>آخر فاتورة: <b class="text-slate-700">${esc(lastPur)}</b></span>
