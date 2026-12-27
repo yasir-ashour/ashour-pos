@@ -4027,7 +4027,7 @@ async function recordDebtPayment() {
     const r = await Swal.fire({ title: 'المبلغ أكبر من الدين', text: `الدين ${fmtCur(curDebt)} والمدفوع ${fmtCur(amt)}. تسجيل الفائض كرصيد دائن؟`, icon: 'question', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
     if (!r.isConfirmed) return;
   }
-  // إغلاق أقدم الفواتير بقدر الدين الفعلي فقط (الفائض يبقى رصيداً دائناً)
+  // تسديد أقدم المستحقات (الرصيد الافتتاحي ثم البيع المباشر ثم الفواتير) والفائض يبقى رصيداً دائناً.
   const payMethod = $('payDebtMethod')?.value || 'نقدي';
   const balAfter = getClientBalanceAfterPayment(rawBalanceBefore, amt);
   const allocs = allocatePaymentToInvoices(clientId, Math.min(amt, curDebt));
