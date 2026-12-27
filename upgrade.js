@@ -7,7 +7,7 @@
   'use strict';
   if (window.__ashourUpgradeLock) return;
   window.__ashourUpgradeLock = 'v142';
-  const g = window, BUILD = 'v162';
+  const g = window, BUILD = 'v165';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -701,9 +701,11 @@ header .theme-toggle{width:46px;height:46px}
   function invNetRatio(inv) {
     if (!inv) return 1;
     const sub = sumList(inv.items || [], (it) => calcLineTotal(n0(it.price), n0(it.qty)));
-    const disc = Math.max(0, n0(inv.manualDiscount != null ? inv.manualDiscount : inv.discount));
-    if (!(sub > 0) || !(disc > 0)) return 1;
-    return Math.max(0, (sub - disc) / sub);
+    if (!(sub > 0)) return 1;
+    const net = inv.total != null
+      ? Math.max(0, Math.min(sub, n0(inv.total)))
+      : Math.max(0, sub - Math.max(0, n0(inv.manualDiscount != null ? inv.manualDiscount : inv.discount)));
+    return Math.max(0, Math.min(1, net / sub));
   }
   function returnable(inv) {
     const ratio = invNetRatio(inv);
@@ -813,11 +815,22 @@ header .theme-toggle{width:46px;height:46px}
   async function confirmReturn() {
     if (!ret) return;
     const picked = ret.lines.filter((l) => l.take > 0); if (!picked.length) return;
-    const sum = sumList(picked, (l) => lineNetTotal(l, l.take)), bal = getClientRawBalance(ret.clientId);
+    const invoiceForReturn = (state.invoices || []).find(i => i && String(i.id) === String(ret.invId) && !i.isDeleted);
+    const baseReturnAmounts = picked.map(l => lineNetTotal(l, l.take));
+    const baseReturnTotal = sumList(baseReturnAmounts, x => x);
+    const completesInvoice = ret.lines.every(l => toNum(l.take) >= toNum(l.avail) - 0.000001);
+    const previousReturnsTotal = sumList((state.returns || []).filter(r => r && !r.isDeleted && String(r.invoiceId) === String(ret.invId)), r => r.amount != null ? r.amount : r.total);
+    const sum = completesInvoice && invoiceForReturn && invoiceForReturn.total != null
+      ? Math.max(0, roundMoney(toNum(invoiceForReturn.total) - previousReturnsTotal))
+      : baseReturnTotal;
+    const returnAmounts = baseReturnAmounts.slice();
+    if (returnAmounts.length) returnAmounts[returnAmounts.length - 1] = roundMoney(returnAmounts[returnAmounts.length - 1] + sum - baseReturnTotal);
+    const cashDebtAppliedPreview = invoiceForReturn ? Math.min(sum, invOutstanding(invoiceForReturn)) : 0;
+    const bal = getClientRawBalance(ret.clientId);
     const r = await Swal.fire({
       icon: 'question', title: 'تأكيد المرتجع — اختر الطريقة والسبب',
       html: '<div style="text-align:right;font-size:13px">' +
-        picked.map((l) => '<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-weight:800"><span>' + fmt(l.take) + ' × ' + esc(l.name) + '</span><span>' + fmtCur(lineNetTotal(l, l.take)) + '</span></div>').join('') +
+        picked.map((l, i) => '<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-weight:800"><span>' + fmt(l.take) + ' × ' + esc(l.name) + '</span><span>' + fmtCur(returnAmounts[i]) + '</span></div>').join('') +
         '<hr style="margin:8px 0">' +
         '<div style="display:flex;justify-content:space-between;font-weight:900;font-size:17px"><span>القيمة الإجمالية</span><span>' + fmtCur(sum) + '</span></div>' +
         '<div style="margin-top:10px;font-weight:800">1) كيف يُعاد المبلغ للزبون؟ (إلزامي)</div>' +
@@ -845,7 +858,7 @@ header .theme-toggle{width:46px;height:46px}
         box.querySelectorAll('input[name="retRefundType"]').forEach((inp) => {
           inp.addEventListener('change', () => {
             if (!hint) return;
-            if (inp.value === 'cash') hint.innerHTML = 'إرجاع <b>كاش من الدرج</b>: ينقص الصندوق <b>' + fmtCur(sum) + '</b>، ويبقى رصيد الزبون كما هو <b>' + fmtCur(bal) + '</b>.';
+            if (inp.value === 'cash') hint.innerHTML = 'إرجاع <b>كاش من الدرج</b>: ينقص الصندوق <b>' + fmtCur(sum) + '</b>، ويُخفض الدين غير المسدد بمقدار <b>' + fmtCur(cashDebtAppliedPreview) + '</b>، ويصبح الرصيد <b>' + fmtCur(roundMoney(bal - cashDebtAppliedPreview)) + '</b>.';
             else if (inp.value === 'wallet') hint.innerHTML = '<b>رصيد دائن لاحق</b>: رصيد الزبون <b>' + fmtCur(bal) + ' ← ' + fmtCur(roundMoney(bal - sum)) + '</b>، والصندوق لا يتغير.';
             else hint.innerHTML = '<b>خصم من الدين</b>: رصيد الزبون <b>' + fmtCur(bal) + ' ← ' + fmtCur(roundMoney(bal - sum)) + '</b>، والصندوق لا يتغير.';
           });
@@ -865,9 +878,12 @@ header .theme-toggle{width:46px;height:46px}
     const { refundType, reason } = r.value;
     const refundLabel = refundType === 'cash' ? 'كاش من الدرج' : (refundType === 'wallet' ? 'رصيد دائن لاحق' : 'خصم من الدين');
     const c = state.clients.find((x) => x.id === ret.clientId); if (!c) return;
+    let cashDebtLeft = refundType === 'cash' ? cashDebtAppliedPreview : 0;
     const ts = Date.now(), batchId = 'retb_' + ts, added = picked.map((l, i) => {
-      const amt = lineNetTotal(l, l.take);
-      return { id: 'ret_' + ts + '_' + i, batchId, ts, date: nowStr(), clientId: c.id, clientName: c.name, invoiceId: ret.invId, productId: l.productId, productName: l.name, qty: l.take, unitPrice: l.price, netUnitPrice: l.netPrice, discountRatio: l.ratio, unitCost: l.cost, amount: amt, total: amt, profit: roundMoney(amt - calcLineTotal(l.cost, l.take)), refundType, reason, exchangeRate: getRate(), _isDirty: true, _localTs: ts };
+      const amt = returnAmounts[i];
+      const debtApplied = refundType === 'cash' ? Math.min(amt, cashDebtLeft) : amt;
+      if (refundType === 'cash') cashDebtLeft = roundMoney(Math.max(0, cashDebtLeft - debtApplied));
+      return { id: 'ret_' + ts + '_' + i, batchId, ts, date: nowStr(), clientId: c.id, clientName: c.name, invoiceId: ret.invId, productId: l.productId, productName: l.name, qty: l.take, unitPrice: l.price, netUnitPrice: l.netPrice, discountRatio: l.ratio, unitCost: l.cost, amount: amt, total: amt, debtApplied, profit: roundMoney(amt - calcLineTotal(l.cost, l.take)), refundType, reason, exchangeRate: getRate(), _isDirty: true, _localTs: ts };
     });
     added.forEach((x) => state.returns.push(x));
     if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(c.id);
@@ -916,6 +932,7 @@ header .theme-toggle{width:46px;height:46px}
     const ok = await typedConfirm('حذف الفاتورة', '<div style="font-weight:800;line-height:1.9">فاتورة <b>' + esc(inv.id) + '</b><br>الزبون: ' + esc(inv.clientName) + '<br>المبلغ: <b>' + fmtCur(inv.total) + '</b></div><small>تُؤرشف وتبقى محفوظة في السجل والسحابة ولا تُحسب في الأرقام. وتُؤرشف مرتجعاتها المرتبطة تلقائياً.</small>');
     if (!ok) return;
     const returnChanges = typeof g.archiveReturnsForInvoice === 'function' ? g.archiveReturnsForInvoice(inv, 'invoice_archived') : [];
+    const excessPaymentChanges = typeof g.archiveExcessPaymentsForInvoice === 'function' ? g.archiveExcessPaymentsForInvoice(inv, 'invoice_archived') : [];
     inv.isDeleted = true; inv.deletedAt = Date.now(); inv._localTs = Date.now(); inv._isDirty = true;
     if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(inv.clientId);
     logAudit('أرشفة فاتورة', inv.id + ' (' + fmtCur(inv.total) + ')');
@@ -923,6 +940,7 @@ header .theme-toggle{width:46px;height:46px}
     if (!saved) {
       delete inv.isDeleted; delete inv.deletedAt;
       if (typeof g.restoreArchivedReturns === 'function') g.restoreArchivedReturns(returnChanges);
+      if (typeof g.restoreArchivedExcessPayments === 'function') g.restoreArchivedExcessPayments(excessPaymentChanges);
       if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(inv.clientId);
       return;
     }
