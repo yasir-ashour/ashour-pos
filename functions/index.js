@@ -118,6 +118,20 @@ exports.beginMaintenance = functions.region(REGION).https.onCall(async (data, co
 exports.endMaintenance = functions.region(REGION).https.onCall(async (data, context) => {
   const uid = requireAuth(context);
   const { security } = refsFor(uid);
+  const snap = await security.get();
+  if (data && data.resetArchivePin === true) {
+    if (!snap.exists || snap.get('maintenanceLock') !== true || snap.get('maintenanceMode') !== 'clear') {
+      fail('failed-precondition', 'لا يمكن إعادة تعيين رمز الأرشفة خارج عملية التصفير المعتمدة.');
+    }
+    await security.set({
+      hash: FieldValue.delete(),
+      salt: FieldValue.delete(),
+      algorithm: FieldValue.delete(),
+      attempts: 0,
+      lockUntil: 0,
+      pinResetAt: Date.now()
+    }, { merge: true });
+  }
   await security.set({
     maintenanceLock: false,
     maintenanceMode: null,
