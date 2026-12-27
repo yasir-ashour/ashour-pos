@@ -3199,7 +3199,10 @@ function buildClientGridStats() {
     if (!sale || sale.isDeleted || sale.clientId == null) return;
     const id = String(sale.clientId);
     add(directSums, id, sale.remaining);
-    if (toNum(sale.remaining) > 0) setMin(oldestDebt, id, sale.ts);
+    if (directSaleOutstanding(sale) > 0) {
+      openCounts.set(id, (openCounts.get(id) || 0) + 1);
+      setMin(oldestDebt, id, sale.ts);
+    }
   });
   (state.payments || []).forEach(payment => {
     if (!payment || payment.isDeleted || payment.clientId == null) return;
@@ -3627,7 +3630,7 @@ function renderClientLedger(clientId) {
   const rows = [];
   if (toNum(c.openingDebt) !== 0) { const od = toNum(c.openingDebt); rows.push({ ts: 0, date: 'افتتاحي', details: 'رصيد افتتاحي', debit: od>0?od:0, credit: od<0?-od:0, canDelete: false }); }
   invs.forEach(i => rows.push({ ts: i.ts, date: i.date, details: `فاتورة ${i.id} (${(i.items || []).length} صنف) — إجمالي ${fmtCur(i.total)}، مدفوع ${fmtCur(roundMoney(toNum(i.paid) + toNum(i.settled)))}`, debit: toNum(i.remaining), credit: 0, canDelete: false, invoiceId: i.id }));
-  dSales.forEach(s => rows.push({ ts: s.ts, date: s.date, details: `بيع سريع: ${s.name} (${s.qty}) — إجمالي ${fmtCur(s.total)}، مدفوع ${fmtCur(s.paid)}`, debit: toNum(s.remaining), credit: 0, canDelete: false }));
+  dSales.forEach(s => rows.push({ ts: s.ts, date: s.date, details: `بيع سريع: ${s.name} (${s.qty}) — إجمالي ${fmtCur(s.total)}، مدفوع ${fmtCur(roundMoney(toNum(s.paid) + toNum(s.settled)))}`, debit: toNum(s.remaining), credit: 0, canDelete: false }));
   pays.forEach(p => rows.push({ ts: p.ts, date: p.date, details: `تسديد: ${p.notes||''}`, debit: 0, credit: toNum(p.amount), canDelete: true, payId: p.id }));
   rets.forEach(r => {
     const isCashRet = r.refundType === 'cash';
@@ -4238,7 +4241,7 @@ function printClientStatementPDF() {
 
     ${dSales.length ? `<h3>المبيعات المباشرة (${dSales.length})</h3>
     <table><thead><tr><th>التاريخ</th><th>البيان</th><th>الإجمالي</th><th>المدفوع عند البيع</th><th>المتبقي عند البيع</th></tr></thead><tbody>
-      ${dSales.map(s => `<tr><td>${esc(s.date || '')}</td><td>${esc(s.name || 'بيع مباشر')}</td><td>${fmtCur(s.total)}</td><td>${fmtCur(s.paid)}</td><td>${fmtCur(s.remaining)}</td></tr>`).join('')}
+      ${dSales.map(s => `<tr><td>${esc(s.date || '')}</td><td>${esc(s.name || 'بيع مباشر')}</td><td>${fmtCur(s.total)}</td><td>${fmtCur(roundMoney(toNum(s.paid) + toNum(s.settled)))}</td><td>${fmtCur(directSaleOutstanding(s))}</td></tr>`).join('')}
     </tbody></table>` : ''}
 
     <h3>الدفعات المسجلة (${pays.length})</h3>
