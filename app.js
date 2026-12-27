@@ -181,6 +181,7 @@ function defaultState() {
   return {
     pinHash: null, pinSalt: null, pinLength: 4, pinAttempts: 0, pinLockUntil: 0, pinChangedByUser: false,
     pendingArchiveRequests: [],
+    pendingCompanyProductUpdates: [],
     settings: { role: 'admin' },
     storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
     displayCurrency: 'SYP', exchangeRate: 15000, printerWidth: 80, darkMode: false,
@@ -2183,6 +2184,125 @@ setInterval(() => {
   }
 }, 15000);
 window.processPendingArchiveRequests = processPendingArchiveRequests;
+
+async function saveCompanyProductsToServer(company, archiveProductIds = []) {
+  if (!company || company.id == null) return { error: true };
+  if (!Array.isArray(state.pendingCompanyProductUpdates)) state.pendingCompanyProductUpdates = [];
+  const prior = state.pendingCompanyProductUpdates.find(x => String(x.companyId) === String(company.id));
+  const archiveIds = [...new Set([...(prior && prior.archiveProductIds || []), ...(archiveProductIds || []).map(String)])];
+  const request = {
+    companyId: String(company.id),
+    products: JSON.parse(JSON.stringify(Array.isArray(company.products) ? company.products : [])),
+    archiveProductIds: archiveIds,
+    title: 'تحديث منتجات الشركة ' + (company.name || company.id)
+  };
+
+  const queueLocally = async () => {
+    const existing = state.pendingCompanyProductUpdates.findIndex(x => String(x.companyId) === String(company.id));
+    if (existing >= 0) state.pendingCompanyProductUpdates[existing] = request;
+    else state.pendingCompanyProductUpdates.push(request);
+    if (window.FireSync && typeof window.FireSync._rememberCloudDoc === 'function') {
+      delete company._isDirty;
+      window.FireSync._rememberCloudDoc('companies', company);
+    }
+    await AshourDB.save(state);
+    toast(archiveIds.length
+      ? 'أُخفي المنتج على هذا الجهاز ووُضع طلب أرشفته في الانتظار. سيُطلب رمز PIN عند عودة الإنترنت.'
+      : 'حُفظ تعديل منتجات الشركة محلياً وسيُزامن عند عودة الإنترنت.', 'info');
+    return { queued: true };
+  };
+
+  if (!navigator.onLine) return queueLocally();
+  let pin = '';
+  if (archiveIds.length) {
+    pin = await askForArchivePin();
+    if (!pin) return { cancelled: true };
+  }
+  if (!window.firebaseFunctions || !window.FireSync || !window.FireSync.currentUser) {
+    return warn('خدمة الأمان غير متاحة', 'يجب تسجيل الدخول والاتصال بخادم Firebase قبل تحديث منتجات الشركة.', 'error').then(() => ({ error: true }));
+  }
+  try {
+    const callable = window.firebaseFunctions.httpsCallable('saveCompanyProducts');
+    const response = await callable({
+      companyId: request.companyId,
+      products: request.products,
+      archiveProductIds: request.archiveProductIds,
+      ...(pin ? { pin } : {})
+    });
+    if (!response || !response.data || response.data.ok !== true) throw new Error('لم يؤكد الخادم حفظ منتجات الشركة.');
+    company.products = response.data.products;
+    company.updatedAt = Number(response.data.updatedAt) || Date.now();
+    company._localTs = company.updatedAt;
+    delete company._isDirty;
+    state.pendingCompanyProductUpdates = state.pendingCompanyProductUpdates.filter(x => String(x.companyId) !== String(company.id));
+    if (window.FireSync && typeof window.FireSync._rememberCloudDoc === 'function') {
+      window.FireSync._rememberCloudDoc('companies', company);
+    }
+    await AshourDB.save(state);
+    return { ok: true };
+  } catch (error) {
+    const code = String(error && (error.code || error.message) || '');
+    if (!navigator.onLine || /offline|unavailable|deadline-exceeded|network-request-failed/i.test(code)) {
+      return queueLocally();
+    }
+    await warn('تعذر حفظ منتجات الشركة', error && error.message ? error.message : 'رفض الخادم التعديل.', 'error');
+    return { error: true };
+  }
+}
+
+let _processingCompanyProductQueue = false;
+let _companyProductPromptAfter = 0;
+async function processPendingCompanyProductUpdates() {
+  if (_processingCompanyProductQueue || Date.now() < _companyProductPromptAfter || !navigator.onLine ||
+      !window.FireSync || !window.FireSync.currentUser || !Array.isArray(state.pendingCompanyProductUpdates)) return;
+  _processingCompanyProductQueue = true;
+  try {
+    for (const request of [...state.pendingCompanyProductUpdates]) {
+      const company = (state.companies || []).find(x => String(x.id) === String(request.companyId));
+      if (!company) continue;
+      let pin = '';
+      if (Array.isArray(request.archiveProductIds) && request.archiveProductIds.length) {
+        pin = await askForArchivePin();
+        if (!pin) { _companyProductPromptAfter = Date.now() + 60000; break; }
+      }
+      try {
+        const callable = window.firebaseFunctions.httpsCallable('saveCompanyProducts');
+        const response = await callable({
+          companyId: String(company.id),
+          products: JSON.parse(JSON.stringify(company.products || request.products || [])),
+          archiveProductIds: request.archiveProductIds || [],
+          ...(pin ? { pin } : {})
+        });
+        if (!response || !response.data || response.data.ok !== true) throw new Error('لم يؤكد الخادم تحديث منتجات الشركة.');
+        company.products = response.data.products;
+        company.updatedAt = Number(response.data.updatedAt) || Date.now();
+        company._localTs = company.updatedAt;
+        delete company._isDirty;
+        state.pendingCompanyProductUpdates = state.pendingCompanyProductUpdates.filter(x => String(x.companyId) !== String(request.companyId));
+        if (window.FireSync && typeof window.FireSync._rememberCloudDoc === 'function') window.FireSync._rememberCloudDoc('companies', company);
+        logAudit('تحديث منتجات شركة بعد عودة الاتصال', company.name || company.id);
+        await AshourDB.save(state);
+        renderCompaniesGrid();
+        if (String(state.activeCompanyId) === String(company.id)) renderCompanyProducts(company);
+        toast('تمت مزامنة منتجات الشركة واعتماد الأرشفة إن وُجدت.', 'success');
+      } catch (error) {
+        const code = String(error && (error.code || error.message) || '');
+        if (!navigator.onLine || /offline|unavailable|deadline-exceeded|network-request-failed/i.test(code)) break;
+        await warn('تعذر اعتماد تعديل منتجات الشركة', error && error.message ? error.message : 'رفض الخادم الطلب.', 'error');
+        _companyProductPromptAfter = Date.now() + 60000;
+        break;
+      }
+    }
+  } finally {
+    _processingCompanyProductQueue = false;
+  }
+}
+window.addEventListener('online', () => setTimeout(processPendingCompanyProductUpdates, 1500));
+setInterval(() => {
+  if (navigator.onLine && state.pendingCompanyProductUpdates && state.pendingCompanyProductUpdates.length) {
+    processPendingCompanyProductUpdates();
+  }
+}, 15000);
 
 async function softDeleteItem(arrName, id, auditType, describe) {
   const item = (state[arrName] || []).find(x => String(x.id) === String(id));
