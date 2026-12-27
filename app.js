@@ -679,6 +679,9 @@ function getClientRawBalance(clientId) {
     sumList(state.returns.filter(r => !r.isDeleted && same(r.clientId)), r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount)));
 }
 function getClientDebt(clientId) { return Math.max(0, getClientRawBalance(clientId)); }
+function getClientBalanceAfterPayment(rawBalanceBefore, amount) {
+  return roundMoney(toNum(rawBalanceBefore) - toNum(amount));
+}
 function getClientCustomPrice(client, productId) {
   if (!client || !client.customPrices || typeof client.customPrices !== 'object') return 0;
   const p = toNum(client.customPrices[productId]); return p > 0 ? roundMoney(p) : 0;
@@ -3475,7 +3478,7 @@ function updateDebtRemainingPreview() {
   if (!(raw > 0)) { el.textContent = ''; return; }
   const amt = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
   const rawBalanceBefore = getClientRawBalance(state.currentLedgerClientId);
-  const rem = roundMoney(rawBalanceBefore - amt);
+  const rem = getClientBalanceAfterPayment(rawBalanceBefore, amt);
   el.textContent = rem < 0
     ? `رصيد دائن بعد الدفعة: ${fmtCur(Math.abs(rem))}`
     : `المتبقي بعد الدفعة: ${fmtCur(rem)}`;
@@ -4023,7 +4026,7 @@ async function recordDebtPayment() {
   }
   // إغلاق أقدم الفواتير بقدر الدين الفعلي فقط (الفائض يبقى رصيداً دائناً)
   const payMethod = $('payDebtMethod')?.value || 'نقدي';
-  const balAfter = roundMoney(rawBalanceBefore - amt);
+  const balAfter = getClientBalanceAfterPayment(rawBalanceBefore, amt);
   const allocs = allocatePaymentToInvoices(clientId, Math.min(amt, curDebt));
   const p = { id: 'pay_' + Date.now(), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: rawBalanceBefore, balanceAfter: balAfter, notes: amt > curDebt && curDebt > 0 ? 'تسديد + رصيد دائن' : (curDebt <= 0 ? 'دفعة مقدمة' : 'تسديد دفعة من الدين'), exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
   state.payments.push(p);
