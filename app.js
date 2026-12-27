@@ -3068,20 +3068,21 @@ window.removeClientSpecialPrice = removeClientSpecialPrice;
 function renderClientLedger(clientId) {
   const c = state.clients.find(x => String(x.id) === String(clientId)); if (!c) return;
   const invs = state.invoices.filter(i => !i.isDeleted && String(i.clientId) === String(clientId) && i.status === 'active');
-  const dSales = (state.directSales||[]).filter(s => String(s.clientId) === String(clientId) && toNum(s.remaining) > 0);
+  const dSales = (state.directSales||[]).filter(s => !s.isDeleted && String(s.clientId) === String(clientId));
   const pays = state.payments.filter(p => !p.isDeleted && String(p.clientId) === String(clientId));
   const rets = state.returns.filter(r => !r.isDeleted && String(r.clientId) === String(clientId));
   const salesSum = sumList(invs, i => i.total) + sumList(dSales, s => s.total);
-  const retsSum = sumList(rets, r => r.amount != null ? r.amount : r.total);
+  const retsSum = sumList(rets.filter(r => r.refundType !== 'cash'), r => r.amount != null ? r.amount : r.total);
   const paidSum = sumList(invs, i => i.paid) + sumList(dSales, s => s.paid) + sumList(pays, p => p.amount);
   const rawBal = getClientRawBalance(clientId), netDebt = Math.max(0, rawBal), adv = Math.max(0, -rawBal);
   if ($('ledgerSummaryCards')) {
     $('ledgerSummaryCards').innerHTML = `
       <div class="bg-slate-50 border rounded-xl p-2.5"><span class="block text-xs text-slate-500">إجمالي المشتريات</span><span class="font-bold text-slate-800">${fmtCur(salesSum)}</span></div>
       <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5"><span class="block text-xs text-emerald-700">إجمالي المدفوعات</span><span class="font-bold text-emerald-800">${fmtCur(paidSum)}</span></div>
-      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5"><span class="block text-xs text-amber-700">إجمالي المرتجعات</span><span class="font-bold text-amber-800">${fmtCur(retsSum)}</span></div>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5"><span class="block text-xs text-amber-700">مرتجعات خصم الدين</span><span class="font-bold text-amber-800">${fmtCur(retsSum)}</span></div>
       <div class="bg-rose-50 border border-rose-200 rounded-xl p-2.5"><span class="block text-xs text-rose-700">الرصيد الحالي (دين)</span><span class="font-bold text-rose-700">${fmtCur(netDebt)}</span></div>
-      <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2.5"><span class="block text-xs text-indigo-700">رصيد دائن</span><span class="font-bold text-indigo-800">${fmtCur(adv)}</span></div>`;
+      <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2.5"><span class="block text-xs text-indigo-700">رصيد دائن</span><span class="font-bold text-indigo-800">${fmtCur(adv)}</span></div>
+      <div class="bg-sky-50 border border-sky-200 rounded-xl p-2.5"><span class="block text-xs text-sky-700">الرصيد الافتتاحي</span><span class="font-bold text-sky-800">${fmtCur(c.openingDebt || 0)}</span></div>`;
   }
 
   const lq = normalizeArabic(($('ledgerSearchInput')?.value || '').trim());
@@ -4712,8 +4713,8 @@ function updatePurchaseCalc() {
   }
   const total = hasItems ? itemsTotal : parseEnteredSyp(totalEl?.value, 0);
   const paidEntered = parseEnteredSyp($('purPaidAmount')?.value, 0);
-  const paidEffective = Math.min(paidEntered, total);
-  const rem = Math.max(0, roundMoney(total - paidEffective));
+  const paidEffective = Math.max(0, roundMoney(paidEntered));
+  const rem = Math.max(0, roundMoney(total - Math.min(paidEffective, total)));
   const cid = $('purCompanySelect')?.value || '';
   const curDebt = cid ? getCompanyDebt(cid) : 0;
   const afterDebt = roundMoney(curDebt + rem);
@@ -4736,7 +4737,9 @@ async function savePurchase() {
   const total = hasItems ? calcPurchaseItemsTotal() : parseEnteredSyp($('purTotalAmount')?.value, 0);
   if (!(total > 0)) return warn('خطأ', 'أدخل إجمالي الفاتورة أو أضف أصنافاً بأسعار صحيحة');
   const paidEntered = parseEnteredSyp($('purPaidAmount').value, 0);
-  const paid = roundMoney(Math.min(paidEntered, total));
+  if (paidEntered < 0) return warn('مبلغ غير صحيح', 'لا يمكن أن يكون المدفوع سالباً.', 'error');
+  if (roundMoney(paidEntered - total) > 0) return warn('المدفوع أكبر من الفاتورة', `المدفوع (${fmtCur(paidEntered)}) أكبر من إجمالي الفاتورة (${fmtCur(total)}). لم يتم حفظ الفاتورة حتى لا يُفقد فرق المبلغ. سجّل الفرق كتسديد/رصيد دائن مستقل بعد مراجعة الحركة.`, 'warning');
+  const paid = roundMoney(paidEntered);
   const rem = roundMoney(total - paid);
   const notes = ($('purNotes')?.value || '').trim();
   const purId = 'pur_' + Date.now();
