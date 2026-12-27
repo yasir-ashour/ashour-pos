@@ -1086,6 +1086,7 @@ const FireSync = {
       });
     }, (err) => {
       console.error('print queue', err);
+      this._stopPrintHostHeartbeat();
       this._stopForQuota(err);
     });
   },
