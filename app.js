@@ -5105,6 +5105,86 @@ function openPersonDebtModal() {
   openModal('personDebtModal');
 }
 window.openPersonDebtModal = openPersonDebtModal;
+function stableCompanyProductId(companyId, index, name) {
+  const hash = (value) => {
+    let h = 2166136261;
+    for (const ch of String(value || '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(36);
+  };
+  return 'cp_' + hash(companyId) + '_' + Math.max(0, Number(index) || 0) + '_' + hash(normalizeArabic(String(name || '').trim()));
+}
+window.stableCompanyProductId = stableCompanyProductId;
+
+function mergeCompanyProductArrays(localArr, remoteArr, companyId, preferRemote) {
+  const map = new Map();
+  const add = (arr, isPreferred) => {
+    (Array.isArray(arr) ? arr : []).forEach((raw, index) => {
+      if (!raw || typeof raw !== 'object') return;
+      const item = { ...raw };
+      if (item.id == null) item.id = stableCompanyProductId(companyId, index, item.name);
+      if (item.sortOrder == null) item.sortOrder = index;
+      const key = String(item.id);
+      const prev = map.get(key);
+      if (!prev) { map.set(key, item); return; }
+      const pt = Math.max(toNum(prev.updatedAt), toNum(prev._localTs), toNum(prev.deletedAt));
+      const it = Math.max(toNum(item.updatedAt), toNum(item._localTs), toNum(item.deletedAt));
+      const chosen = it > pt || (it === pt && isPreferred) ? item : prev;
+      const merged = { ...chosen };
+      if (prev.isDeleted || item.isDeleted) {
+        merged.isDeleted = true;
+        merged.deletedAt = Math.max(toNum(prev.deletedAt), toNum(item.deletedAt));
+      }
+      map.set(key, merged);
+    });
+  };
+  add(localArr, !preferRemote);
+  add(remoteArr, !!preferRemote);
+  return Array.from(map.values()).sort((a, b) =>
+    (toNum(a.sortOrder) - toNum(b.sortOrder)) ||
+    (toNum(a.createdAt) - toNum(b.createdAt)) || String(a.id).localeCompare(String(b.id))
+  );
+}
+
+function mergeSyncedRecord(local, remote, collectionName, preferRemote) {
+  if (!local || !remote || !collectionName) return null;
+  const base = preferRemote ? remote : local;
+  if (collectionName === 'companies') {
+    const products = mergeCompanyProductArrays(local.products, remote.products, local.id || remote.id, preferRemote);
+    const changed = JSON.stringify(products) !== JSON.stringify(Array.isArray(base.products) ? base.products : []);
+    return { fields: { products }, changed };
+  }
+  if (collectionName === 'personDebts') {
+    const byId = new Map();
+    [...(Array.isArray(local.history) ? local.history : []), ...(Array.isArray(remote.history) ? remote.history : [])].forEach((event, index) => {
+      if (!event || typeof event !== 'object') return;
+      const key = event.id != null ? String(event.id) : ['legacy', event.ts, event.kind, event.amount, event.note, index].join('_');
+      const prev = byId.get(key);
+      if (!prev || toNum(event.updatedAt || event.ts) >= toNum(prev.updatedAt || prev.ts)) byId.set(key, { ...event, id: event.id != null ? event.id : key });
+    });
+    let history = Array.from(byId.values()).sort((a, b) => toNum(a.ts) - toNum(b.ts) || String(a.id).localeCompare(String(b.id)));
+    const openingCandidates = history.filter(h => h.isOpeningBalance === true || String(h.id || '').startsWith('pdh_init_'));
+    const opening = (openingCandidates.length ? openingCandidates : history).slice().sort((a, b) => toNum(a.ts) - toNum(b.ts))[0] || null;
+    let openingAmount = base.openingAmount != null ? toNum(base.openingAmount) :
+      (local.openingAmount != null ? toNum(local.openingAmount) :
+      (remote.openingAmount != null ? toNum(remote.openingAmount) : (opening ? toNum(opening.amount) : toNum(base.amount) - toNum(base.creditBalance))));
+    if (opening) {
+      opening.isOpeningBalance = true;
+      history = history.filter(h => !(h.isOpeningBalance === true || String(h.id || '').startsWith('pdh_init_')) || String(h.id) === String(opening.id));
+    }
+    let net = openingAmount;
+    history.forEach(event => {
+      if (opening && String(event.id) === String(opening.id)) return;
+      if (event.kind === 'add') net += toNum(event.amount);
+      else if (event.kind === 'pay') net -= toNum(event.amount);
+    });
+    net = roundMoney(net);
+    const fields = { openingAmount: roundMoney(openingAmount), history, amount: Math.max(0, net), creditBalance: Math.max(0, roundMoney(-net)) };
+    const baseFields = { openingAmount: base.openingAmount, history: Array.isArray(base.history) ? base.history : [], amount: toNum(base.amount), creditBalance: toNum(base.creditBalance) };
+    return { fields, changed: JSON.stringify(fields) !== JSON.stringify(baseFields) };
+  }
+  return null;
+}
+window.mergeSyncedRecord = mergeSyncedRecord;
 async function savePersonDebt() {
   const name = $('debtPersonName').value.trim(), phone = $('debtPersonPhone').value.trim();
   const type = document.querySelector('input[name="debtTypeRadio"]:checked')?.value || 'take';
