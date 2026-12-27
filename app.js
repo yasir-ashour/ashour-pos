@@ -2206,9 +2206,12 @@ async function ensureArchivePinConfigured() {
     const statusCall = firebase.functions('us-central1').httpsCallable('getArchivePinStatus');
     const status = await statusCall({});
     if (status && status.data && status.data.configured) {
+      if (status.data.companyProductArchiveMigrationDone) window._companyArchiveMarkerMigrationDone = true;
       if (!window._companyArchiveMarkerMigrationDone) {
+        const migrationPin = await askArchivePin();
+        if (!migrationPin) return false;
         const migrate = firebase.functions('us-central1').httpsCallable('migrateCompanyProductArchiveMarkers');
-        await migrate({});
+        await migrate({ pin: migrationPin });
         window._companyArchiveMarkerMigrationDone = true;
       }
       return true;
@@ -2236,7 +2239,7 @@ async function ensureArchivePinConfigured() {
     await saveToStorage({ touchTime: false });
     if (!window._companyArchiveMarkerMigrationDone) {
       const migrate = firebase.functions('us-central1').httpsCallable('migrateCompanyProductArchiveMarkers');
-      await migrate({});
+      await migrate({ pin: String(r.value) });
       window._companyArchiveMarkerMigrationDone = true;
     }
     resetAutoLock();
@@ -4372,8 +4375,7 @@ function renderCompanyProducts(compArg) {
   if (!c || !grid) return;
   const allProds = Array.isArray(c.products) ? c.products : [];
   const archivedProductIds = new Set((Array.isArray(c.archivedProductIds) ? c.archivedProductIds : []).map(String));
-  const hasArchiveMarkerMigration = Array.isArray(c.archivedProductIds);
-  const isArchivedCompanyProduct = (p, idx) => p && (archivedProductIds.has(String(p.id || stableCompanyProductId(c.id, idx, p.name))) || (!hasArchiveMarkerMigration && p.isDeleted === true));
+  const isArchivedCompanyProduct = (p, idx) => p && archivedProductIds.has(String(p.id || stableCompanyProductId(c.id, idx, p.name)));
   const activeProductCount = allProds.filter((p, idx) => p && !isArchivedCompanyProduct(p, idx)).length;
   if ($('compDetailProductsCount')) $('compDetailProductsCount').textContent = String(activeProductCount);
   const q = normalizeArabic(($('companyProductSearch')?.value || '').trim());
