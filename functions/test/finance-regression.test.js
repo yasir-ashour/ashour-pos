@@ -1,0 +1,149 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const app = fs.readFileSync(path.join(__dirname, '../../app.js'), 'utf8');
+
+function section(startMarker, endMarker) {
+  const start = app.indexOf(startMarker);
+  const end = app.indexOf(endMarker, start);
+  assert.ok(start >= 0 && end > start, 'Unable to locate production source section: ' + startMarker);
+  return app.slice(start, end + endMarker.length);
+}
+
+const balanceSource = section(
+  'function getClientRawBalance(clientId) {',
+  'function getClientDebt(clientId)'
+);
+const allocationSource = section(
+  'function invOutstanding(inv) {',
+  'window.recalculateClientAllocations = recalculateClientAllocations;'
+);
+const shiftSource = section(
+  'function shiftAllocations(allocs, sign) {',
+  'async function recordDebtPayment()'
+);
+const reconciliationSource = section(
+  'function computeWeeklyReconciliation() {',
+  'window.computeWeeklyReconciliation = computeWeeklyReconciliation;'
+);
+
+function createHarness(state) {
+  const context = {
+    state,
+    window: {},
+    Date,
+    JSON,
+    Math,
+    roundMoney(value) {
+      const n = Number(value) || 0;
+      return Math.round((n + Number.EPSILON) * 100) / 100;
+    },
+    toNum(value) {
+      const n = Number(value);
+      return Number.isFinite(n) ? n : 0;
+    },
+    sumList(list, fn) {
+      return (list || []).reduce((sum, item) => sum + (Number(fn(item)) || 0), 0);
+    }
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    balanceSource + '\n' + allocationSource + '\n' + shiftSource + '\n' + reconciliationSource,
+    context,
+    { filename: 'app-finance-production-extract.js' }
+  );
+  return context;
+}
+
+function fixture(overrides = {}) {
+  return Object.assign({
+    clients: [{ id: 'c2', openingDebt: 0 }],
+    invoices: [],
+    directSales: [],
+    payments: [],
+    returns: []
+  }, overrides);
+}
+
+test('FIFO allocation pays older direct sales before newer invoices', () => {
+  const state = fixture({
+    directSales: [{ id: 'sale-old', clientId: 'c2', ts: 10, remaining: 40 }],
+    invoices: [{ id: 'invoice-new', clientId: 'c2', status: 'active', ts: 20, remaining: 100 }]
+  });
+  const h = createHarness(state);
+  const allocations = h.allocatePaymentToInvoices('c2', 70);
+
+  assert.equal(state.directSales[0].settled, 40);
+  assert.equal(state.invoices[0].settled, 30);
+  assert.deepEqual(JSON.parse(JSON.stringify(allocations)), [
+    { directSaleId: 'sale-old', type: 'directSale', amount: 40 },
+    { invoiceId: 'invoice-new', amount: 30 }
+  ]);
+});
+
+test('recalculation rebuilds invoice and direct-sale allocations deterministically', () => {
+  const state = fixture({
+    directSales: [{ id: 'sale-1', clientId: 'c2', ts: 10, remaining: 30, settled: 12 }],
+    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', ts: 20, remaining: 100, settled: 8 }],
+    payments: [{ id: 'pay-1', clientId: 'c2', ts: 30, amount: 80 }]
+  });
+  const h = createHarness(state);
+  h.recalculateClientAllocations('c2');
+
+  assert.equal(state.directSales[0].settled, 30);
+  assert.equal(state.invoices[0].settled, 50);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.payments[0].allocations)), [
+    { directSaleId: 'sale-1', type: 'directSale', amount: 30 },
+    { invoiceId: 'invoice-1', amount: 50 }
+  ]);
+});
+
+test('allocation rollback restores a direct-sale settlement', () => {
+  const state = fixture({
+    directSales: [{ id: 'sale-1', clientId: 'c2', ts: 1, remaining: 75, settled: 0 }]
+  });
+  const h = createHarness(state);
+  const allocations = h.allocatePaymentToInvoices('c2', 25);
+  assert.equal(state.directSales[0].settled, 25);
+
+  h.shiftAllocations(allocations, -1);
+  assert.equal(state.directSales[0].settled, 0);
+  assert.equal(state.directSales[0].debtClosed, false);
+});
+
+test('weekly reconciliation checks stored allocations, not only the repeated balance formula', () => {
+  const state = fixture({
+    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', remaining: 100, settled: 40 }],
+    directSales: [{ id: 'sale-1', clientId: 'c2', remaining: 50, settled: 10 }],
+    payments: [
+      { id: 'pay-1', clientId: 'c2', amount: 40, allocations: [{ invoiceId: 'invoice-1', amount: 40 }] },
+      { id: 'pay-2', clientId: 'c2', amount: 10, allocations: [{ directSaleId: 'sale-1', type: 'directSale', amount: 10 }] }
+    ]
+  });
+  const h = createHarness(state);
+  let report = h.computeWeeklyReconciliation();
+  assert.equal(report.diff, 0);
+  assert.equal(report.allocationMismatchCount, 0);
+  assert.equal(report.missingAllocationRecords, 0);
+  assert.equal(report.balanced, true);
+
+  state.directSales[0].settled = 0;
+  report = h.computeWeeklyReconciliation();
+  assert.equal(report.allocationMismatchCount, 1);
+  assert.equal(report.balanced, false);
+});
+
+test('weekly reconciliation refuses to claim success when legacy movements lack allocation metadata', () => {
+  const state = fixture({
+    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', remaining: 100, settled: 0 }],
+    payments: [{ id: 'pay-legacy', clientId: 'c2', amount: 10 }]
+  });
+  const report = createHarness(state).computeWeeklyReconciliation();
+  assert.equal(report.missingAllocationRecords, 1);
+  assert.equal(report.balanced, false);
+});
