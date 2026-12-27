@@ -3644,7 +3644,18 @@ async function processClientItemReturn(clientId, invoiceId, productId, unitPrice
   const sourceSoldQty = Math.max(0, toNum(soldQty) || toNum(currentRow.soldQty));
   const sourceNetTotal = Math.max(0, toNum(netLineTotal) || toNum(currentRow.netTotal));
   if (!(sourceSoldQty > 0)) return warn('تعذر الحساب', 'كمية الصنف الأصلية غير صحيحة.', 'error');
-  const amount = roundMoney(sourceNetTotal * qty / sourceSoldQty);
+  // Cap cumulative refunds to the original net line value. The last return receives
+  // the exact remainder so repeated rounded partial returns cannot over-refund.
+  const linkedReturns = (state.returns || []).filter(ret => ret && !ret.isDeleted &&
+    String(ret.invoiceId) === String(invoiceId) && String(ret.productId) === String(productId) &&
+    Math.abs(toNum(ret.unitPrice) - toNum(unitPrice)) < 0.001);
+  const alreadyRefunded = roundMoney(sumList(linkedReturns, ret => ret.amount != null ? ret.amount : ret.total));
+  const remainingNetByQty = roundMoney(sourceNetTotal * Math.max(0, toNum(currentRow.availQty)) / sourceSoldQty);
+  const remainingNetByAmount = Math.max(0, roundMoney(sourceNetTotal - alreadyRefunded));
+  const availableRefund = Math.max(0, Math.min(remainingNetByQty, remainingNetByAmount));
+  const isFinalReturn = qty >= toNum(currentRow.availQty) - 0.001;
+  const amount = isFinalReturn ? availableRefund : Math.min(availableRefund, roundMoney(sourceNetTotal * qty / sourceSoldQty));
+  if (!(amount > 0)) return warn('لا توجد قيمة متبقية', 'تم استرداد القيمة القابلة للإرجاع لهذا الصنف بالكامل.', 'warning');
   const product = state.products.find(p => String(p.id) === String(productId));
   const retChoice = await Swal.fire({
     title: 'طريقة إرجاع المبلغ',
