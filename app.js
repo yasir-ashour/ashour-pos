@@ -1355,8 +1355,8 @@ function verifyCartItem() {
 }
 window.verifyCartItem = verifyCartItem;
 
-function setPaidExact() { $('posPaidAmount').value = ''; updatePaymentSummaryPreview(); }
-function setCreditMode() { $('posPaidAmount').value = 0; updatePaymentSummaryPreview(); }
+function setPaidExact() { const input = $('posPaidAmount'); input.value = ''; input.placeholder = 'المبلغ المدفوع'; updatePaymentSummaryPreview(); }
+function setCreditMode() { const input = $('posPaidAmount'); input.value = 0; input.placeholder = 'المبلغ المدفوع'; updatePaymentSummaryPreview(); }
 function setPartialMode() {
   const input = $('posPaidAmount');
   if (!input) return;
@@ -1590,8 +1590,26 @@ setInterval(() => {
 }, 15000);
 
 function updatePaymentSummaryPreview() {
-  const { total } = cartTotals();
-  const paid = parseEnteredSyp($('posPaidAmount').value, total);
+  const totals = cartTotals();
+  const total = toNum(totals.total);
+  const discount = toNum(totals.discount);
+  const paid = parseEnteredSyp($('posPaidAmount')?.value, total);
+  const paidRecorded = roundMoney(Math.min(paid, total));
+  const remaining = Math.max(0, roundMoney(total - paidRecorded));
+  const summaryValues = { posSummaryTotal: total, posSummaryDiscount: discount, posSummaryPaid: paid, posSummaryRemaining: remaining };
+  Object.entries(summaryValues).forEach(([id, value]) => { const el = $(id); if (el) el.textContent = fmtCur(value); });
+  const mode = total > 0 && paid >= total ? 'cash' : (paid <= 0 ? 'credit' : 'partial');
+  const modeButtons = {
+    cash: ['posPayCashBtn', 'bg-emerald-700 text-white ring-2 ring-emerald-300', 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'],
+    partial: ['posPayPartialBtn', 'bg-amber-700 text-white ring-2 ring-amber-300', 'bg-amber-50 text-amber-800 hover:bg-amber-100'],
+    credit: ['posPayCreditBtn', 'bg-rose-700 text-white ring-2 ring-rose-300', 'bg-rose-50 text-rose-800 hover:bg-rose-100']
+  };
+  Object.entries(modeButtons).forEach(([key, cfg]) => {
+    const btn = $(cfg[0]); if (!btn) return;
+    const base = 'flex-1 text-xs py-2 rounded-lg font-bold shadow-sm transition flex items-center justify-center gap-1';
+    btn.className = base + ' ' + (mode === key ? cfg[1] : cfg[2]);
+    btn.setAttribute('aria-pressed', mode === key ? 'true' : 'false');
+  });
   const labelEl = $('posBalanceLabel'), valEl = $('posBalanceValue');
   if (!labelEl || !valEl) return;
   if (paid > total) {
@@ -1615,9 +1633,8 @@ function updatePaymentSummaryPreview() {
       valEl.className = 'text-emerald-700 font-bold';
     }
   } else {
-    const rem = roundMoney(total - paid);
-    labelEl.textContent = 'المتبقي (دين):'; valEl.textContent = fmtCur(rem);
-    valEl.className = rem > 0 ? 'text-rose-600 font-bold' : 'text-slate-700 font-bold';
+    labelEl.textContent = 'المتبقي (دين):'; valEl.textContent = fmtCur(remaining);
+    valEl.className = remaining > 0 ? 'text-rose-600 font-bold' : 'text-slate-700 font-bold';
   }
 }
 window.updatePaymentSummaryPreview = updatePaymentSummaryPreview;
@@ -1680,20 +1697,9 @@ async function _checkoutPOSInner(shouldPrint = true) {
       return warn('الطلب لم يعد متاحاً', 'الطلب حُذف أو حُوّل بالفعل. لم نحفظ فاتورة جديدة لتجنب البيع المكرر.', 'error');
     }
   }
+  // نعرض نوع التسعيرة على الشاشة ولا نوقف كل عملية بيع بنافذة تأكيد متكررة.
   const priceModeBadge = document.getElementById('posPriceTypeBadge');
   const currentPriceMode = priceModeBadge ? priceModeBadge.textContent.trim() : 'تجزئة';
-  const confirmMode = await Swal.fire({
-    title: 'تأكيد نوع التسعيرة',
-    html: `أنت تقوم بحفظ الفاتورة بناءً على تسعيرة: <br><b class="text-2xl text-indigo-600 mt-2 block">${esc(currentPriceMode)}</b><br><span class="text-xs text-slate-500">إذا كانت التسعيرة خاطئة، اضغط إلغاء وبدّل التسعيرة أولاً.</span>`,
-    icon: 'question',
-    showCancelButton: true,
-    confirmButtonText: 'نعم، التسعيرة صحيحة (متابعة)',
-    cancelButtonText: 'إلغاء (تعديل التسعيرة)',
-    confirmButtonColor: '#0F5C4E',
-    cancelButtonColor: '#d33',
-    reverseButtons: true
-  });
-  if (!confirmMode.isConfirmed) return;
   const client = getSelectedPosClient();
   const { subtotal, total, discount, cost, priceDiscount, manualDiscount } = cartTotals();
 
@@ -2964,6 +2970,7 @@ function renderClientsGrid(expand = false) {
         </div>
         <div class="flex gap-1">
           <button onclick="openClientLedger('${esc(c.id)}')" class="flex-1 bg-ashour hover:bg-ashour-dark text-white py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-file-invoice"></i> كشف</button>
+          <button onclick="quickPayClient('${esc(c.id)}')" class="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-2 py-1.5 rounded-lg text-xs font-bold" title="تسديد سريع"><i class="fa-solid fa-money-bill-wave"></i> تسديد</button>
           <button onclick="openCustomPricesModal('${esc(c.id)}')" class="bg-purple-50 text-purple-700 hover:bg-purple-100 px-2 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-tags"></i></button>
           <button onclick="openClientModal('${esc(c.id)}')" class="bg-indigo-50 text-indigo-700 hover:bg-indigo-100 px-2 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-pen"></i></button>
         </div>
@@ -3160,6 +3167,20 @@ function openClientLedger(clientId) {
   renderClientLedger(clientId);
 }
 window.openClientLedger = openClientLedger;
+
+function quickPayClient(clientId) {
+  const debt = getClientDebt(clientId);
+  if (!(debt > 0)) return warn('لا يوجد دين', 'هذا الزبون لا يملك رصيداً مستحقاً حالياً.', 'info');
+  openClientLedger(clientId);
+  setTimeout(() => {
+    const input = $('payDebtAmount');
+    if (!input) return;
+    input.value = state.displayCurrency === 'USD' ? sypToUsd(debt) : debt;
+    input.focus(); input.select();
+    updateDebtRemainingPreview();
+  }, 120);
+}
+window.quickPayClient = quickPayClient;
 
 function renderClientSpecialPrices(clientId) {
   const box = $('clientSpecialPricesList'); if (!box) return;
