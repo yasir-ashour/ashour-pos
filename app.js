@@ -4992,12 +4992,20 @@ async function savePersonDebt() {
   if (!name) return warn('خطأ', 'أدخل الاسم');
   if (!(amount > 0)) return warn('خطأ', 'أدخل مبلغاً');
   const now = Date.now(), date = nowStr();
-  state.personDebts.push(touchItem({
-    id: 'pd_' + now, ts: now, date, name, phone, type, amount, notes, exchangeRate: getRate(),
+  const debtRecord = touchItem({
+    id: 'pd_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, name, phone, type, amount, notes, exchangeRate: getRate(),
     history: [{ id: 'pdh_' + now, ts: now, date, kind: 'add', amount, note: notes || 'رصيد بداية' }]
-  }));
-  logAudit('دين شخصي', `${type==='take'?'لي':'له'} — ${name}: ${fmtCur(amount)}`);
-  await saveToStorage(); closeModal('personDebtModal'); switchDebtTab(type); playSound('success'); toast('تم الحفظ');
+  });
+  const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
+  state.personDebts.push(debtRecord);
+  logAudit('دين شخصي', (type === 'take' ? 'لي' : 'له') + ' — ' + name + ': ' + fmtCur(amount));
+  const saved = await saveToStorage();
+  if (!saved) {
+    state.personDebts = state.personDebts.filter(x => x !== debtRecord);
+    if (Array.isArray(state.auditLog)) state.auditLog.splice(auditLength);
+    return;
+  }
+  closeModal('personDebtModal'); switchDebtTab(type); playSound('success'); toast('تم الحفظ');
 }
 window.savePersonDebt = savePersonDebt;
 
@@ -5068,23 +5076,32 @@ async function savePersonDebtAdjustment() {
   const delta = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
   if (!(delta > 0)) return warn('خطأ', 'أدخل مبلغاً صحيحاً');
   if (kind === 'pay' && delta > toNum(d.amount)) {
-    return warn('تنبيه', `المبلغ المدفوع (${fmtCur(delta)}) أكبر من الرصيد الحالي (${fmtCur(d.amount)})`);
+    return warn('تنبيه', 'المبلغ المدفوع (' + fmtCur(delta) + ') أكبر من الرصيد الحالي (' + fmtCur(d.amount) + ')');
   }
   const note = ($('pdAdjNote')?.value || '').trim() || (kind === 'pay' ? 'تسديد دفعة' : 'زيادة دين');
   const now = Date.now(), date = nowStr();
+  const previous = JSON.parse(JSON.stringify(d));
+  const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
   if (!Array.isArray(d.history)) {
     d.history = [{ id: 'pdh_init_' + now, ts: toNum(d.ts) || now, date: d.date || date, kind: 'add', amount: toNum(d.amount), note: d.notes || 'الرصيد السابق' }];
   }
-  d.history.push({ id: 'pdh_' + now, ts: now, date, kind, amount: delta, note, ...(kind === 'pay' ? { cashMovement: true, cashDirection: d.type === 'take' ? 'in' : 'out' } : {}) });
+  d.history.push({ id: 'pdh_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, kind, amount: delta, note, ...(kind === 'pay' ? { cashMovement: true, cashDirection: d.type === 'take' ? 'in' : 'out' } : {}) });
   d.amount = kind === 'pay' ? Math.max(0, roundMoney(toNum(d.amount) - delta)) : roundMoney(toNum(d.amount) + delta);
   d.notes = note;
   touchItem(d);
-  logAudit(kind === 'pay' ? 'تسديد دين شخصي' : 'زيادة دين شخصي', `${d.name}: ${kind === 'pay' ? '-' : '+'}${fmtCur(delta)} → المتبقي ${fmtCur(d.amount)}`);
-  await saveToStorage();
+  logAudit(kind === 'pay' ? 'تسديد دين شخصي' : 'زيادة دين شخصي', d.name + ': ' + (kind === 'pay' ? '-' : '+') + fmtCur(delta) + ' → المتبقي ' + fmtCur(d.amount));
+  const saved = await saveToStorage();
+  if (!saved) {
+    Object.keys(d).forEach(key => { if (!(key in previous)) delete d[key]; });
+    Object.assign(d, previous);
+    if (Array.isArray(state.auditLog)) state.auditLog.splice(auditLength);
+    renderPersonDebts();
+    return;
+  }
   closeModal('personDebtAdjustModal');
   renderPersonDebts();
   playSound('success');
-  toast(kind === 'pay' ? 'تم تسجيل التسديد' : 'تمت زيادة الدين');
+  toast(kind === 'pay' ? 'تم تسجيل التسديد نقداً من الدرج' : 'تمت زيادة الدين');
 }
 window.savePersonDebtAdjustment = savePersonDebtAdjustment;
 
