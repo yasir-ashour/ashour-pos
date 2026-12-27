@@ -1605,9 +1605,10 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       </div>
 
       <div class="space-y-2 pb-4 border-b border-slate-100">
-        <h3 class="font-bold text-sm text-slate-800">تغيير رمز PIN</h3>
+        <h3 class="font-bold text-sm text-slate-800">رمز الحماية للأرشفة</h3>
+        <p class="text-xs text-slate-500">يُتحقق من الرمز على الخادم. عند الإعداد لأول مرة لا تحتاج إلى الرمز الحالي، ولا يوجد رمز افتراضي.</p>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-sm font-bold">
-          <input type="password" id="oldPinInput" maxlength="6" placeholder="الرمز الحالي" class="bg-slate-50 border rounded-xl px-3 py-2">
+          <input type="password" id="oldPinInput" maxlength="6" placeholder="الرمز الحالي (اتركه فارغاً عند الإعداد الأول)" class="bg-slate-50 border rounded-xl px-3 py-2">
           <input type="password" id="newPinInput" maxlength="6" placeholder="الرمز الجديد" class="bg-slate-50 border rounded-xl px-3 py-2">
           <button onclick="changePinCode()" class="bg-ashour text-white px-4 py-2 rounded-xl hover:bg-ashour-dark">حفظ</button>
         </div>
@@ -2295,6 +2296,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-functions.js"></script>
 
 <script>
   // بيانات مشروعك
@@ -2416,15 +2418,15 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=170"></script>
-<script src="firebase-sync.js?v=170"></script>
-<script src="db.js?v=170"></script>
-<script src="app.js?v=170"></script>
-<script src="updates.js?v=170"></script>
-<script src="upgrade.js?v=170"></script>
-<script src="local-sync.js?v=170"></script>
-<script src="printer-settings.js?v=170"></script>
-<script src="dashboard.js?v=170"></script>
+<script src="auth-login.js??v=171"></script>
+<script src="firebase-sync.js??v=171"></script>
+<script src="db.js??v=171"></script>
+<script src="app.js??v=171"></script>
+<script src="updates.js??v=171"></script>
+<script src="upgrade.js??v=171"></script>
+<script src="local-sync.js??v=171"></script>
+<script src="printer-settings.js??v=171"></script>
+<script src="dashboard.js??v=171"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
