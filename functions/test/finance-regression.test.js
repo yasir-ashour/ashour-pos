@@ -225,7 +225,7 @@ test('debt aging includes opening debt, direct sales, and invoices in chronologi
   const report = createHarness(state).computeDebtAging();
   assert.equal(report.total, 180);
   assert.equal(report.d90p, 80);
-  assert.equal(report.d60, 40);
+  assert.equal(report.d90, 40);
   assert.equal(report.d30, 60);
   assert.equal(report.unclassified, 0);
 });
