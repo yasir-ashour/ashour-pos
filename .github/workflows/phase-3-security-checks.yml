@@ -7,14 +7,18 @@ on:
       - phase-3-server-side-archive-security
 
 jobs:
-  syntax-and-functions:
+  syntax-and-rules:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Install Cloud Functions dependencies
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Cloud Functions and test dependencies
         run: npm install --prefix functions --no-audit --no-fund
       - name: Check Cloud Functions syntax
         run: npm run lint --prefix functions
@@ -37,3 +41,5 @@ jobs:
           }
           process.stdout.write(`Parsed ${scripts.length} inline script(s).\\n`);
           NODE
+      - name: Test Firestore security rules in emulator
+        run: npm run test:rules --prefix functions
