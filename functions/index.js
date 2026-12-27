@@ -228,3 +228,37 @@ exports.restoreFailedInvoiceEdit = onCall({ region: REGION, timeoutSeconds: 45 }
   if (result.error === 'not-eligible') throw new HttpsError('failed-precondition', 'لا تنطبق شروط استعادة الفاتورة الأصلية.');
   return result;
 });
+
+exports.authorizeCloudWipe = onCall({ region: REGION, timeoutSeconds: 30 }, async (request) => {
+  const uid = requireUid(request);
+  const pin = cleanPin(request.data && request.data.pin);
+  const epoch = Math.max(1, Number(request.data && request.data.epoch) || 1);
+  const securityRef = pinRef(uid);
+  const settingsRef = db.doc(`users/${uid}/store/settings`);
+  const result = await db.runTransaction(async (tx) => {
+    const [securitySnap, settingsSnap] = await Promise.all([tx.get(securityRef), tx.get(settingsRef)]);
+    const now = Date.now();
+    if (!securitySnap.exists) return { error: 'pin-not-configured' };
+    const security = securitySnap.data() || {};
+    if (Number(security.lockedUntil) > now) return { error: 'locked', lockedUntil: Number(security.lockedUntil) };
+    if (!verifyPin(pin, security)) {
+      const attempts = Number(security.attempts || 0) + 1;
+      const lockedUntil = attempts >= MAX_PIN_ATTEMPTS ? now + LOCK_MS : 0;
+      tx.set(securityRef, { attempts: lockedUntil ? 0 : attempts, lockedUntil, updatedAt: now }, { merge: true });
+      return { error: 'invalid-pin' };
+    }
+    const current = settingsSnap.exists ? settingsSnap.data() || {} : {};
+    tx.set(securityRef, { attempts: 0, lockedUntil: 0, lastVerifiedAt: now, updatedAt: now }, { merge: true });
+    tx.set(settingsRef, {
+      wipeLock: true,
+      wipeMode: 'clear',
+      cloudEpoch: epoch,
+      updatedAt: now
+    }, { merge: true });
+    return { ok: true };
+  });
+  if (result.error === 'pin-not-configured') throw new HttpsError('failed-precondition', 'يجب تعيين رمز PIN قبل تصفير السحابة.');
+  if (result.error === 'locked') throw new HttpsError('resource-exhausted', 'تم إيقاف محاولات PIN مؤقتاً. حاول لاحقاً.');
+  if (result.error === 'invalid-pin') throw new HttpsError('permission-denied', 'رمز PIN غير صحيح.');
+  return { ok: true, epoch };
+});
