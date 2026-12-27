@@ -159,7 +159,8 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
     }
     if (action === 'archive-company-product') {
       const products = Array.isArray(target.products) ? target.products : [];
-      if (!products.some(p => p && String(p.id) === productId)) return { error: 'product-not-found' };
+      const found = products.some((p, index) => p && String(p.id || stableCompanyProductIdServer(docId, index, p.name)) === productId);
+      if (!found) return { error: 'product-not-found' };
       const archivedProductIds = Array.isArray(target.archivedProductIds) ? target.archivedProductIds.map(String) : [];
       if (!archivedProductIds.includes(productId)) archivedProductIds.push(productId);
       tx.set(securityRef, { attempts: 0, lockedUntil: 0, lastVerifiedAt: now, updatedAt: now }, { merge: true });
