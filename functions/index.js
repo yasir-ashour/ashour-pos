@@ -143,11 +143,10 @@ function normalizeCompanyProductName(value) {
     .replace(/[ؤئ]/g, 'ء')
     .replace(/گ/g, 'ك')
     .replace(/پ/g, 'ب')
-    .replace(/[\\u064b-\\u065f\\u0670]/g, '')
-    .replace(/\\s+/g, ' ')
+    .replace(/[\u064b-\u065f\u0670]/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
 }
-
 function stableCompanyProductId(companyId, index, name) {
   const hash = value => {
     let h = 2166136261;
