@@ -2160,6 +2160,7 @@ async function processPendingArchiveRequests() {
       try {
         await callServerArchive(request, pin);
         state.pendingArchiveRequests = state.pendingArchiveRequests.filter(x => x.requestId !== request.requestId);
+        logAudit('أرشفة معتمدة من الخادم', request.title || request.id || request.collection);
         await refreshAfterServerArchive();
         toast('تم اعتماد طلب الأرشفة المعلّق من الخادم.', 'success');
       } catch (error) {
@@ -2598,6 +2599,7 @@ async function deleteProduct(id) {
   });
   if (result && result.ok) {
     state.cart = (state.cart || []).filter(i => String(i.productId) !== String(id));
+    logAudit('أرشفة منتج', product ? product.name : id);
     await AshourDB.save(state);
     if (typeof renderAll === 'function') renderAll();
     Swal.fire('تم', 'اعتمد الخادم أرشفة المنتج.', 'success');
@@ -2884,7 +2886,7 @@ async function deleteHeldInvoice(idx) {
     collection: 'heldInvoices', id: String(held.id), operation: 'archive',
     reason: 'held_invoice_archived', title: 'حذف الفاتورة المعلقة'
   });
-  if (result && result.ok) { updateHeldInvoicesBadge(); openHeldInvoicesModal(); toast('اعتمد الخادم حذف الفاتورة المعلقة'); }
+  if (result && result.ok) { logAudit('أرشفة فاتورة معلقة', String(held.id)); updateHeldInvoicesBadge(); openHeldInvoicesModal(); toast('اعتمد الخادم حذف الفاتورة المعلقة'); }
 }
 
 /* ============================================================
@@ -3698,6 +3700,7 @@ function deletePayment(payId) {
     });
     if (result && result.ok) {
       recalculateClientAllocations(pay.clientId);
+      logAudit('أرشفة تسديد', `${pay.clientName} (${fmtCur(pay.amount)})`);
       renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable();
       toast('اعتمد الخادم أرشفة الدفعة');
     }
@@ -4064,6 +4067,7 @@ async function deleteReturnBatch(batchKey, clientId) {
   });
   if (result && result.ok) {
     if (cid && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(cid);
+    logAudit('حذف مرتجع', `${items[0].clientName || ''} — ${items.length} صنف بقيمة ${fmtCur(totalAmt)}`);
     if (cid) { if (typeof renderClientReturnsTab === 'function') renderClientReturnsTab(cid); renderClientLedger(cid); }
     renderClientsGrid(); renderAll(); playSound('success'); toast('اعتمد الخادم حذف المرتجع وتحديث الرصيد');
   }
@@ -4849,6 +4853,7 @@ async function deleteCompanyPayment(cpId) {
     reason: 'company_payment_archived', title: 'أرشفة دفعة شركة ' + fmtCur(cp.amount)
   });
   if (result && result.ok) {
+    logAudit('أرشفة دفعة شركة', `${cp.companyName}: ${fmtCur(cp.amount)}`);
     openCompanyDetail(cp.companyId); renderCompaniesGrid(); toast('اعتمد الخادم أرشفة الدفعة');
   }
 }
@@ -4870,6 +4875,7 @@ async function deleteCompanyPurchaseDebt(purId) {
     reason: 'company_purchase_archived', title: 'أرشفة ' + label
   });
   if (result && result.ok) {
+    logAudit('أرشفة دين/مشتريات شركة', `${pur.companyName}: ${fmtCur(pur.total != null ? pur.total : pur.remaining)}`);
     openCompanyDetail(pur.companyId); renderCompaniesGrid(); renderPurchases(); toast('اعتمد الخادم أرشفة ' + label);
   }
 }
@@ -5768,6 +5774,7 @@ async function deleteInvoice(invId) {
   });
   if (result && result.ok) {
     recalculateClientAllocations(inv.clientId);
+    logAudit('أرشفة فاتورة', `${inv.id} (${fmtCur(inv.total)})`);
     renderAll();
     Swal.fire('تم', 'اعتمد الخادم أرشفة الفاتورة والسجلات المرتبطة بها.', 'success');
   }
@@ -5793,6 +5800,7 @@ async function cancelInvoice(invId) {
   });
   if (result && result.ok) {
     recalculateClientAllocations(invoice.clientId);
+    logAudit('إلغاء فاتورة', `${invoice.id} (${fmtCur(invoice.total)})`);
     renderAll(); playSound('success'); toast('اعتمد الخادم إلغاء الفاتورة');
   }
 }
@@ -6252,7 +6260,7 @@ async function deleteExpense(id) {
     collection: 'dailyCloses', id: String(id), operation: 'archive',
     reason: 'expense_archived', title: 'أرشفة مصروف'
   });
-  if (result && result.ok) { renderReports(); toast('اعتمد الخادم أرشفة المصروف'); }
+  if (result && result.ok) { logAudit('أرشفة مصروف', fmtCur(expense.amount)); renderReports(); toast('اعتمد الخادم أرشفة المصروف'); }
 }
 
 function isCashPaymentMethod(m) {
