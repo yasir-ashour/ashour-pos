@@ -2219,7 +2219,8 @@ async function saveCompanyProductsToServer(company, archiveProductIds = []) {
     if (!pin) return { cancelled: true };
   }
   if (!window.firebaseFunctions || !window.FireSync || !window.FireSync.currentUser) {
-    return warn('خدمة الأمان غير متاحة', 'يجب تسجيل الدخول والاتصال بخادم Firebase قبل تحديث منتجات الشركة.', 'error').then(() => ({ error: true }));
+    await warn('خدمة الأمان غير متاحة', 'يجب تسجيل الدخول والاتصال بخادم Firebase قبل تحديث منتجات الشركة.', 'error');
+    return { error: true };
   }
   try {
     const callable = window.firebaseFunctions.httpsCallable('saveCompanyProducts');
@@ -4593,48 +4594,53 @@ async function saveCompanyProductEdit() {
   if (editIndex >= 0) c.products[editIndex] = item;
   else c.products.push(item);
   touchItem(c);
-  const saved = await saveToStorage();
-  if (!saved) {
+  const syncResult = await saveCompanyProductsToServer(c, []);
+  if (!syncResult || (!syncResult.ok && !syncResult.queued)) {
     c.products = previousProducts;
     ['updatedAt','_localTs','_isDirty'].forEach(k => { if (previousCompanyMeta[k] === undefined) delete c[k]; else c[k] = previousCompanyMeta[k]; });
-    return warn('تعذر الحفظ', 'لم يتم حفظ تعديل منتج الشركة. حاول مرة أخرى.', 'error');
+    return;
   }
   closeModal('companyProductModal');
   renderCompanyProducts(c);
   renderCompaniesGrid();
   playSound('success');
-  toast(idxVal !== '' ? 'تم تعديل المنتج' : 'تمت إضافة المنتج');
+  toast(syncResult.queued
+    ? 'تم حفظ التعديل محلياً وسيُرسل إلى الخادم عند عودة الإنترنت.'
+    : (idxVal !== '' ? 'تم تعديل المنتج' : 'تمت إضافة المنتج'));
 }
 window.saveCompanyProductEdit = saveCompanyProductEdit;
 
 async function deleteCompanyProduct(idx) {
-  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c || !c.products?.[idx]) return;
+  const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId));
+  if (!c || !c.products?.[idx]) return;
   const prodName = c.products[idx].name || 'هذا المنتج';
   const r = await Swal.fire({
-    title: 'حذف المنتج؟',
-    text: `هل أنت متأكد من حذف «${prodName}» من منتجات الشركة؟`,
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc2626',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'نعم، حذف',
-    cancelButtonText: 'إلغاء'
+    title: 'أرشفة منتج الشركة؟',
+    text: `سيتم إخفاء «${prodName}» بعد موافقة الخادم ورمز PIN.`,
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#dc2626', cancelButtonColor: '#64748b',
+    confirmButtonText: 'أرشفة', cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  const product = c.products[idx];
   const previousProducts = JSON.parse(JSON.stringify(c.products));
   const previousCompanyMeta = { updatedAt: c.updatedAt, _localTs: c._localTs, _isDirty: c._isDirty };
-  product.isDeleted = true; product.deletedAt = Date.now(); product.updatedAt = Date.now(); product._localTs = product.updatedAt;
+  const product = c.products[idx];
+  product.isDeleted = true;
+  product.deletedAt = Date.now();
+  product.updatedAt = product.deletedAt;
+  product._localTs = product.deletedAt;
   touchItem(c);
-  const saved = await saveToStorage();
-  if (!saved) {
+  const result = await saveCompanyProductsToServer(c, [String(product.id)]);
+  if (!result || (!result.ok && !result.queued)) {
     c.products = previousProducts;
-    ['updatedAt','_localTs','_isDirty'].forEach(k => { if (previousCompanyMeta[k] === undefined) delete c[k]; else c[k] = previousCompanyMeta[k]; });
-    return warn('تعذر الحفظ', 'لم يتم حذف منتج الشركة. حاول مرة أخرى.', 'error');
+    ['updatedAt','_localTs','_isDirty'].forEach(k => {
+      if (previousCompanyMeta[k] === undefined) delete c[k]; else c[k] = previousCompanyMeta[k];
+    });
+    return;
   }
   renderCompanyProducts(c);
   renderCompaniesGrid();
-  toast('تم حذف المنتج');
+  toast(result.queued ? 'طلب أرشفة منتج الشركة ينتظر الاتصال ورمز PIN.' : 'تم اعتماد أرشفة منتج الشركة من الخادم.');
 }
 window.deleteCompanyProduct = deleteCompanyProduct;
 
