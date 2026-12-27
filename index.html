@@ -105,7 +105,7 @@ tailwind.config = {
   @media print {
     @page { size: 80mm auto; margin: 0; }
     /* مساحة ورق ثابتة، ومحتوى أضيق قليلاً ليبقى داخل حدود الطابعة ومتمركزاً تلقائياً */
-    :root { --rw: 76.5mm; }
+    :root { --rw: 76mm; }
 
     html, body {
       width: 100% !important;
@@ -227,8 +227,8 @@ tailwind.config = {
     #printableReceipt {
       display: block !important;
       position: static !important;
-      width: var(--rw, 76.5mm) !important;
-      max-width: var(--rw, 76.5mm) !important;
+      width: var(--rw, 76mm) !important;
+      max-width: var(--rw, 76mm) !important;
       margin-left: auto !important;
       margin-right: auto !important;
       position: relative !important;
@@ -443,7 +443,7 @@ tailwind.config = {
 
     /* الإصدار v162: طباعة حرارية بعرض 76mm وتوسيط تلقائي داخل ورق 80mm */
     #printableReceipt {
-      width: var(--rw, 76.5mm) !important;
+      width: var(--rw, 76mm) !important;
       max-width: var(--rw, 76mm) !important;
       margin: 0 auto !important;
       left: auto !important;
@@ -2422,7 +2422,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 <script src="updates.js?v=158"></script>
 <script src="upgrade.js?v=160"></script>
 <script src="local-sync.js?v=160"></script>
-<script src="printer-settings.js?v=163"></script>
+<script src="printer-settings.js?v=164"></script>
 <script src="dashboard.js?v=158"></script>
 
 <script>
