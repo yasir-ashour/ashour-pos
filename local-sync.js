@@ -96,6 +96,7 @@
         if (it && it.id != null) map.set(String(it.id), it);
       });
       let changed = false;
+      let needsPush = false;
       (Array.isArray(remoteArr) ? remoteArr : []).forEach((rem) => {
         if (!rem || rem.id == null) return;
         const key = String(rem.id);
@@ -117,6 +118,7 @@
           merged.deletedAt = Math.max(Number(loc.deletedAt) || 0, Number(rem.deletedAt) || 0);
         }
         if (special && special.changed) {
+          needsPush = true;
           const mergeTs = Math.max(lt, rt) + 1;
           merged.updatedAt = mergeTs;
           merged._localTs = mergeTs;
@@ -127,7 +129,7 @@
           changed = true;
         }
       });
-      return { list: Array.from(map.values()), changed };
+      return { list: Array.from(map.values()), changed, needsPush };
     },
 
     connect() {
@@ -259,6 +261,7 @@
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'sync_data' && msg.data && typeof state !== 'undefined') {
         let anyChanged = false;
+        let anyMerged = false;
         COLLECTIONS.forEach((col) => {
           if (!Array.isArray(msg.data[col])) return;
           msg.data[col].forEach((rem) => {
@@ -271,6 +274,7 @@
             state[col] = res.list;
             anyChanged = true;
           }
+          if (res.needsPush) anyMerged = true;
         });
         try { localStorage.setItem(KEY_LAST_SYNC, String(msg.ts || Date.now())); } catch (_) {}
         if (anyChanged) {
@@ -283,6 +287,7 @@
           } finally {
             this._applyingRemote = false;
           }
+          if (anyMerged) setTimeout(() => this.pushNow(false), 0);
         }
       } else if (msg.type === 'print_job' && msg.invoice) {
         const isDesktop = !window.matchMedia('(max-width: 1024px)').matches;
