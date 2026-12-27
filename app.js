@@ -6276,17 +6276,64 @@ function renderReports() {
 // ==================== تقرير المطابقة الأسبوعي والنسخ الاحتياطي ====================
 function computeWeeklyReconciliation() {
   const clients = (state.clients || []).filter(c => c && c.id !== 'c1' && !c.isDeleted);
-  const sumOpening = sumList(clients, c => toNum(c.openingDebt));
   const clientIds = new Set(clients.map(c => String(c.id)));
-  const sumCreditInvoices = sumList((state.invoices || []).filter(i => !i.isDeleted && i.status === 'active' && clientIds.has(String(i.clientId))), i => toNum(i.remaining));
-  const sumDirectSales = sumList((state.directSales || []).filter(s => s && !s.isDeleted && clientIds.has(String(s.clientId))), s => toNum(s.remaining));
-  const sumPayments = sumList((state.payments || []).filter(p => !p.isDeleted && clientIds.has(String(p.clientId))), p => toNum(p.amount));
-  const sumNonCashReturns = sumList((state.returns || []).filter(r => !r.isDeleted && clientIds.has(String(r.clientId))), r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
+  const sumOpening = sumList(clients, c => toNum(c.openingDebt));
+  const activeInvoices = (state.invoices || []).filter(i => i && !i.isDeleted && i.status === 'active' && clientIds.has(String(i.clientId)));
+  const activeDirectSales = (state.directSales || []).filter(s => s && !s.isDeleted && clientIds.has(String(s.clientId)));
+  const activePayments = (state.payments || []).filter(p => p && !p.isDeleted && clientIds.has(String(p.clientId)));
+  const activeReturns = (state.returns || []).filter(r => r && !r.isDeleted && clientIds.has(String(r.clientId)));
+  const sumCreditInvoices = sumList(activeInvoices, i => toNum(i.remaining));
+  const sumDirectSales = sumList(activeDirectSales, s => toNum(s.remaining));
+  const sumPayments = sumList(activePayments, p => toNum(p.amount));
+  const sumNonCashReturns = sumList(activeReturns, r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
   const expectedTotal = roundMoney(sumOpening + sumCreditInvoices + sumDirectSales - sumPayments - sumNonCashReturns);
   const actualSumBalances = roundMoney(sumList(clients, c => getClientRawBalance(c.id)));
   const diff = roundMoney(actualSumBalances - expectedTotal);
-  const balanced = Math.abs(diff) < 0.01;
-  return { sumOpening, sumCreditSales: roundMoney(sumCreditInvoices + sumDirectSales), sumPayments, sumNonCashReturns, expectedTotal, actualSumBalances, diff, balanced };
+
+  // فحص مستقل لسلامة بيانات التوزيع المخزنة، وليس مجرد إعادة حساب الرصيد بالمعادلة نفسها.
+  const allocated = new Map();
+  let missingAllocationRecords = 0;
+  const addAllocation = (key, amount) => {
+    if (!key) return;
+    allocated.set(key, roundMoney((allocated.get(key) || 0) + toNum(amount)));
+  };
+  activePayments.forEach(p => {
+    if (!Array.isArray(p.allocations)) { missingAllocationRecords++; return; }
+    p.allocations.forEach(a => {
+      if (a && a.invoiceId != null) addAllocation('invoice:' + String(a.invoiceId), a.amount);
+      else if (a && a.directSaleId != null) addAllocation('directSale:' + String(a.directSaleId), a.amount);
+    });
+  });
+  activeReturns.filter(r => r.refundType !== 'cash' || toNum(r.debtApplied) > 0).forEach(r => {
+    if (!Array.isArray(r.allocations)) { missingAllocationRecords++; return; }
+    r.allocations.forEach(a => {
+      if (a && a.invoiceId != null) addAllocation('invoice:' + String(a.invoiceId), a.amount);
+      else if (a && a.directSaleId != null) addAllocation('directSale:' + String(a.directSaleId), a.amount);
+    });
+  });
+  let allocationMismatchCount = 0;
+  activeInvoices.forEach(inv => {
+    const expectedSettled = allocated.get('invoice:' + String(inv.id)) || 0;
+    if (Math.abs(roundMoney(toNum(inv.settled) - expectedSettled)) >= 0.01) allocationMismatchCount++;
+  });
+  activeDirectSales.forEach(sale => {
+    const expectedSettled = allocated.get('directSale:' + String(sale.id)) || 0;
+    if (Math.abs(roundMoney(toNum(sale.settled) - expectedSettled)) >= 0.01) allocationMismatchCount++;
+  });
+
+  const balanced = Math.abs(diff) < 0.01 && missingAllocationRecords === 0 && allocationMismatchCount === 0;
+  return {
+    sumOpening,
+    sumCreditSales: roundMoney(sumCreditInvoices + sumDirectSales),
+    sumPayments,
+    sumNonCashReturns,
+    expectedTotal,
+    actualSumBalances,
+    diff,
+    allocationMismatchCount,
+    missingAllocationRecords,
+    balanced
+  };
 }
 window.computeWeeklyReconciliation = computeWeeklyReconciliation;
 
@@ -6298,7 +6345,11 @@ function renderWeeklyReconciliationReport() {
     <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
       <h3 class="text-sm font-bold text-ashour"><i class="fa-solid fa-scale-balanced ${rec.balanced ? 'text-emerald-600' : 'text-rose-600'}"></i> تقرير المطابقة الأسبوعي لحسابات الزبائن</h3>
       <span class="text-xs font-extrabold px-2.5 py-1 rounded-lg border ${rec.balanced ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-rose-50 border-rose-300 text-rose-700'}">
-        ${rec.balanced ? 'مطابق تماماً ✓ (فرق: 0)' : `⚠️ يوجد فرق مالي: ${fmtCur(rec.diff)}`}
+        ${rec.missingAllocationRecords > 0
+          ? `⚠️ تعذر فحص توزيع ${rec.missingAllocationRecords} حركة قديمة`
+          : rec.allocationMismatchCount > 0
+            ? `⚠️ اختلاف في توزيع ${rec.allocationMismatchCount} سجل`
+            : (Math.abs(rec.diff) >= 0.01 ? `⚠️ يوجد فرق مالي: ${fmtCur(rec.diff)}` : 'مطابق حسابياً وتوزيعاً ✓')}
       </span>
     </div>
     <div class="grid grid-cols-2 md:grid-cols-6 gap-2 text-center text-xs font-bold num-tabular">
