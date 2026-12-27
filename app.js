@@ -1823,6 +1823,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
       debtClosed: remaining <= 0,
       profit: roundMoney(total - cost), status: 'active',
       exchangeRate: getRate(), exchangeRateUsd: sypToUsd(total),
+      priceMode: currentPriceMode,
       clientBalanceSnapshot: balanceSnapshotBefore,
       originalCashTs: oldInv ? (oldInv.originalCashTs || oldInv.ts || Date.now()) : Date.now(),
       cashPaidAtOriginal,
