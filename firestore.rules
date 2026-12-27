@@ -10,7 +10,10 @@ service cloud.firestore {
     }
 
     function createNotArchived() {
-      return !('isDeleted' in request.resource.data) || request.resource.data.isDeleted != true;
+      return (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted != true)
+        && !('deletedAt' in request.resource.data)
+        && !('deletedReason' in request.resource.data)
+        && !('cancelledAt' in request.resource.data);
     }
 
     function updateDoesNotArchive() {
