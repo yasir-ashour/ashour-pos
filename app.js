@@ -6512,6 +6512,7 @@ async function changePinCode() {
   const oldPin = ($('oldPinInput')?.value || '').trim();
   const newPin = ($('newPinInput')?.value || '').trim();
   if (!/^\d{4}$/.test(newPin)) return warn('رمز غير صالح', 'يجب أن يتكون رمز PIN من 4 أرقام');
+  if (newPin === '1234') return warn('رمز غير مسموح', 'لا يمكن استخدام الرمز الافتراضي 1234. اختر رمزاً جديداً.');
   const oldH = await hashPin(oldPin, state.pinSalt);
   if (oldH !== state.pinHash) return warn('خطأ', 'الرمز الحالي غير صحيح', 'error');
   if (!navigator.onLine || !window.firebaseFunctions || !window.FireSync || !window.FireSync.currentUser) {
