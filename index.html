@@ -294,6 +294,47 @@ tailwind.config = {
 
     #printableReceipt #recStoreName { font-size: 18px !important; }
     #printableReceipt #recTotal { font-size: 17px !important; }
+
+    /* فرض التخطيط العربي صراحةً داخل الطباعة؛ dir على الحاوية وحده لا يكفي لعناصر flex والجداول */
+    #printableReceipt {
+      direction: rtl !important;
+      text-align: right !important;
+      unicode-bidi: isolate !important;
+    }
+    #printableReceipt .flex.justify-between {
+      direction: ltr !important;
+      flex-direction: row-reverse !important;
+      justify-content: space-between !important;
+      width: 100% !important;
+    }
+    #printableReceipt .flex.justify-between > span:first-child {
+      text-align: right !important;
+      direction: rtl !important;
+      margin-left: auto !important;
+    }
+    #printableReceipt .flex.justify-between > span:last-child {
+      text-align: left !important;
+      direction: rtl !important;
+      margin-right: auto !important;
+    }
+    #printableReceipt table {
+      direction: rtl !important;
+      writing-mode: horizontal-tb !important;
+    }
+    #printableReceipt thead,
+    #printableReceipt tbody,
+    #printableReceipt tr {
+      direction: rtl !important;
+    }
+    #printableReceipt th:first-child,
+    #printableReceipt td:first-child {
+      text-align: right !important;
+      direction: rtl !important;
+    }
+    #printableReceipt th:not(:first-child),
+    #printableReceipt td:not(:first-child) {
+      text-align: center !important;
+    }
   }
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: #e2e8f0; }
