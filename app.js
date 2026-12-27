@@ -2083,13 +2083,18 @@ function applyServerArchiveResult(op, result) {
     const item = (state[collection] || []).find(x => String(x.id) === String(id));
     if (!item) return;
     if (action === 'cancel') { item.status = 'cancelled'; item.cancelledAt = now; }
-    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = 'pin_authorized_archive'; if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
+    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = op.action === 'replace' ? 'invoice_edited' : (result && result.relatedReason && op.collection === 'invoices' ? result.relatedReason : 'pin_authorized_archive'); if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
     item._localTs = now; item._isDirty = true;
   };
   update(op.collection, op.docId, op.action);
   if (result && result.relatedIds) {
     (result.relatedIds.returns || []).forEach(id => update('returns', id, 'archive'));
     (result.relatedIds.payments || []).forEach(id => update('payments', id, 'archive'));
+    const reason = result.relatedReason;
+    if (reason) {
+      (result.relatedIds.returns || []).forEach(id => { const x = (state.returns || []).find(v => String(v.id) === String(id)); if (x) x.deletedReason = reason; });
+      (result.relatedIds.payments || []).forEach(id => { const x = (state.payments || []).find(v => String(v.id) === String(id)); if (x) x.deletedReason = reason; });
+    }
   }
   if (op.collection === 'invoices') {
     const inv = (state.invoices || []).find(x => String(x.id) === String(op.docId));
