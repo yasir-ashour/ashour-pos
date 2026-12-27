@@ -3593,13 +3593,14 @@ function renderClientLedger(clientId) {
         <td class="p-2.5 text-xs text-slate-600">${itemsSummary}</td>
         <td class="p-2.5 font-bold">${fmtCur(inv.total)}</td>
         <td class="p-2.5 text-emerald-700">${fmtCur(paidTotal)}</td>
+        <td class="p-2.5 text-amber-700">${fmtCur(inv.returnSettled)}</td>
         <td class="p-2.5 font-bold ${out > 0 ? 'text-rose-600' : 'text-emerald-600'}">${out > 0 ? fmtCur(out) : 'مسددة'}</td>
         <td class="p-2.5 text-center whitespace-nowrap">
           <button type="button" onclick="reprintInvoice('${esc(inv.id)}')" class="bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg text-xs font-bold"><i class="fa-solid fa-print"></i></button>
           <button type="button" onclick="returnInvoiceToCart('${esc(inv.id)}')" class="bg-amber-100 text-amber-800 hover:bg-amber-200 px-2.5 py-1 rounded-lg text-xs font-bold"><i class="fa-solid fa-pen"></i></button>
         </td>
       </tr>`;
-    }).join('') || `<tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد فواتير مطابقة</td></tr>`;
+    }).join('') || `<tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد فواتير مطابقة</td></tr>`;
   }
 
   // 3.3 + 3.9 تبويب الدفعات
@@ -4263,13 +4264,13 @@ function printClientStatementPDF() {
     </div>
 
     <h3>الفواتير (${invs.length})</h3>
-    <table><thead><tr><th>التاريخ</th><th>رقم الفاتورة</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th></tr></thead><tbody>
-      ${invs.map(i => `<tr><td>${esc(i.date)}</td><td>${esc(i.id)}</td><td>${fmtCur(i.total)}</td><td>${fmtCur(invoicePaidTotal(i))}</td><td style="font-weight:700;color:${invOutstanding(i)>0?'#be123c':'#047857'}">${fmtCur(invOutstanding(i))}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد فواتير</td></tr>'}
+    <table><thead><tr><th>التاريخ</th><th>رقم الفاتورة</th><th>الإجمالي</th><th>المدفوع</th><th>المرتجعات/التسويات</th><th>المتبقي</th></tr></thead><tbody>
+      ${invs.map(i => `<tr><td>${esc(i.date)}</td><td>${esc(i.id)}</td><td>${fmtCur(i.total)}</td><td>${fmtCur(invoicePaidTotal(i))}</td><td>${fmtCur(i.returnSettled)}</td><td style="font-weight:700;color:${invOutstanding(i)>0?'#be123c':'#047857'}">${fmtCur(invOutstanding(i))}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد فواتير</td></tr>'}
     </tbody></table>
 
     ${dSales.length ? `<h3>المبيعات المباشرة (${dSales.length})</h3>
-    <table><thead><tr><th>التاريخ</th><th>البيان</th><th>الإجمالي</th><th>إجمالي المدفوع</th><th>المتبقي</th></tr></thead><tbody>
-      ${dSales.map(s => `<tr><td>${esc(s.date || '')}</td><td>${esc(s.name || 'بيع مباشر')}</td><td>${fmtCur(s.total)}</td><td>${fmtCur(directSalePaidTotal(s))}</td><td>${fmtCur(directSaleOutstanding(s))}</td></tr>`).join('')}
+    <table><thead><tr><th>التاريخ</th><th>البيان</th><th>الإجمالي</th><th>إجمالي المدفوع</th><th>المرتجعات/التسويات</th><th>المتبقي</th></tr></thead><tbody>
+      ${dSales.map(s => `<tr><td>${esc(s.date || '')}</td><td>${esc(s.name || 'بيع مباشر')}</td><td>${fmtCur(s.total)}</td><td>${fmtCur(directSalePaidTotal(s))}</td><td>${fmtCur(s.returnSettled)}</td><td>${fmtCur(directSaleOutstanding(s))}</td></tr>`).join('')}
     </tbody></table>` : ''}
 
     <h3>الدفعات المسجلة (${pays.length})</h3>
