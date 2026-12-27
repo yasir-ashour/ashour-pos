@@ -441,7 +441,7 @@ tailwind.config = {
       text-align: center !important;
     }
 
-    /* الإصدار v153: منطقة طباعة آمنة لطابعة 80mm (عرض الطباعة الفعلي 72mm) لمنع قص الحافة اليمنى */
+    /* الإصدار v160: طباعة حرارية بعرض 76mm وتوسيط تلقائي داخل ورق 80mm */
     #printableReceipt {
       width: var(--rw, 76mm) !important;
       max-width: var(--rw, 76mm) !important;
@@ -2416,13 +2416,13 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 
 <!-- ثم استدعاء ملفك -->
 <script src="auth-login.js?v=158"></script>
-<script src="firebase-sync.js?v=158"></script>
+<script src="firebase-sync.js?v=160"></script>
 <script src="db.js?v=158"></script>
-<script src="app.js?v=158"></script>
+<script src="app.js?v=160"></script>
 <script src="updates.js?v=158"></script>
-<script src="upgrade.js?v=158"></script>
-<script src="local-sync.js?v=158"></script>
-<script src="printer-settings.js?v=158"></script>
+<script src="upgrade.js?v=160"></script>
+<script src="local-sync.js?v=160"></script>
+<script src="printer-settings.js?v=160"></script>
 <script src="dashboard.js?v=158"></script>
 
 <script>
