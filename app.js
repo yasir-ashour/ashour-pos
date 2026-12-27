@@ -1794,8 +1794,6 @@ async function _checkoutPOSInner(shouldPrint = true) {
         auditType: 'تعديل فاتورة', auditDetails: `${oldInv.id} ← ${invId}`
       });
       if (!archiveResult || !archiveResult.ok) return;
-      oldInv.isDeleted = true; oldInv.deletedAt = Date.now(); oldInv.replacedBy = invId;
-      oldInv._localTs = Date.now(); oldInv._isDirty = true;
       archivedOld = true;
     }
 
@@ -1908,24 +1906,9 @@ async function _checkoutPOSInner(shouldPrint = true) {
         s.inv.debtClosed = s.debtClosed;
       });
       let serverOriginalRestored = false;
-      if (archivedOld && navigator.onLine && window.firebase && firebase.functions && firebase.auth().currentUser) {
-        try {
-          const restoreOriginal = firebase.functions().httpsCallable('restoreFailedInvoiceEdit');
-          await restoreOriginal({ invoiceId: String(oldInv.id), replacementId: String(inv.id) });
-          serverOriginalRestored = true;
-        } catch (restoreError) {
-          console.error('restoreFailedInvoiceEdit', restoreError);
-          const code = String(restoreError && restoreError.code || '');
-          if (/unavailable|deadline-exceeded|network-request-failed/.test(code) || !navigator.onLine) {
-            queuePendingInvoiceEditRestore(oldInv.id, inv.id);
-            warn('تم تعليق الاستعادة', 'حُفظ طلب استعادة الفاتورة الأصلية محلياً، وسيُعاد تنفيذه عند عودة الاتصال.');
-          } else {
-            warn('تنبيه مهم', 'تعذر استعادة الفاتورة الأصلية تلقائياً بعد فشل الحفظ. بقيت مؤرشفة على الخادم، راجع الأرشيف قبل إعادة المحاولة.', 'warning');
-          }
-        }
-      } else if (archivedOld) {
+      if (archivedOld) {
         queuePendingInvoiceEditRestore(oldInv.id, inv.id);
-        warn('تم تعليق الاستعادة', 'حُفظ طلب استعادة الفاتورة الأصلية محلياً، وسيُعاد تنفيذه عند عودة الاتصال.');
+        warn('تم تعليق الاستعادة', 'حُفظ طلب الاستعادة محلياً. ستتم مراجعة وجود الفاتورة البديلة على السحابة قبل استعادة الأصل.');
       }
       if (serverOriginalRestored) {
         const restoreLinked = (arr) => (arr || []).forEach(item => {
@@ -2142,7 +2125,7 @@ function applyServerArchiveResult(op, result) {
     const item = (state[collection] || []).find(x => String(x.id) === String(id));
     if (!item) return;
     if (action === 'cancel') { item.status = 'cancelled'; item.cancelledAt = now; }
-    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = op.action === 'replace' ? 'invoice_edited' : (result && result.relatedReason && op.collection === 'invoices' ? result.relatedReason : 'pin_authorized_archive'); if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
+    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = op.action === 'replace' ? 'invoice_edited' : 'pin_authorized_archive'; if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
     item._localTs = now; item._isDirty = true;
   };
   if (op.action === 'archive-company-product') {
@@ -2199,34 +2182,331 @@ async function enqueuePendingArchive(op) {
   return { queued: true };
 }
 
-async function executePendingArchive(op, pin) {
-  const allowed=['invoices','payments','returns','purchases','companyPayments','personDebts','dailyCloses','orders','directSales','noInvoiceItems','refunds','heldInvoices','products','companies'];
-  if(!allowed.includes(op.collection)||!op.docId||String(op.docId).includes('/')) throw new Error('طلب الأرشفة غير صالح.');
-  const target=(state[op.collection]||[]).find(x=>String(x.id)===String(op.docId));
-  if(!target) throw new Error('السجل غير موجود محلياً؛ حدّث البيانات ثم أعد المحاولة.');
-  if(op.action==='replace'&&(target.status!=='active'||(target.isDeleted&&String(target.replacedBy||'')!==String(op.replacementId||'')))) throw new Error('الفاتورة لم تعد نشطة أو سبق تعديلها على جهاز آخر.');
-  if(op.action==='replace'&&(!op.replacementId||String(op.replacementId).includes('/'))) throw new Error('معرّف الفاتورة البديلة غير صالح.');
-  if(op.collection==='dailyCloses'&&target.type!=='expense') throw new Error('يسمح بأرشفة المصروف فقط من هذه المجموعة.');
-  if(op.action==='archive-company-product') {
-    const ps=Array.isArray(target.products)?target.products:[];
-    if(!ps.some((p,i)=>p&&String(p.id||stableCompanyProductId(target.id,i,p.name))===String(op.productId))) throw new Error('منتج الشركة غير موجود.');
+async function ensureArchiveCloudReady() {
+  if (!navigator.onLine) throw new Error('الأرشفة واستعادة الفاتورة تتطلبان اتصالاً مباشراً بالإنترنت.');
+  const user = window.firebaseAuth && window.firebaseAuth.currentUser;
+  const sync = window.FireSync;
+  if (!user || !sync || !window.firebaseDB || !sync.currentUser || sync.currentUser.uid !== user.uid) {
+    throw new Error('سجّل الدخول إلى المزامنة السحابية أولاً.');
   }
-  const relatedReturns=op.collection==='invoices'?(state.returns||[]).filter(x=>x&&String(x.invoiceId)===String(op.docId)&&!x.isDeleted):[];
-  const relatedPayments=op.collection==='invoices'?(state.payments||[]).filter(x=>x&&String(x.invoiceId)===String(op.docId)&&!x.isDeleted):[];
-  if(relatedReturns.length>=200||relatedPayments.length>=200) throw new Error('عدد السجلات المرتبطة كبير؛ أوقفنا الأرشفة لحماية الحسابات.');
-  const reason=op.action==='replace'?'invoice_edited':(op.action==='cancel'?'invoice_cancelled':'invoice_archived');
-  const result={archivedAt:Date.now(),relatedReason:reason,relatedIds:{returns:relatedReturns.map(x=>String(x.id)),payments:relatedPayments.map(x=>String(x.id))}};
-  applyServerArchiveResult(op,result);
-  [ ...relatedReturns, ...relatedPayments ].forEach(x=>{x.deletedReason=reason;});
-  logAudit(op.auditType||'أرشفة سجل',op.auditDetails||(op.collection+': '+op.docId));
-  const ok=await saveToStorage({touchTime:false});
-  if(!ok) throw new Error('تعذر حفظ التغيير محلياً؛ لم نعلن نجاح الأرشفة.');
-  if(typeof renderAll==='function') renderAll();
-  if(op.collection==='companies'&&typeof renderCompaniesGrid==='function') renderCompaniesGrid();
-  if(op.collection==='dailyCloses'&&typeof renderReports==='function') renderReports();
-  return result;
+  if (!sync._loadedOnce || sync._wiping || sync._wipingRemote || sync._quotaBlocked) {
+    throw new Error('المزامنة لم تكتمل أو أنها متوقفة حالياً. أعد المزامنة ثم حاول مجدداً.');
+  }
+  if (typeof sync.saveToCloud !== 'function' || typeof sync._pendingUploadCount !== 'function') {
+    throw new Error('تعذر التحقق من حالة المزامنة؛ أوقفنا العملية لحماية الحسابات.');
+  }
+  const synced = await sync.saveToCloud(state);
+  if (synced !== true || sync._pendingUploadCount() !== 0 || sync._pendingSave || sync._isRemoteUpdate) {
+    throw new Error('توجد بيانات لم تكتمل مزامنتها. استخدم زر «إعادة المزامنة الآن» ثم أعد المحاولة.');
+  }
+  if (!window.AshourDB || typeof AshourDB.getSyncQueue !== 'function') {
+    throw new Error('تعذر التحقق من طابور المزامنة المحلي؛ أوقفنا العملية لحماية البيانات.');
+  }
+  const queue = await AshourDB.getSyncQueue();
+  if (Array.isArray(queue) && queue.length) {
+    throw new Error('توجد عمليات محلية بانتظار الرفع. أكمل المزامنة أولاً ثم أعد المحاولة.');
+  }
+  return { uid: user.uid, db: window.firebaseDB, sync };
 }
 
+async function archiveGetFromServer(ref, label) {
+  const snap = await ref.get({ source: 'server' });
+  if (!snap || (snap.metadata && snap.metadata.fromCache)) {
+    throw new Error('لم نتمكن من قراءة ' + label + ' مباشرة من الخادم؛ لم يتم إجراء أي تغيير.');
+  }
+  return snap;
+}
+
+function archiveSnapshotData(snap) {
+  const data = snap && snap.exists ? (snap.data() || {}) : {};
+  return { ...data, id: data.id != null ? data.id : (snap ? snap.id : undefined) };
+}
+
+function archiveCheckLocalConflict(collection, remote, sync) {
+  const local = (state[collection] || []).find(x => x && String(x.id) === String(remote.id));
+  if (!local) return;
+  if (local._isDirty) throw new Error('يوجد تعديل محلي غير متزامن في سجل مرتبط (' + collection + ' / ' + remote.id + '). أوقفنا العملية حتى لا نفقده.');
+  const localTs = typeof sync._touched === 'function' ? sync._touched(local) : Math.max(Number(local.updatedAt) || 0, Number(local._localTs) || 0);
+  const remoteTs = typeof sync._touched === 'function' ? sync._touched(remote) : Math.max(Number(remote.updatedAt) || 0, Number(remote._localTs) || 0);
+  if (localTs > remoteTs) {
+    throw new Error('توجد نسخة محلية أحدث من السحابة في سجل ' + collection + ' (' + remote.id + '). أعد المزامنة قبل المتابعة.');
+  }
+}
+
+function archiveApplyLocalSnapshot(collection, remote, setFields = {}, removeFields = []) {
+  if (!Array.isArray(state[collection])) state[collection] = [];
+  const arr = state[collection];
+  const id = String(remote.id);
+  const index = arr.findIndex(x => x && String(x.id) === id);
+  const sync = window.FireSync;
+  let merged = index >= 0 && sync && typeof sync._mergeById === 'function'
+    ? sync._mergeById([arr[index]], [remote], collection)[0]
+    : { ...(index >= 0 ? arr[index] : {}), ...remote };
+  if (!merged) merged = { ...remote };
+  Object.assign(merged, setFields);
+  removeFields.forEach(key => { delete merged[key]; });
+  delete merged._isDirty;
+  delete merged._cloudFail;
+  merged._localTs = Number(merged._localTs) || Number(merged.updatedAt) || Date.now();
+  merged._mirroredAt = Date.now();
+
+  // حافظ على هوية كائن السجل حتى تبقى المراجع النشطة مثل oldInv متزامنة.
+  if (index >= 0) {
+    const current = arr[index];
+    Object.keys(current).forEach(key => { if (!(key in merged)) delete current[key]; });
+    Object.assign(current, merged);
+    merged = current;
+  } else {
+    arr.push(merged);
+  }
+  if (sync && typeof sync._rememberCloudDoc === 'function') sync._rememberCloudDoc(collection, merged);
+  return merged;
+}
+
+async function releaseInvoiceArchiveLock(db, uid, invoiceId, lockToken) {
+  if (!lockToken) return;
+  const ref = db.collection('users').doc(uid).collection('invoices').doc(String(invoiceId));
+  const FieldValue = window.firebase && window.firebase.firestore && window.firebase.firestore.FieldValue;
+  if (!FieldValue) return;
+  try {
+    await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists || String((snap.data() || {}).archiveLockId || '') !== String(lockToken)) return;
+      const now = Date.now();
+      tx.update(ref, {
+        archiveLockId: FieldValue.delete(),
+        archiveLockAt: FieldValue.delete(),
+        updatedAt: now,
+        _localTs: now,
+        _serverTs: FieldValue.serverTimestamp()
+      });
+    });
+  } catch (e) {
+    console.error('release invoice archive lock', e);
+  }
+}
+
+async function executePendingArchive(op, pin) {
+  const allowed = ['invoices','payments','returns','purchases','companyPayments','personDebts','dailyCloses','orders','directSales','noInvoiceItems','refunds','heldInvoices','products','companies'];
+  if (!op || !allowed.includes(op.collection) || !op.docId || String(op.docId).length > 180 || String(op.docId).includes('/')) {
+    throw new Error('طلب الأرشفة غير صالح.');
+  }
+  if ((op.action === 'cancel' || op.action === 'replace') && op.collection !== 'invoices') {
+    throw new Error('الإلغاء وتعديل النسخة السابقة متاحان للفواتير فقط.');
+  }
+  if (op.action === 'replace' && (!op.replacementId || String(op.replacementId).length > 180 || String(op.replacementId).includes('/'))) {
+    throw new Error('معرّف الفاتورة البديلة غير صالح.');
+  }
+  if (op.action === 'archive-company-product' && (op.collection !== 'companies' || !op.productId || String(op.productId).includes('/'))) {
+    throw new Error('معرّف منتج الشركة غير صالح.');
+  }
+
+  const ctx = await ensureArchiveCloudReady();
+  const { uid, db, sync } = ctx;
+  const FieldValue = window.firebase && window.firebase.firestore && window.firebase.firestore.FieldValue;
+  if (!FieldValue) throw new Error('مكتبة Firestore غير جاهزة.');
+  const collectionRef = db.collection('users').doc(uid).collection(op.collection);
+  const targetRef = collectionRef.doc(String(op.docId));
+  let lockToken = null;
+  let invoiceTarget = null;
+
+  try {
+    if (op.collection === 'invoices') {
+      lockToken = 'archive_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
+      invoiceTarget = await db.runTransaction(async tx => {
+        const snap = await tx.get(targetRef);
+        if (!snap.exists) throw new Error('الفاتورة غير موجودة على السحابة.');
+        const target = archiveSnapshotData(snap);
+        const now = Date.now();
+        const activeLock = String(target.archiveLockId || '');
+        const lockAt = Number(target.archiveLockAt) || 0;
+        if (activeLock && now - lockAt < 120000) {
+          throw new Error('توجد عملية أرشفة أخرى تعمل على هذه الفاتورة. انتظر ثم أعد المحاولة.');
+        }
+        if (op.action === 'replace') {
+          if (target.isDeleted === true && String(target.replacedBy || '') !== String(op.replacementId)) {
+            throw new Error('تم تعديل أو أرشفة الفاتورة من جهاز آخر؛ أعد تحميلها قبل المتابعة.');
+          }
+          if (target.status !== 'active') throw new Error('الفاتورة لم تعد نشطة؛ أعد تحميلها قبل تعديلها.');
+        }
+        if (op.collection === 'dailyCloses' && target.type !== 'expense') {
+          throw new Error('يسمح بأرشفة المصروف فقط من هذه المجموعة.');
+        }
+        tx.update(targetRef, {
+          archiveLockId: lockToken,
+          archiveLockAt: now,
+          updatedAt: now,
+          _localTs: now,
+          _serverTs: FieldValue.serverTimestamp()
+        });
+        return target;
+      });
+      archiveCheckLocalConflict('invoices', invoiceTarget, sync);
+
+      const returnsRef = db.collection('users').doc(uid).collection('returns');
+      const paymentsRef = db.collection('users').doc(uid).collection('payments');
+      const [returnsSnap, paymentsSnap] = await Promise.all([
+        returnsRef.where('invoiceId', '==', String(op.docId)).limit(200).get({ source: 'server' }),
+        paymentsRef.where('invoiceId', '==', String(op.docId)).limit(200).get({ source: 'server' })
+      ]);
+      if ((returnsSnap.metadata && returnsSnap.metadata.fromCache) || (paymentsSnap.metadata && paymentsSnap.metadata.fromCache)) {
+        throw new Error('تعذر جلب السجلات المرتبطة مباشرة من السحابة.');
+      }
+      if (returnsSnap.size >= 200 || paymentsSnap.size >= 200) {
+        throw new Error('عدد السجلات المرتبطة بلغ 200 أو أكثر؛ أوقفنا العملية لحماية الحسابات.');
+      }
+
+      const relatedReturns = returnsSnap.docs.map(doc => ({ snap: doc, data: archiveSnapshotData(doc) }));
+      const relatedPayments = paymentsSnap.docs.map(doc => ({ snap: doc, data: archiveSnapshotData(doc) }));
+      relatedReturns.forEach(x => archiveCheckLocalConflict('returns', x.data, sync));
+      relatedPayments.forEach(x => archiveCheckLocalConflict('payments', x.data, sync));
+
+      // أي سجل مرتبط موجود محلياً يجب أن يظهر في قراءة الخادم أيضاً.
+      [['returns', relatedReturns], ['payments', relatedPayments]].forEach(([name, remoteItems]) => {
+        const remoteIds = new Set(remoteItems.map(x => String(x.data.id)));
+        (state[name] || []).forEach(local => {
+          if (!local || String(local.invoiceId || '') !== String(op.docId)) return;
+          if (local._isDirty) throw new Error('يوجد ' + (name === 'returns' ? 'مرتجع' : 'تسديد') + ' غير متزامن لهذه الفاتورة؛ لم يتم تغيير أي سجل.');
+          if (!remoteIds.has(String(local.id))) {
+            throw new Error('يوجد سجل مرتبط محلياً وغير موجود في قراءة السحابة (' + name + ' / ' + local.id + '). أعد المزامنة أولاً.');
+          }
+        });
+      });
+
+      const now = Date.now();
+      const reason = op.action === 'replace' ? 'invoice_edited' : (op.action === 'cancel' ? 'invoice_cancelled' : 'invoice_archived');
+      const batch = db.batch();
+      const targetPatch = {
+        archiveLockId: FieldValue.delete(),
+        archiveLockAt: FieldValue.delete(),
+        updatedAt: now,
+        _localTs: now,
+        _serverTs: FieldValue.serverTimestamp()
+      };
+      const targetLocalPatch = { updatedAt: now, _localTs: now };
+      const targetRemove = ['archiveLockId', 'archiveLockAt'];
+      if (op.action === 'cancel') {
+        if (invoiceTarget.status !== 'cancelled') {
+          targetPatch.status = 'cancelled';
+          targetPatch.cancelledAt = now;
+          targetLocalPatch.status = 'cancelled';
+          targetLocalPatch.cancelledAt = now;
+        }
+      } else if (invoiceTarget.isDeleted !== true) {
+        targetPatch.isDeleted = true;
+        targetPatch.deletedAt = now;
+        targetPatch.deletedReason = op.action === 'replace' ? 'invoice_edited' : 'pin_authorized_archive';
+        targetLocalPatch.isDeleted = true;
+        targetLocalPatch.deletedAt = now;
+        targetLocalPatch.deletedReason = targetPatch.deletedReason;
+        if (op.action === 'replace') {
+          targetPatch.replacedBy = String(op.replacementId);
+          targetLocalPatch.replacedBy = String(op.replacementId);
+        }
+      }
+      batch.update(targetRef, targetPatch);
+
+      relatedReturns.forEach(({ snap, data }) => {
+        if (data.isDeleted === true) return;
+        batch.update(snap.ref, {
+          isDeleted: true, deletedAt: now, deletedReason: reason,
+          updatedAt: now, _localTs: now, _serverTs: FieldValue.serverTimestamp()
+        });
+      });
+      relatedPayments.forEach(({ snap, data }) => {
+        if (data.isDeleted === true) return;
+        batch.update(snap.ref, {
+          isDeleted: true, deletedAt: now, deletedReason: reason,
+          updatedAt: now, _localTs: now, _serverTs: FieldValue.serverTimestamp()
+        });
+      });
+      await batch.commit();
+      lockToken = null; // أزالته الدفعة الذرية مع أرشفة الفاتورة ومرتبطاتها.
+
+      archiveApplyLocalSnapshot('invoices', invoiceTarget, targetLocalPatch, targetRemove);
+      relatedReturns.forEach(({ data }) => {
+        const patch = data.isDeleted === true ? {} : { isDeleted: true, deletedAt: now, deletedReason: reason, updatedAt: now, _localTs: now };
+        archiveApplyLocalSnapshot('returns', data, patch);
+      });
+      relatedPayments.forEach(({ data }) => {
+        const patch = data.isDeleted === true ? {} : { isDeleted: true, deletedAt: now, deletedReason: reason, updatedAt: now, _localTs: now };
+        archiveApplyLocalSnapshot('payments', data, patch);
+      });
+
+      if (typeof recalculateClientAllocations === 'function') {
+        recalculateClientAllocations(invoiceTarget.clientId);
+      }
+      logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || ('invoices: ' + op.docId));
+      const saved = await saveToStorage({ touchTime: false });
+      if (!saved) {
+        await warn('تم اعتماد الأرشفة سحابياً', 'اكتمل تحديث الفاتورة ومرتبطاتها في السحابة، لكن تعذر حفظ النسخة المحلية. أعد تحميل الصفحة لإعادة جلب الحالة الصحيحة.', 'warning');
+      }
+      if (typeof renderAll === 'function') renderAll();
+      return {
+        archivedAt: now,
+        relatedReason: reason,
+        relatedIds: {
+          returns: relatedReturns.map(x => String(x.data.id)),
+          payments: relatedPayments.map(x => String(x.data.id))
+        }
+      };
+    }
+
+    const snap = await archiveGetFromServer(targetRef, 'السجل المطلوب');
+    if (!snap.exists) throw new Error('السجل المطلوب غير موجود على السحابة.');
+    const target = archiveSnapshotData(snap);
+    archiveCheckLocalConflict(op.collection, target, sync);
+    if (op.collection === 'dailyCloses' && target.type !== 'expense') {
+      throw new Error('يسمح بأرشفة المصروف فقط من هذه المجموعة.');
+    }
+
+    const now = Date.now();
+    const batch = db.batch();
+    let localPatch = { updatedAt: now, _localTs: now };
+    if (op.action === 'archive-company-product') {
+      const products = Array.isArray(target.products) ? target.products : [];
+      const found = products.some((p, i) => p && String(p.id || stableCompanyProductId(target.id, i, p.name)) === String(op.productId));
+      if (!found) throw new Error('منتج الشركة غير موجود على السحابة.');
+      const ids = new Set((Array.isArray(target.archivedProductIds) ? target.archivedProductIds : []).map(String));
+      ids.add(String(op.productId));
+      const archivedProductIds = Array.from(ids);
+      batch.update(targetRef, {
+        archivedProductIds, updatedAt: now, _localTs: now,
+        _serverTs: FieldValue.serverTimestamp()
+      });
+      localPatch = { archivedProductIds, updatedAt: now, _localTs: now };
+    } else {
+      if (target.isDeleted !== true) {
+        batch.update(targetRef, {
+          isDeleted: true, deletedAt: now, deletedReason: 'pin_authorized_archive',
+          updatedAt: now, _localTs: now, _serverTs: FieldValue.serverTimestamp()
+        });
+        localPatch = {
+          isDeleted: true, deletedAt: now, deletedReason: 'pin_authorized_archive',
+          updatedAt: now, _localTs: now
+        };
+      }
+    }
+    if (op.action !== 'archive-company-product' && target.isDeleted === true) {
+      // لا نغيّر سبب أو تاريخ أرشفة سابقة.
+      localPatch = {};
+    }
+    await batch.commit();
+    archiveApplyLocalSnapshot(op.collection, target, localPatch);
+    logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
+    const saved = await saveToStorage({ touchTime: false });
+    if (!saved) {
+      await warn('تم اعتماد الأرشفة سحابياً', 'اكتمل تحديث السجل في السحابة، لكن تعذر حفظ النسخة المحلية. أعد تحميل الصفحة لإعادة جلب الحالة الصحيحة.', 'warning');
+    }
+    if (typeof renderAll === 'function') renderAll();
+    if (op.collection === 'companies' && typeof renderCompaniesGrid === 'function') renderCompaniesGrid();
+    if (op.collection === 'dailyCloses' && typeof renderReports === 'function') renderReports();
+    return { archivedAt: now, relatedReason: null, relatedIds: { returns: [], payments: [] } };
+  } catch (e) {
+    if (lockToken) await releaseInvoiceArchiveLock(db, uid, op.docId, lockToken);
+    throw e;
+  }
+}
 async function requestSecureArchive(collection, docId, options = {}) {
   const op={collection,docId:String(docId),action:options.action||'archive',replacementId:options.replacementId||null,productId:options.productId||null,productIndex:options.productIndex==null?null:options.productIndex,auditType:options.auditType||'أرشفة سجل',auditDetails:options.auditDetails||''};
   const pin=await askArchivePin(); if(!pin) return {cancelled:true};
@@ -2262,25 +2542,139 @@ function queuePendingInvoiceEditRestore(invoiceId, replacementId) {
 
 let _flushingInvoiceEditRestores = false;
 async function flushPendingInvoiceEditRestores() {
-  if (!Array.isArray(state.pendingInvoiceEditRestores) || !state.pendingInvoiceEditRestores.length) return;
-  const pending = state.pendingInvoiceEditRestores.slice();
-  for (const op of pending) {
-    const replacement = (state.invoices || []).find(x => String(x.id) === String(op.replacementId));
-    if (replacement) { state.pendingInvoiceEditRestores = state.pendingInvoiceEditRestores.filter(x => !(String(x.invoiceId)===String(op.invoiceId)&&String(x.replacementId)===String(op.replacementId))); continue; }
-    const invoice = (state.invoices || []).find(x => String(x.id) === String(op.invoiceId));
-    if (invoice && invoice.deletedReason === 'invoice_edited' && String(invoice.replacedBy || '') === String(op.replacementId)) {
-      delete invoice.isDeleted; delete invoice.deletedAt; delete invoice.deletedReason; delete invoice.replacedBy;
-      touchItem(invoice);
-      ['returns','payments'].forEach(collection => (state[collection] || []).forEach(item => {
-        if (!item || String(item.invoiceId)!==String(op.invoiceId) || item.deletedReason!=='invoice_edited') return;
-        delete item.isDeleted; delete item.deletedAt; delete item.deletedReason; touchItem(item);
-      }));
-      if (typeof recalculateClientAllocations==='function') recalculateClientAllocations(invoice.clientId);
+  if (_flushingInvoiceEditRestores || !Array.isArray(state.pendingInvoiceEditRestores) || !state.pendingInvoiceEditRestores.length) return;
+  _flushingInvoiceEditRestores = true;
+  try {
+    const { uid, db, sync } = await ensureArchiveCloudReady();
+    const pending = state.pendingInvoiceEditRestores.slice();
+    let changedLocal = false;
+
+    for (const op of pending) {
+      const invoiceId = String(op.invoiceId || '');
+      const replacementId = String(op.replacementId || '');
+      if (!invoiceId || !replacementId || invoiceId.includes('/') || replacementId.includes('/')) {
+        state.pendingInvoiceEditRestores = state.pendingInvoiceEditRestores.filter(x => !(String(x.invoiceId) === invoiceId && String(x.replacementId) === replacementId));
+        changedLocal = true;
+        continue;
+      }
+
+      const invoiceRef = db.collection('users').doc(uid).collection('invoices').doc(invoiceId);
+      const replacementRef = db.collection('users').doc(uid).collection('invoices').doc(replacementId);
+      const [invoiceSnap, replacementSnap] = await Promise.all([
+        archiveGetFromServer(invoiceRef, 'الفاتورة الأصلية'),
+        archiveGetFromServer(replacementRef, 'الفاتورة البديلة')
+      ]);
+
+      // لا تستعد الأصل أبداً إذا كانت النسخة البديلة موجودة على السحابة.
+      if (replacementSnap.exists) {
+        state.pendingInvoiceEditRestores = state.pendingInvoiceEditRestores.filter(x => !(String(x.invoiceId) === invoiceId && String(x.replacementId) === replacementId));
+        changedLocal = true;
+        continue;
+      }
+      if (!invoiceSnap.exists) throw new Error('الفاتورة الأصلية غير موجودة على السحابة؛ بقي طلب الاستعادة محفوظاً.');
+
+      const original = archiveSnapshotData(invoiceSnap);
+      if (original.isDeleted !== true || original.deletedReason !== 'invoice_edited' || String(original.replacedBy || '') !== replacementId) {
+        state.pendingInvoiceEditRestores = state.pendingInvoiceEditRestores.filter(x => !(String(x.invoiceId) === invoiceId && String(x.replacementId) === replacementId));
+        changedLocal = true;
+        continue;
+      }
+      archiveCheckLocalConflict('invoices', original, sync);
+
+      const returnsRef = db.collection('users').doc(uid).collection('returns');
+      const paymentsRef = db.collection('users').doc(uid).collection('payments');
+      const [returnsSnap, paymentsSnap] = await Promise.all([
+        returnsRef.where('invoiceId', '==', invoiceId).limit(200).get({ source: 'server' }),
+        paymentsRef.where('invoiceId', '==', invoiceId).limit(200).get({ source: 'server' })
+      ]);
+      if ((returnsSnap.metadata && returnsSnap.metadata.fromCache) || (paymentsSnap.metadata && paymentsSnap.metadata.fromCache)) {
+        throw new Error('تعذر جلب المرتجعات والمدفوعات المرتبطة مباشرة من السحابة.');
+      }
+      if (returnsSnap.size >= 200 || paymentsSnap.size >= 200) {
+        throw new Error('عدد السجلات المرتبطة بلغ 200 أو أكثر؛ بقي طلب الاستعادة محفوظاً دون تعديل.');
+      }
+
+      const relatedReturns = returnsSnap.docs.map(doc => ({ snap: doc, data: archiveSnapshotData(doc) }));
+      const relatedPayments = paymentsSnap.docs.map(doc => ({ snap: doc, data: archiveSnapshotData(doc) }));
+      relatedReturns.forEach(x => archiveCheckLocalConflict('returns', x.data, sync));
+      relatedPayments.forEach(x => archiveCheckLocalConflict('payments', x.data, sync));
+
+      const now = Date.now();
+      const batch = db.batch();
+      batch.update(invoiceRef, {
+        isDeleted: false,
+        deletedAt: FieldValue.delete(),
+        deletedReason: FieldValue.delete(),
+        replacedBy: FieldValue.delete(),
+        restoredAt: now,
+        updatedAt: now,
+        _localTs: now,
+        _serverTs: FieldValue.serverTimestamp()
+      });
+      relatedReturns.forEach(({ snap, data }) => {
+        if (data.deletedReason !== 'invoice_edited') return;
+        batch.update(snap.ref, {
+          isDeleted: false,
+          deletedAt: FieldValue.delete(),
+          deletedReason: FieldValue.delete(),
+          restoredAt: now,
+          updatedAt: now,
+          _localTs: now,
+          _serverTs: FieldValue.serverTimestamp()
+        });
+      });
+      relatedPayments.forEach(({ snap, data }) => {
+        if (data.deletedReason !== 'invoice_edited') return;
+        batch.update(snap.ref, {
+          isDeleted: false,
+          deletedAt: FieldValue.delete(),
+          deletedReason: FieldValue.delete(),
+          restoredAt: now,
+          updatedAt: now,
+          _localTs: now,
+          _serverTs: FieldValue.serverTimestamp()
+        });
+      });
+      await batch.commit();
+
+      archiveApplyLocalSnapshot('invoices', original, {
+        isDeleted: false, restoredAt: now, updatedAt: now, _localTs: now
+      }, ['deletedAt', 'deletedReason', 'replacedBy']);
+      relatedReturns.forEach(({ data }) => {
+        if (data.deletedReason !== 'invoice_edited') {
+          archiveApplyLocalSnapshot('returns', data);
+          return;
+        }
+        archiveApplyLocalSnapshot('returns', data, {
+          isDeleted: false, restoredAt: now, updatedAt: now, _localTs: now
+        }, ['deletedAt', 'deletedReason']);
+      });
+      relatedPayments.forEach(({ data }) => {
+        if (data.deletedReason !== 'invoice_edited') {
+          archiveApplyLocalSnapshot('payments', data);
+          return;
+        }
+        archiveApplyLocalSnapshot('payments', data, {
+          isDeleted: false, restoredAt: now, updatedAt: now, _localTs: now
+        }, ['deletedAt', 'deletedReason']);
+      });
+
+      state.pendingInvoiceEditRestores = state.pendingInvoiceEditRestores.filter(x => !(String(x.invoiceId) === invoiceId && String(x.replacementId) === replacementId));
+      changedLocal = true;
+      if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(original.clientId);
     }
-    state.pendingInvoiceEditRestores = state.pendingInvoiceEditRestores.filter(x => !(String(x.invoiceId)===String(op.invoiceId)&&String(x.replacementId)===String(op.replacementId)));
+
+    if (changedLocal) {
+      const saved = await saveToStorage({ touchTime: false });
+      if (!saved) await warn('تم اعتماد الاستعادة سحابياً', 'تمت الاستعادة في السحابة، لكن تعذر حفظ النسخة المحلية. أعد تحميل الصفحة.', 'warning');
+      if (typeof renderAll === 'function') renderAll();
+    }
+  } catch (e) {
+    console.error('flushPendingInvoiceEditRestores', e);
+    if (typeof warn === 'function') await warn('تعذر استعادة الفاتورة', e.message || 'بقي طلب الاستعادة محفوظاً ولم نغيّر السحابة.', 'error');
+  } finally {
+    _flushingInvoiceEditRestores = false;
   }
-  await saveToStorage({touchTime:false});
-  if (typeof renderAll==='function') renderAll();
 }
 window.flushPendingInvoiceEditRestores = flushPendingInvoiceEditRestores;
 
@@ -2299,7 +2693,7 @@ async function flushPendingArchives() {
         await executePendingArchive(op, pin);
         queue.shift();
         await saveToStorage({ touchTime: false });
-        toast('تم اعتماد طلب الأرشفة المعلّق من الخادم.');
+        toast('تم اعتماد طلب الأرشفة المعلّق على السحابة.');
       } catch (e) {
         console.error('flushPendingArchives', e);
         await warn('تعذر تنفيذ الطلب المعلّق', (e && e.message) || 'تحقق من رمز PIN والاتصال ثم أعد المحاولة.', 'error');
