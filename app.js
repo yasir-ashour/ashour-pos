@@ -4922,17 +4922,20 @@ function updatePurchaseCalc() {
   const total = hasItems ? itemsTotal : parseEnteredSyp(totalEl?.value, 0);
   const paidEntered = parseEnteredSyp($('purPaidAmount')?.value, 0);
   const paidEffective = Math.max(0, roundMoney(paidEntered));
-  const rem = Math.max(0, roundMoney(total - Math.min(paidEffective, total)));
+  const paidOnInvoice = Math.min(paidEffective, total);
+  const excessPayment = Math.max(0, roundMoney(paidEffective - total));
+  const rem = Math.max(0, roundMoney(total - paidOnInvoice));
   const cid = $('purCompanySelect')?.value || '';
-  const curDebt = cid ? getCompanyDebt(cid) : 0;
-  const afterDebt = roundMoney(curDebt + rem);
+  const curBalance = cid ? getCompanyRawBalance(cid) : 0;
+  const afterBalance = roundMoney(curBalance + rem - excessPayment);
   const box = $('purDebtAfterInfo');
   if (box) {
-    box.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center num-tabular">
+    box.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center num-tabular">
       <div class="bg-white border border-slate-200 rounded-xl p-2"><div class="text-[11px] text-slate-500">إجمالي الفاتورة</div><div class="text-sm font-extrabold text-slate-900 mt-0.5">${fmtCur(total)}</div></div>
-      <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2"><div class="text-[11px] text-emerald-700">المدفوع</div><div class="text-sm font-extrabold text-emerald-800 mt-0.5">${fmtCur(paidEffective)}</div></div>
+      <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2"><div class="text-[11px] text-emerald-700">المدفوع من الفاتورة</div><div class="text-sm font-extrabold text-emerald-800 mt-0.5">${fmtCur(paidOnInvoice)}</div></div>
+      <div class="bg-sky-50 border border-sky-200 rounded-xl p-2"><div class="text-[11px] text-sky-700">فائض سداد دين سابق</div><div class="text-sm font-extrabold text-sky-800 mt-0.5">${fmtCur(excessPayment)}</div></div>
       <div class="bg-rose-50 border border-rose-200 rounded-xl p-2"><div class="text-[11px] text-rose-700">المتبقي على الشركة</div><div class="text-sm font-extrabold text-rose-800 mt-0.5">${fmtCur(rem)}</div></div>
-      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><div class="text-[11px] text-amber-800">دين الشركة بعد الفاتورة</div><div class="text-sm font-extrabold text-amber-900 mt-0.5">${cid ? fmtCur(afterDebt) : '—'}</div></div>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><div class="text-[11px] text-amber-800">رصيد الشركة بعد العملية</div><div class="text-sm font-extrabold text-amber-900 mt-0.5">${cid ? (afterBalance >= 0 ? 'دين ' + fmtCur(afterBalance) : 'رصيد دائن ' + fmtCur(Math.abs(afterBalance))) : '—'}</div></div>
     </div>`;
   }
 }
@@ -4946,11 +4949,12 @@ async function savePurchase() {
   if (!(total > 0)) return warn('خطأ', 'أدخل إجمالي الفاتورة أو أضف أصنافاً بأسعار صحيحة');
   const paidEntered = parseEnteredSyp($('purPaidAmount').value, 0);
   if (paidEntered < 0) return warn('مبلغ غير صحيح', 'لا يمكن أن يكون المدفوع سالباً.', 'error');
-  if (roundMoney(paidEntered - total) > 0) return warn('المدفوع أكبر من الفاتورة', `المدفوع (${fmtCur(paidEntered)}) أكبر من إجمالي الفاتورة (${fmtCur(total)}). لم يتم حفظ الفاتورة حتى لا يُفقد فرق المبلغ. سجّل الفرق كتسديد/رصيد دائن مستقل بعد مراجعة الحركة.`, 'warning');
-  const paid = roundMoney(paidEntered);
+  const paid = roundMoney(Math.min(paidEntered, total));
+  const excess = Math.max(0, roundMoney(paidEntered - total));
   const rem = roundMoney(total - paid);
   const notes = ($('purNotes')?.value || '').trim();
-  const purId = 'pur_' + Date.now();
+  const purTs = Date.now();
+  const purId = 'pur_' + purTs + '_' + Math.random().toString(36).slice(2, 8);
   const code = ($('purPreviewCode')?.textContent || '').trim() || generatePurchaseCode();
   const itemsCopy = tempPurchaseItems.map(it => ({ ...it, total: calcLineTotal(it.costPrice, it.qty) }));
   const prevCostMap = new Map(state.products.map(p => [p.id, toNum(p.cost)]));
@@ -4961,11 +4965,30 @@ async function savePurchase() {
     prod._localTs = Date.now();
     prod._isDirty = true;
   });
-  const pur = touchItem({ id: purId, code, ts: Date.now(), date: nowStr(), companyId: cid, companyName: comp ? comp.name : '', items: itemsCopy, total, paid, remaining: rem, notes, isManualDebt: itemsCopy.length === 0, exchangeRate: getRate() });
+  const pur = touchItem({ id: purId, code, ts: purTs, date: nowStr(), companyId: cid, companyName: comp ? comp.name : '', items: itemsCopy, total, paid, remaining: rem, notes, isManualDebt: itemsCopy.length === 0, exchangeRate: getRate() });
   state.purchases.push(pur);
+  let excessCompanyPayment = null;
+  if (excess > 0) {
+    const balanceBeforeExcess = getCompanyRawBalance(cid);
+    const paymentTs = Date.now();
+    excessCompanyPayment = touchItem({
+      id: 'cp_ex_' + purId + '_' + paymentTs + '_' + Math.random().toString(36).slice(2, 8),
+      ts: paymentTs, date: nowStr(), companyId: cid, companyName: comp ? comp.name : '',
+      amount: excess, method: 'نقدي (فائض فاتورة شراء)',
+      balanceBefore: balanceBeforeExcess, balanceAfter: roundMoney(balanceBeforeExcess - excess),
+      notes: 'سداد فائض فاتورة الشراء #' + code, purchaseId: purId, exchangeRate: getRate()
+    });
+    state.companyPayments.push(excessCompanyPayment);
+    logAudit('تسديد دين شركة من فائض فاتورة شراء', `${pur.companyName}: ${fmtCur(excess)}`);
+  }
   logAudit('فاتورة شراء', `فاتورة شراء #${code} من ${pur.companyName} بقيمة ${fmtCur(total)} — متبقٍ ${fmtCur(rem)}`);
   const ok = await saveToStorage();
-  if (!ok) { state.purchases.pop(); state.products.forEach(p => { if (prevCostMap.has(p.id)) p.cost = prevCostMap.get(p.id); }); return; }
+  if (!ok) {
+    state.purchases.pop();
+    if (excessCompanyPayment) state.companyPayments = state.companyPayments.filter(x => x !== excessCompanyPayment);
+    state.products.forEach(p => { if (prevCostMap.has(p.id)) p.cost = prevCostMap.get(p.id); });
+    return;
+  }
   tempPurchaseItems = []; closeModal('purchaseModal'); renderPurchases(); renderCompaniesGrid(); renderAll(); playSound('success'); toast('تم حفظ فاتورة الشراء');
 }
 window.savePurchase = savePurchase;
