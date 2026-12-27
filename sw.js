@@ -11,7 +11,7 @@ const ASSETS = [
   './vendor/html5-qrcode.min.js',
   './vendor/html2canvas.min.js',
   './vendor/qrcode.min.js',
-  FB + 'app.js', FB + 'auth.js', FB + 'firestore.js',
+  FB + 'app.js', FB + 'auth.js', FB + 'firestore.js', FB + 'functions.js',
   'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js',
   'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
   'https://cdn.jsdelivr.net/npm/qrcode@1.2.2/build/qrcode.min.js'
