@@ -34,6 +34,16 @@ const {
     await assertFails(updateDoc(invoice, { status: 'cancelled' }));
     await assertFails(deleteDoc(invoice));
 
+    // A cancelled invoice must never be reactivated by a direct client update.
+    const cancelledInvoice = doc(db, 'users/owner-1/invoices/inv-cancelled');
+    await env.withSecurityRulesDisabled(async (adminContext) => {
+      await setDoc(doc(adminContext.firestore(), 'users/owner-1/invoices/inv-cancelled'), {
+        id: 'inv-cancelled', status: 'cancelled', total: 100, paid: 100, remaining: 0
+      });
+    });
+    await assertFails(updateDoc(cancelledInvoice, { status: 'active' }));
+    await assertSucceeds(updateDoc(cancelledInvoice, { notes: 'ملاحظة مسموحة دون تغيير حالة الإلغاء' }));
+
     const payment = doc(db, 'users/owner-1/payments/pay-1');
     await assertSucceeds(setDoc(payment, { id: 'pay-1', amount: 20 }));
     await assertFails(updateDoc(payment, { isDeleted: true }));
