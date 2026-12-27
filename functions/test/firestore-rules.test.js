@@ -79,8 +79,8 @@ const {
     const blockedRestore = doc(db, 'users/owner-1/invoices/inv-blocked-restore');
     await env.withSecurityRulesDisabled(async (adminContext) => {
       const adb = adminContext.firestore();
-      await setDoc(replacementExists, { id: 'inv-replacement-exists', status: 'active' });
-      await setDoc(blockedRestore, {
+      await setDoc(doc(adb, 'users/owner-1/invoices/inv-replacement-exists'), { id: 'inv-replacement-exists', status: 'active' });
+      await setDoc(doc(adb, 'users/owner-1/invoices/inv-blocked-restore'), {
         id: 'inv-blocked-restore', status: 'active', isDeleted: true,
         deletedReason: 'invoice_edited', replacedBy: 'inv-replacement-exists'
       });
