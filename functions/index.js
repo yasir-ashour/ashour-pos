@@ -282,13 +282,13 @@ exports.replaceInvoice = functions.region(REGION).https.onCall(async (data, cont
   if (![total, paid, remaining].every(Number.isFinite) || total < 0 || paid < 0 || remaining < 0 || paid > total + 0.01 || Math.abs(total - paid - remaining) > 0.05) {
     fail('invalid-argument', 'قيم إجمالي الفاتورة والمدفوع والمتبقي غير متطابقة.');
   }
-  if (!Array.isArray(invoice.items) || invoice.items.length > 500 || !invoice.clientId || invoice.status !== 'active') {
+  if (!Array.isArray(invoice.items) || invoice.items.length > 500 || !invoice.clientId || invoice.status !== 'active' || invoice.isDeleted === true || invoice.deletedAt != null) {
     fail('invalid-argument', 'تفاصيل الفاتورة الجديدة غير مكتملة.');
   }
   if (excessPayment) {
     if (!excessPayment.id || String(excessPayment.invoiceId) !== newInvoiceId ||
         String(excessPayment.clientId) !== String(invoice.clientId) ||
-        !Number.isFinite(Number(excessPayment.amount)) || Number(excessPayment.amount) <= 0) {
+        !Number.isFinite(Number(excessPayment.amount)) || Number(excessPayment.amount) <= 0 || excessPayment.isDeleted === true || excessPayment.deletedAt != null) {
       fail('invalid-argument', 'دفعة فائض الفاتورة غير صالحة.');
     }
   }
