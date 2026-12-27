@@ -11,13 +11,11 @@ service cloud.firestore {
 
     function createNotArchived(uid) {
       return ownerHasWipeLock(uid)
-        || (
-      return (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted != true)
-        && !('deletedAt' in request.resource.data)
-        && !('deletedReason' in request.resource.data)
-        && !('cancelledAt' in request.resource.data));
+        || ((!('isDeleted' in request.resource.data) || request.resource.data.isDeleted != true)
+          && !('deletedAt' in request.resource.data)
+          && !('deletedReason' in request.resource.data)
+          && !('cancelledAt' in request.resource.data));
     }
-
     function updateDoesNotArchive() {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
         'isDeleted', 'deletedAt', 'deletedReason', 'cancelledAt'
