@@ -836,7 +836,7 @@ header .theme-toggle{width:46px;height:46px}
         '<div style="margin-top:10px;font-weight:800">1) كيف يُعاد المبلغ للزبون؟ (إلزامي)</div>' +
         '<div style="display:grid;gap:6px;margin-top:6px">' +
         '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:10px;cursor:pointer;min-height:44px"><input type="radio" name="retRefundType" value="debt"> <span><b>خصم من الدين</b> (يُخفَّض رصيد الزبون ولا ينقص الدرج)</span></label>' +
-        '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;cursor:pointer;min-height:44px"><input type="radio" name="retRefundType" value="cash"> <span><b>كاش من الدرج</b> (ينقص الدرج ولا يتغير حساب الزبون)</span></label>' +
+        '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;cursor:pointer;min-height:44px"><input type="radio" name="retRefundType" value="cash"> <span><b>كاش من الدرج</b> (ينقص الدرج ويُخصم من الدين غير المسدد بقدر المستحق)</span></label>' +
         '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;cursor:pointer;min-height:44px"><input type="radio" name="retRefundType" value="wallet"> <span><b>رصيد دائن لاستخدام لاحق</b> (لا ينقص الدرج الآن)</span></label>' +
         '</div>' +
         '<div style="margin-top:10px;font-weight:800">2) سبب المرتجع (إلزامي)</div>' +
