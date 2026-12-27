@@ -562,10 +562,23 @@ const FireSync = {
       });
       if (incoming.length) {
         const beforeLen = state[key].length;
-        const beforeFp = JSON.stringify(state[key].slice(0, 50).map((x) => this._fp(x)));
+        // Compare every incoming record against its current local version by ID.
+        // Looking only at the first 50 records can hide edits to older/later records
+        // and prevent the UI/local database from being refreshed on another device.
+        const beforeById = new Map();
+        state[key].forEach((item) => {
+          if (item && item.id != null) beforeById.set(String(item.id), this._fp(item));
+        });
+        const incomingChanged = incoming.some((remote) => {
+          if (!remote || remote.id == null) return false;
+          if (key !== 'tombstones' && this._isTombstoned(key, remote.id)) {
+            return beforeById.has(String(remote.id));
+          }
+          const oldFp = beforeById.get(String(remote.id));
+          return oldFp === undefined || oldFp !== this._fp(remote);
+        });
         state[key] = this._mergeById(state[key], incoming, key);
-        const afterFp = JSON.stringify(state[key].slice(0, 50).map((x) => this._fp(x)));
-        if (state[key].length !== beforeLen || beforeFp !== afterFp) {
+        if (state[key].length !== beforeLen || incomingChanged) {
           anyChanged = true;
           if (key === 'tombstones') tombChanged = true;
         }
