@@ -3773,6 +3773,7 @@ function directSalePaidTotal(sale) {
 
 // توزيع FIFO موحد على الفواتير وسجلات البيع المباشر القديمة للزبون.
 function allocatePaymentToInvoices(clientId, amount, markDirty = true, allocationSource = 'payment') {
+  if (!clientId || String(clientId) === 'c1') return [];
   let left = roundMoney(amount);
   const allocs = [];
   const now = Date.now();
