@@ -2098,8 +2098,40 @@ async function loadOrderToPOS(orderId) {
 }
 window.loadOrderToPOS = loadOrderToPOS;
 
-/* ---------- Server-authorized archive PIN ---------- */
-function ensurePendingArchiveQueue() {
+/* ---------- Local archive PIN and Spark-compatible archive flow ---------- */
+/* Local archive PIN: per-device, PBKDF2-SHA256. Not cloud-enforced security. */
+function archivePinStorageKey() {
+  const uid = window.firebaseAuth && window.firebaseAuth.currentUser ? window.firebaseAuth.currentUser.uid : 'local';
+  return 'ashour_archive_pin_v1_' + String(uid);
+}
+function getLocalArchivePin() {
+  try { return JSON.parse(localStorage.getItem(archivePinStorageKey()) || 'null'); } catch (_) { return null; }
+}
+function archiveHex(bytes) { return Array.from(new Uint8Array(bytes)).map(x => x.toString(16).padStart(2, '0')).join(''); }
+function archiveUnhex(hex) { return new Uint8Array(String(hex).match(/.{2}/g).map(x => parseInt(x,16))); }
+async function archivePinDigest(pin, salt) {
+  if (!crypto || !crypto.subtle) throw new Error('المتصفح لا يدعم التشفير الآمن.');
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return archiveHex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:archiveUnhex(salt),iterations:210000,hash:'SHA-256'},key,256));
+}
+async function saveLocalArchivePin(pin) {
+  const saltBytes = new Uint8Array(16); crypto.getRandomValues(saltBytes);
+  const salt = archiveHex(saltBytes);
+  const record = {algorithm:'PBKDF2-SHA256',salt,hash:await archivePinDigest(pin,salt),attempts:0,lockedUntil:0};
+  localStorage.setItem(archivePinStorageKey(),JSON.stringify(record));
+}
+async function checkLocalArchivePin(pin) {
+  const r = getLocalArchivePin();
+  if (!r || r.algorithm !== 'PBKDF2-SHA256') return false;
+  if (Number(r.lockedUntil)>Date.now()) throw new Error('تم إيقاف المحاولات مؤقتاً. حاول لاحقاً.');
+  const ok = await archivePinDigest(pin,r.salt) === r.hash;
+  r.attempts = ok ? 0 : (Number(r.attempts)||0)+1;
+  if (r.attempts>=5) { r.attempts=0; r.lockedUntil=Date.now()+30000; }
+  localStorage.setItem(archivePinStorageKey(),JSON.stringify(r));
+  return ok;
+}
+
+function ensurePendingArchiveQueue()function ensurePendingArchiveQueue() {
   if (!Array.isArray(state.pendingArchiveOps)) state.pendingArchiveOps = [];
   return state.pendingArchiveOps;
 }
@@ -2148,18 +2180,14 @@ function applyServerArchiveResult(op, result) {
 }
 
 async function askArchivePin() {
-  const r = await Swal.fire({
-    title: 'تأكيد الأرشفة برمز PIN',
-    input: 'password',
-    inputPlaceholder: 'أدخل رمز الحماية المكوّن من 4 أرقام',
-    inputAttributes: { maxlength: 4, inputmode: 'numeric', autocomplete: 'current-password' },
-    showCancelButton: true, confirmButtonText: 'تحقق وأرشف', cancelButtonText: 'إلغاء',
-    confirmButtonColor: '#0F5C4E',
-    inputValidator: value => !/^\d{4}$/.test(String(value || '')) ? 'أدخل أربعة أرقام صحيحة' : null
-  });
-  return r.isConfirmed ? String(r.value) : null;
+  const r = await Swal.fire({title:'تأكيد الأرشفة برمز PIN',input:'password',inputPlaceholder:'أدخل رمز الحماية المكوّن من 4 أرقام',inputAttributes:{maxlength:4,inputmode:'numeric',autocomplete:'current-password'},showCancelButton:true,confirmButtonText:'تحقق وأرشف',cancelButtonText:'إلغاء',confirmButtonColor:'#0F5C4E',inputValidator:value=>!/^\d{4}$/.test(String(value||''))?'أدخل أربعة أرقام صحيحة':null});
+  if (!r.isConfirmed) return null;
+  try {
+    if (!(await checkLocalArchivePin(String(r.value)))) { await warn('رمز PIN غير صحيح','الرمز المحلي غير صحيح. بعد خمس محاولات خاطئة يتوقف الإدخال 30 ثانية.','error'); return null; }
+    return String(r.value);
+  } catch(e) { await warn('تعذر التحقق',e.message||'تعذر التحقق من الرمز.','error'); return null; }
 }
-window.askArchivePin = askArchivePin;
+window.askArchivePin = askArchivePin;window.askArchivePin = askArchivePin;
 
 async function enqueuePendingArchive(op) {
   const queue = ensurePendingArchiveQueue();
@@ -2172,127 +2200,54 @@ async function enqueuePendingArchive(op) {
 }
 
 async function executePendingArchive(op, pin) {
-  const call = firebase.functions().httpsCallable('archiveRecord');
-  const response = await call({ collection: op.collection, docId: String(op.docId), action: op.action || 'archive', replacementId: op.replacementId || null, productId: op.productId || null, productIndex: op.productIndex == null ? null : op.productIndex, pin });
-  const result = response && response.data ? response.data : {};
-  applyServerArchiveResult(op, result);
-  logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
-  const ok = await saveToStorage({ touchTime: false });
-  if (!ok) throw new Error('اعتمد الخادم الأرشفة، لكن تعذر حفظ النسخة المحلية. أعد تحميل التطبيق للمزامنة.');
-  if (typeof renderAll === 'function') renderAll();
-  if (op.collection === 'heldInvoices' && typeof updateHeldInvoicesBadge === 'function') updateHeldInvoicesBadge();
-  if (op.collection === 'companies' && typeof renderCompaniesGrid === 'function') renderCompaniesGrid();
-  if (op.action === 'archive-company-product' && typeof renderCompanyProducts === 'function') renderCompanyProducts((state.companies || []).find(x => String(x.id) === String(op.docId)));
-  if (op.collection === 'dailyCloses' && typeof renderReports === 'function') renderReports();
+  const allowed=['invoices','payments','returns','purchases','companyPayments','personDebts','dailyCloses','orders','directSales','noInvoiceItems','refunds','heldInvoices','products','companies'];
+  if(!allowed.includes(op.collection)||!op.docId||String(op.docId).includes('/')) throw new Error('طلب الأرشفة غير صالح.');
+  const target=(state[op.collection]||[]).find(x=>String(x.id)===String(op.docId));
+  if(!target) throw new Error('السجل غير موجود محلياً؛ حدّث البيانات ثم أعد المحاولة.');
+  if(op.action==='replace'&&(target.status!=='active'||(target.isDeleted&&String(target.replacedBy||'')!==String(op.replacementId||'')))) throw new Error('الفاتورة لم تعد نشطة أو سبق تعديلها على جهاز آخر.');
+  if(op.action==='replace'&&(!op.replacementId||String(op.replacementId).includes('/'))) throw new Error('معرّف الفاتورة البديلة غير صالح.');
+  if(op.collection==='dailyCloses'&&target.type!=='expense') throw new Error('يسمح بأرشفة المصروف فقط من هذه المجموعة.');
+  if(op.action==='archive-company-product') {
+    const ps=Array.isArray(target.products)?target.products:[];
+    if(!ps.some((p,i)=>p&&String(p.id||stableCompanyProductId(target.id,i,p.name))===String(op.productId))) throw new Error('منتج الشركة غير موجود.');
+  }
+  const relatedReturns=op.collection==='invoices'?(state.returns||[]).filter(x=>x&&String(x.invoiceId)===String(op.docId)&&!x.isDeleted):[];
+  const relatedPayments=op.collection==='invoices'?(state.payments||[]).filter(x=>x&&String(x.invoiceId)===String(op.docId)&&!x.isDeleted):[];
+  if(relatedReturns.length>=200||relatedPayments.length>=200) throw new Error('عدد السجلات المرتبطة كبير؛ أوقفنا الأرشفة لحماية الحسابات.');
+  const reason=op.action==='replace'?'invoice_edited':(op.action==='cancel'?'invoice_cancelled':'invoice_archived');
+  const result={archivedAt:Date.now(),relatedReason:reason,relatedIds:{returns:relatedReturns.map(x=>String(x.id)),payments:relatedPayments.map(x=>String(x.id))}};
+  applyServerArchiveResult(op,result);
+  [ ...relatedReturns, ...relatedPayments ].forEach(x=>{x.deletedReason=reason;});
+  logAudit(op.auditType||'أرشفة سجل',op.auditDetails||(op.collection+': '+op.docId));
+  const ok=await saveToStorage({touchTime:false});
+  if(!ok) throw new Error('تعذر حفظ التغيير محلياً؛ لم نعلن نجاح الأرشفة.');
+  if(typeof renderAll==='function') renderAll();
+  if(op.collection==='companies'&&typeof renderCompaniesGrid==='function') renderCompaniesGrid();
+  if(op.collection==='dailyCloses'&&typeof renderReports==='function') renderReports();
   return result;
 }
 
 async function requestSecureArchive(collection, docId, options = {}) {
-  const op = { collection, docId: String(docId), action: options.action || 'archive', replacementId: options.replacementId || null, productId: options.productId || null, productIndex: options.productIndex == null ? null : options.productIndex, auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
-  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
-    if (op.action === 'replace') {
-      warn('الاتصال مطلوب', 'لا يمكن أرشفة الفاتورة الأصلية للتعديل دون اتصال. لم يتم حفظ أي تغيير.');
-      return { ok: false, offline: true };
-    }
-    return enqueuePendingArchive(op);
-  }
-  const pin = await askArchivePin();
-  if (!pin) return { cancelled: true };
-  try {
-    return { ok: true, result: await executePendingArchive(op, pin) };
-  } catch (e) {
-    const code = String(e && e.code || '');
-    if (op.action === 'replace') {
-      const definitelyRejected = /functions\/(permission-denied|invalid-argument|failed-precondition|not-found|resource-exhausted|unauthenticated)/.test(code);
-      if (!definitelyRejected) {
-        queuePendingInvoiceEditRestore(op.docId, op.replacementId);
-        warn('تعذر إكمال تعديل الفاتورة', 'حُفظ طلب استعادة النسخة الأصلية محلياً احتياطياً. سيُتحقق منه عند عودة الاتصال حتى لا تختفي الفاتورة.');
-      } else {
-        warn('تعذر تعديل الفاتورة', (e && e.message) || 'رفض الخادم تعديل الفاتورة.');
-      }
-      return { ok: false, offline: !navigator.onLine };
-    }
-    if (!navigator.onLine || /unavailable|deadline-exceeded|network-request-failed/.test(code)) return enqueuePendingArchive(op);
-    console.error('requestSecureArchive', e);
-    const msg = code === 'functions/failed-precondition' ? 'يجب تعيين رمز PIN جديد من إعدادات المتجر أولاً.' : ((e && e.message) || 'رفض الخادم عملية الأرشفة.');
-    await warn('تعذر الأرشفة', msg, 'error');
-    return { ok: false, error: e };
-  }
+  const op={collection,docId:String(docId),action:options.action||'archive',replacementId:options.replacementId||null,productId:options.productId||null,productIndex:options.productIndex==null?null:options.productIndex,auditType:options.auditType||'أرشفة سجل',auditDetails:options.auditDetails||''};
+  const pin=await askArchivePin(); if(!pin) return {cancelled:true};
+  try { return {ok:true,result:await executePendingArchive(op,pin)}; }
+  catch(e) { console.error('local archive',e); await warn('تعذر الأرشفة',e.message||'تعذر تنفيذ الأرشفة.','error'); return {ok:false,error:e}; }
 }
 
 async function requestSecureArchiveBatch(collection, ids, options = {}) {
-  const uniqueIds = [...new Set((ids || []).map(String))];
-  if (!uniqueIds.length) return { ok: true };
-  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
-    for (const id of uniqueIds) await enqueuePendingArchive({ collection, docId: id, action: 'archive', auditType: options.auditType || 'أرشفة سجلات', auditDetails: options.auditDetails || '' });
-    return { queued: true };
-  }
-  const pin = await askArchivePin();
-  if (!pin) return { cancelled: true };
-  try {
-    const results = [];
-    for (const id of uniqueIds) {
-      const op = { collection, docId: id, action: 'archive', auditType: options.auditType || 'أرشفة سجلات', auditDetails: options.auditDetails || '' };
-      results.push(await executePendingArchive(op, pin));
-    }
-    return { ok: true, results };
-  } catch (e) {
-    console.error('requestSecureArchiveBatch', e);
-    await warn('تعذر الأرشفة', (e && e.message) || 'رفض الخادم عملية الأرشفة.', 'error');
-    return { ok: false, error: e };
-  }
+  const unique=[...new Set((ids||[]).map(String))]; if(!unique.length) return {ok:true};
+  const pin=await askArchivePin(); if(!pin) return {cancelled:true};
+  const completed=[];
+  try { for(const id of unique) { await executePendingArchive({collection,docId:id,action:'archive',auditType:options.auditType||'أرشفة سجلات',auditDetails:options.auditDetails||''},pin); completed.push(id); } return {ok:true,results:completed}; }
+  catch(e) { await warn('تعذر الأرشفة','اكتملت أرشفة '+completed.length+' من '+unique.length+' سجلات قبل التوقف: '+(e.message||''),'error'); return {ok:false,error:e,completed}; }
 }
 
 async function ensureArchivePinConfigured() {
-  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return false;
-  try {
-    const statusCall = firebase.functions().httpsCallable('getArchivePinStatus');
-    const status = await statusCall({});
-    if (status && status.data && status.data.configured) {
-      if (status.data.companyProductArchiveMigrationDone) window._companyArchiveMarkerMigrationDone = true;
-      if (!window._companyArchiveMarkerMigrationDone) {
-        const migrationPin = await askArchivePin();
-        if (!migrationPin) return false;
-        const migrate = firebase.functions().httpsCallable('migrateCompanyProductArchiveMarkers');
-        await migrate({ pin: migrationPin });
-        window._companyArchiveMarkerMigrationDone = true;
-      }
-      return true;
-    }
-    const r = await Swal.fire({
-      title: 'تعيين رمز الحماية مطلوب',
-      text: 'أزلنا الرمز الافتراضي. عيّن الآن رمزاً جديداً من أربعة أرقام لحماية الأرشفة والدفعات.',
-      input: 'password',
-      inputPlaceholder: 'رمز جديد من 4 أرقام',
-      inputAttributes: { maxlength: 4, inputmode: 'numeric', autocomplete: 'new-password' },
-      confirmButtonText: 'تعيين رمز الحماية',
-      confirmButtonColor: '#0F5C4E',
-      allowOutsideClick: false,
-      allowEscapeKey: false,
-      showCancelButton: false,
-      inputValidator: value => !/^\d{4}$/.test(String(value || '')) ? 'يجب إدخال أربعة أرقام' : null
-    });
-    if (!r.isConfirmed) return false;
-    const setCall = firebase.functions().httpsCallable('setArchivePin');
-    await setCall({ newPin: String(r.value), oldPin: null });
-    state.pinSalt = generateSalt();
-    state.pinHash = await hashPin(String(r.value), state.pinSalt);
-    state.pinLength = 4; state.pinChangedByUser = true;
-    state.pinAttempts = 0; state.pinLockUntil = 0;
-    await saveToStorage({ touchTime: false });
-    if (!window._companyArchiveMarkerMigrationDone) {
-      const migrate = firebase.functions().httpsCallable('migrateCompanyProductArchiveMarkers');
-      await migrate({ pin: String(r.value) });
-      window._companyArchiveMarkerMigrationDone = true;
-    }
-    resetAutoLock();
-    toast('تم تعيين رمز الحماية بنجاح.');
-    return true;
-  } catch (e) {
-    console.error('ensureArchivePinConfigured', e);
-    warn('تعذر تعيين رمز الحماية', (e && e.message) || 'تحقق من الاتصال ثم أعد المحاولة.', 'error');
-    return false;
-  }
+  const record=getLocalArchivePin();
+  if(record&&record.algorithm==='PBKDF2-SHA256') return true;
+  const r=await Swal.fire({title:'تعيين رمز الأرشفة المحلي',text:'عيّن رمزاً من أربعة أرقام على هذا الجهاز. كرر التعيين على بقية الأجهزة. الرمز محلي ولا يوفر حماية سحابية قوية.',input:'password',inputPlaceholder:'رمز جديد من 4 أرقام',inputAttributes:{maxlength:4,inputmode:'numeric',autocomplete:'new-password'},confirmButtonText:'تعيين الرمز',confirmButtonColor:'#0F5C4E',allowOutsideClick:false,allowEscapeKey:false,showCancelButton:false,inputValidator:value=>!/^\d{4}$/.test(String(value||''))?'يجب إدخال أربعة أرقام':null});
+  if(!r.isConfirmed) return false;
+  await saveLocalArchivePin(String(r.value)); toast('تم تعيين رمز الأرشفة المحلي على هذا الجهاز.'); return true;
 }
 window.ensureArchivePinConfigured = ensureArchivePinConfigured;
 
@@ -6981,29 +6936,15 @@ async function saveExchangeRateSetting() {
   await saveToStorage(); renderAll(); toast('تم حفظ سعر الصرف');
 }
 async function changePinCode() {
-  const oldPin = ($('oldPinInput')?.value || '').trim();
-  const newPin = ($('newPinInput')?.value || '').trim();
-  if (!/^\d{4}$/.test(newPin)) return warn('رمز غير صالح', 'يجب أن يتكون رمز PIN من 4 أرقام');
-  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
-    return warn('الاتصال مطلوب', 'يجب الاتصال بالإنترنت وتسجيل الدخول لتعيين رمز الحماية على الخادم.');
-  }
+  const oldPin=($('oldPinInput')?.value||'').trim(), newPin=($('newPinInput')?.value||'').trim();
+  if(!/^\d{4}$/.test(newPin)) return warn('رمز غير صالح','يجب أن يتكون رمز PIN من 4 أرقام');
   try {
-    const setPin = firebase.functions().httpsCallable('setArchivePin');
-    await setPin({ newPin, oldPin: oldPin || null });
-    state.pinSalt = generateSalt();
-    state.pinHash = await hashPin(newPin, state.pinSalt);
-    state.pinLength = 4; state.pinChangedByUser = true;
-    state.pinAttempts = 0; state.pinLockUntil = 0;
-    await saveToStorage({ touchTime: false });
-    $('oldPinInput').value = ''; $('newPinInput').value = '';
-    if ($('pinOverlay')) $('pinOverlay').classList.add('hidden');
-    resetAutoLock();
-    playSound('success'); toast('تم تعيين رمز الحماية على الخادم بنجاح');
-  } catch (e) {
-    console.error('setArchivePin', e);
-    const msg = e && e.code === 'functions/permission-denied' ? 'رمز PIN الحالي غير صحيح.' : ((e && e.message) || 'تعذر حفظ رمز الحماية.');
-    warn('تعذر تغيير الرمز', msg, 'error');
-  }
+    const current=getLocalArchivePin();
+    if(current&&!(await checkLocalArchivePin(oldPin))) return warn('رمز PIN غير صحيح','أدخل الرمز المحلي الحالي بشكل صحيح.','error');
+    await saveLocalArchivePin(newPin);
+    if($('oldPinInput')) $('oldPinInput').value=''; if($('newPinInput')) $('newPinInput').value='';
+    playSound('success'); toast('تم تغيير رمز الأرشفة المحلي على هذا الجهاز.');
+  } catch(e) { warn('تعذر تغيير الرمز',e.message||'تعذر حفظ الرمز المحلي.','error'); }
 }
 
 window.saveStoreSettings = saveStoreSettings;
