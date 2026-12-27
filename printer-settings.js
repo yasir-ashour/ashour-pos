@@ -246,11 +246,7 @@
     if (typeof logPrintJob === 'function') logPrintJob(job, 'out', 'queued');
     let sent = false;
     try {
-      if (window.LocalSync && window.LocalSync.isEnabled && window.LocalSync.isEnabled() &&
-          window.LocalSync.connected && typeof window.LocalSync.sendPrintJob === 'function') {
-        sent = !!window.LocalSync.sendPrintJob(job);
-      }
-      if (!sent && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
+      if (window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
         sent = !!(await window.FireSync.sendPrintJobToCloud(job));
       }
     } catch (_) { sent = false; }
