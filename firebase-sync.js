@@ -200,6 +200,11 @@ const FireSync = {
       const local = map.get(key);
       const localTs = this._touched(local);
       const remoteTs = this._touched(remote);
+      const specialMerge = local && typeof window.mergeSyncedRecord === 'function'
+        ? window.mergeSyncedRecord(local, remote, collectionName, remoteTs >= localTs)
+        : null;
+      const specialNeedsPush = !!(specialMerge && specialMerge.changed);
+      const specialMergeTs = Math.max(localTs, remoteTs) + 1;
 
       if (!local || typeof local !== 'object') {
         const fresh = this._normalizeProductPrices({ ...remote });
@@ -210,6 +215,13 @@ const FireSync = {
       }
 
       if (localTs > remoteTs) {
+        if (specialMerge) Object.assign(local, specialMerge.fields);
+        if (specialNeedsPush) {
+          local._isDirty = true;
+          local._localTs = specialMergeTs;
+          local.updatedAt = specialMergeTs;
+          delete local._mirroredAt;
+        }
         // التعديل المحلي أحدث: لا يجوز لحذف قديم من جهاز آخر أن يمحوه
         if (remote.isDeleted && !local.isDeleted) {
           local._isDirty = true;
@@ -222,6 +234,7 @@ const FireSync = {
       }
 
       const merged = { ...remote };
+      if (specialMerge) Object.assign(merged, specialMerge.fields);
       // لا يُعتمد حقل settled أو debtClosed من المزامنة كحقيقة نهائية؛ يُعاد حسابهما محلياً من الدفعات والمرتجعات
       if (collectionName === 'invoices') {
         merged.settled = Number(local.settled) || 0;
@@ -235,7 +248,13 @@ const FireSync = {
         delete merged.isDeleted;
         delete merged.deletedAt;
       }
-      delete merged._isDirty;
+      if (specialNeedsPush) {
+        merged._isDirty = true;
+        merged._localTs = specialMergeTs;
+        merged.updatedAt = specialMergeTs;
+      } else {
+        delete merged._isDirty;
+      }
       merged._mirroredAt = Math.max(Date.now(), this._touched(merged));
       map.set(key, this._normalizeProductPrices(merged));
     });
@@ -800,10 +819,7 @@ const FireSync = {
       darkMode: !!s.darkMode,
       invoiceCounter: Number(s.invoiceCounter) || 1000,
       cloudEpoch: Number(s.cloudEpoch) || 0,
-      pinHash: s.pinHash || '',
-      pinSalt: s.pinSalt || '',
-      pinLength: Number(s.pinLength) || 4,
-      pinChangedByUser: !!s.pinChangedByUser
+      // PIN hashes are never synchronized in public store settings.
     };
   },
 
@@ -822,10 +838,7 @@ const FireSync = {
       darkMode: !!r.darkMode,
       invoiceCounter: Number(r.invoiceCounter) || 0,
       cloudEpoch: Number(r.cloudEpoch) || 0,
-      pinHash: r.pinHash || '',
-      pinSalt: r.pinSalt || '',
-      pinLength: Number(r.pinLength) || 4,
-      pinChangedByUser: !!r.pinChangedByUser
+      // PIN hashes are stored only in the server-protected security subcollection.
     };
   },
 
@@ -842,6 +855,13 @@ const FireSync = {
 
   _startSettingsListener(uid) {
     if (!window.firebaseDB) return;
+    // Remove legacy client-readable PIN hashes from the old settings document.
+    if (navigator.onLine && window.firebase && firebase.firestore && firebase.firestore.FieldValue) {
+      const legacyDelete = firebase.firestore.FieldValue.delete();
+      this._settingsRef(uid).update({
+        pinHash: legacyDelete, pinSalt: legacyDelete, pinLength: legacyDelete, pinChangedByUser: legacyDelete
+      }).catch(() => {});
+    }
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} }
     this._unsubscribeSettings = this._settingsRef(uid).onSnapshot({ includeMetadataChanges: true }, (doc) => {
       if (!this._settingsFirst) {
@@ -956,12 +976,6 @@ const FireSync = {
     if (typeof remote.darkMode === 'boolean') state.darkMode = remote.darkMode;
     if (Number(remote.invoiceCounter) > 0) state.invoiceCounter = Math.max(Number(state.invoiceCounter) || 0, Number(remote.invoiceCounter));
     if (remoteEpoch) state.cloudEpoch = Math.max(Number(state.cloudEpoch) || 0, remoteEpoch);
-    if (remote.pinHash) {
-      state.pinHash = remote.pinHash;
-      if (remote.pinSalt) state.pinSalt = remote.pinSalt;
-      if (Number(remote.pinLength) > 0) state.pinLength = Number(remote.pinLength);
-      state.pinChangedByUser = !!remote.pinChangedByUser;
-    }
     state.settingsUpdatedAt = remoteTs || state.settingsUpdatedAt || 0;
     if (typeof applyTheme === 'function') applyTheme(!!state.darkMode);
     if (typeof applyPrinterWidth === 'function') applyPrinterWidth(state.printerWidth);
@@ -1825,6 +1839,20 @@ const FireSync = {
   async wipeAllCloud() {
     if (!this.currentUser || !window.firebaseDB) return { skipped: true };
     if (!navigator.onLine) throw new Error('لا يوجد اتصال. التصفير السحابي يحتاج إنترنت حتى تُمسح البيانات من كل الأجهزة.');
+
+    // تحقق PIN على الخادم قبل إيقاف المزامنة أو مسح أي طابور محلي.
+    const pin = typeof window.askArchivePin === 'function' ? await window.askArchivePin() : null;
+    if (!pin) throw new Error('تم إلغاء التصفير؛ لم تتغير البيانات.');
+    if (!window.firebase || !firebase.functions) throw new Error('مكتبة Firebase Functions غير متاحة.');
+    const uid = this.currentUser.uid;
+    let epoch = 1;
+    try {
+      const prev = await this._settingsRef(uid).get();
+      if (prev && prev.exists) epoch = (Number((prev.data() || {}).cloudEpoch) || 0) + 1;
+    } catch (_) {}
+    const authorizeWipe = firebase.functions('us-central1').httpsCallable('authorizeCloudWipe');
+    await authorizeWipe({ pin, epoch });
+
     this._wiping = true;
     this._pendingSave = null;
     clearTimeout(this._retryTimer);
@@ -1832,22 +1860,16 @@ const FireSync = {
     if (this._activeSave) { try { await this._activeSave; } catch (_) {} }
     if (this._tail) { try { await this._tail; } catch (_) {} }
 
-    const uid = this.currentUser.uid;
     try { localStorage.removeItem(this._syncMapKey(uid)); } catch (_) {}
     try { localStorage.removeItem('ashour_archive_cursor_' + uid); } catch (_) {}
     try { localStorage.removeItem('ashour_bundle_loaded_' + uid); } catch (_) {}
     this._cloudDocMap.clear();
     if (window.AshourDB && typeof AshourDB.clearSyncQueue === 'function') await AshourDB.clearSyncQueue();
 
-    let epoch = 1;
-    try {
-      const prev = await this._settingsRef(uid).get();
-      if (prev && prev.exists) epoch = (Number((prev.data() || {}).cloudEpoch) || 0) + 1;
-    } catch (_) {}
-
     const blank = {
       cloudEpoch: epoch,
       wipeLock: true,
+      wipeAuthorized: true,
       wipeMode: 'clear',
       updatedAt: Date.now(),
       storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
@@ -1856,10 +1878,6 @@ const FireSync = {
       printerWidth: 80,
       darkMode: false,
       invoiceCounter: 1000,
-      pinHash: '',
-      pinSalt: '',
-      pinLength: 4,
-      pinChangedByUser: false,
       auditLog: [],
     };
     await this._settingsRef(uid).set(blank);
@@ -1884,8 +1902,11 @@ const FireSync = {
 
     const finalDoc = { ...blank, updatedAt: Date.now() };
     delete finalDoc.wipeLock;
+    delete finalDoc.wipeAuthorized;
     delete finalDoc.wipeMode;
     await this._settingsRef(uid).set(finalDoc);
+    this._wiping = false;
+    this.startRealtimeListener(uid);
     return { ok: true, epoch };
   }
 };
