@@ -1,6 +1,6 @@
-/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (v154) */
-const CACHE_NAME = 'ashour-pos-v164';
-const V = '?v=164';
+/* sw.js — النسخة النهائية المحصنة للأوفلاين والمزامنة (v165) */
+const CACHE_NAME = 'ashour-pos-v165';
+const V = '?v=165';
 const FB = 'https://www.gstatic.com/firebasejs/8.10.1/firebase-';
 
 const ASSETS = [
