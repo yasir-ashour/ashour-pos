@@ -105,7 +105,7 @@ tailwind.config = {
   @media print {
     @page { size: 80mm auto; margin: 0; }
     /* مساحة ورق ثابتة، ومحتوى أضيق قليلاً ليبقى داخل حدود الطابعة ومتمركزاً تلقائياً */
-    :root { --rw: 67mm; }
+    :root { --rw: 76mm; }
 
     html, body {
       width: 100% !important;
@@ -227,8 +227,8 @@ tailwind.config = {
     #printableReceipt {
       display: block !important;
       position: static !important;
-      width: 67mm !important;
-      max-width: 67mm !important;
+      width: var(--rw, 76mm) !important;
+      max-width: var(--rw, 76mm) !important;
       margin-left: auto !important;
       margin-right: auto !important;
       position: relative !important;
@@ -443,8 +443,8 @@ tailwind.config = {
 
     /* الإصدار v153: منطقة طباعة آمنة لطابعة 80mm (عرض الطباعة الفعلي 72mm) لمنع قص الحافة اليمنى */
     #printableReceipt {
-      width: 67mm !important;
-      max-width: 67mm !important;
+      width: var(--rw, 76mm) !important;
+      max-width: var(--rw, 76mm) !important;
       margin: 0 auto !important;
       left: auto !important;
       right: auto !important;
