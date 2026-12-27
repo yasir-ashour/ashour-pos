@@ -3265,8 +3265,8 @@ function renderClientsGrid(expand = false) {
     const aBal = balanceOf(a.id), bBal = balanceOf(b.id);
     const aDebt = aBal > 0, bDebt = bBal > 0;
     if (aDebt !== bDebt) return aDebt ? -1 : 1;
-    const aAge = stats.oldestDebt.get(String(a.id)) || Infinity;
-    const bAge = stats.oldestDebt.get(String(b.id)) || Infinity;
+    const aAge = stats.oldestDebt.has(String(a.id)) ? stats.oldestDebt.get(String(a.id)) : Infinity;
+    const bAge = stats.oldestDebt.has(String(b.id)) ? stats.oldestDebt.get(String(b.id)) : Infinity;
     if (aAge !== bAge) return aAge - bAge;
     return bBal - aBal;
   });
