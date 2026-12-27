@@ -125,6 +125,29 @@ test('rollback restores opening-debt allocation without changing the original op
   assert.equal(state.clients[0].openingDebt, 30);
 });
 
+test('unlinked returns settle the oldest opening balance and are tracked separately', () => {
+  const state = fixture({
+    clients: [{ id: 'c2', openingDebt: 40 }],
+    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', ts: 10, remaining: 50 }],
+    returns: [{ id: 'return-1', clientId: 'c2', ts: 20, refundType: 'credit', amount: 30 }]
+  });
+  const h = createHarness(state);
+  h.recalculateClientAllocations('c2');
+
+  assert.equal(state.clients[0].openingDebtSettled, 30);
+  assert.equal(state.clients[0].openingDebtReturnSettled, 30);
+  assert.equal(state.clients[0].openingDebtPaymentSettled || 0, 0);
+  assert.equal(state.invoices[0].settled || 0, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.returns[0].allocations)), [
+    { clientId: 'c2', openingDebt: true, amount: 30, source: 'return' }
+  ]);
+
+  const report = h.computeWeeklyReconciliation();
+  assert.equal(report.diff, 0);
+  assert.equal(report.allocationMismatchCount, 0);
+  assert.equal(report.balanced, true);
+});
+
 test('recalculation rebuilds invoice and direct-sale allocations deterministically', () => {
   const state = fixture({
     directSales: [{ id: 'sale-1', clientId: 'c2', ts: 10, remaining: 30, settled: 12 }],
