@@ -3474,9 +3474,11 @@ function updateDebtRemainingPreview() {
   const raw = toNum($('payDebtAmount')?.value);
   if (!(raw > 0)) { el.textContent = ''; return; }
   const amt = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
-  const curDebt = getClientDebt(state.currentLedgerClientId);
-  const rem = roundMoney(Math.max(0, curDebt - amt));
-  el.textContent = `المتبقي بعد الدفعة: ${fmtCur(rem)}`;
+  const rawBalanceBefore = getClientRawBalance(state.currentLedgerClientId);
+  const rem = roundMoney(rawBalanceBefore - amt);
+  el.textContent = rem < 0
+    ? `رصيد دائن بعد الدفعة: ${fmtCur(Math.abs(rem))}`
+    : `المتبقي بعد الدفعة: ${fmtCur(rem)}`;
 }
 window.updateDebtRemainingPreview = updateDebtRemainingPreview;
 
