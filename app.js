@@ -4006,7 +4006,14 @@ async function recordDebtPayment() {
   const rawBalanceBefore = roundMoney(getClientRawBalance(clientId));
   const curDebt = Math.max(0, rawBalanceBefore);
   if (curDebt <= 0) {
-    const r = await Swal.fire({ title: 'لا يوجد دين مسجل', text: `تسجيل ${fmtCur(amt)} كدفعة مقدمة لـ ${c.name}؟`, icon: 'info', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
+    const hasCredit = rawBalanceBefore < -0.009;
+    const r = await Swal.fire({
+      title: hasCredit ? 'لدى الزبون رصيد دائن' : 'لا يوجد دين مسجل',
+      text: hasCredit
+        ? `الرصيد الدائن الحالي ${fmtCur(Math.abs(rawBalanceBefore))}. هل تريد تسجيل ${fmtCur(amt)} كدفعة مقدمة إضافية؟`
+        : `تسجيل ${fmtCur(amt)} كدفعة مقدمة لـ ${c.name}؟`,
+      icon: 'info', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء'
+    });
     if (!r.isConfirmed) return;
   } else if (amt > curDebt) {
     const r = await Swal.fire({ title: 'المبلغ أكبر من الدين', text: `الدين ${fmtCur(curDebt)} والمدفوع ${fmtCur(amt)}. تسجيل الفائض كرصيد دائن؟`, icon: 'question', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
@@ -6398,8 +6405,8 @@ function computeWeeklyReconciliation() {
   const sumCreditInvoices = sumList(activeInvoices, i => toNum(i.remaining));
   const sumDirectSales = sumList(activeDirectSales, s => toNum(s.remaining));
   const sumPayments = sumList(activePayments, p => toNum(p.amount));
-  const sumNonCashReturns = sumList(activeReturns, r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
-  const expectedTotal = roundMoney(sumOpening + sumCreditInvoices + sumDirectSales - sumPayments - sumNonCashReturns);
+  const sumReturnDebtAdjustments = sumList(activeReturns, r => r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
+  const expectedTotal = roundMoney(sumOpening + sumCreditInvoices + sumDirectSales - sumPayments - sumReturnDebtAdjustments);
   const actualSumBalances = roundMoney(sumList(clients, c => getClientRawBalance(c.id)));
   const diff = roundMoney(actualSumBalances - expectedTotal);
 
@@ -6462,7 +6469,7 @@ function computeWeeklyReconciliation() {
     sumOpening,
     sumCreditSales: roundMoney(sumCreditInvoices + sumDirectSales),
     sumPayments,
-    sumNonCashReturns,
+    sumReturnDebtAdjustments,
     expectedTotal,
     actualSumBalances,
     diff,
@@ -6492,7 +6499,7 @@ function renderWeeklyReconciliationReport() {
       <div class="bg-slate-50 border rounded-xl p-2"><span class="block text-slate-500">الافتتاحي</span><span>${fmtCur(rec.sumOpening)}</span></div>
       <div class="bg-rose-50 border border-rose-200 rounded-xl p-2"><span class="block text-rose-700">+ المبيعات الآجلة</span><span>${fmtCur(rec.sumCreditSales)}</span></div>
       <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2"><span class="block text-emerald-700">− القبض</span><span>${fmtCur(rec.sumPayments)}</span></div>
-      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><span class="block text-amber-700">− المرتجعات (غير الكاش)</span><span>${fmtCur(rec.sumNonCashReturns)}</span></div>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><span class="block text-amber-700">− خصم الدين من المرتجعات</span><span>${fmtCur(rec.sumReturnDebtAdjustments)}</span></div>
       <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2"><span class="block text-indigo-700">= المتوقع</span><span>${fmtCur(rec.expectedTotal)}</span></div>
       <div class="bg-slate-100 border rounded-xl p-2"><span class="block text-slate-700">مجموع أرصدة الزبائن</span><span>${fmtCur(rec.actualSumBalances)}</span></div>
     </div>`;
