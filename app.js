@@ -3544,7 +3544,7 @@ function renderClientReturnsTab(clientId) {
       'السعر بعد توزيع الخصم: <b>' + fmtCur(row.effectiveUnitPrice) + '</b> • متاح للإرجاع: <b class="text-emerald-700">' + fmt(row.availQty) + '</b></div></div>' +
       '<div class="flex items-center gap-1.5">' +
       '<input type="number" step="any" min="0.01" max="' + row.availQty + '" id="retQty_' + idx + '" placeholder="الكمية" class="w-24 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-sm font-bold text-center">' +
-      '<button onclick="processClientItemReturn(\\'' + esc(clientId) + '\\',\\'' + esc(row.invoiceId) + '\\',\\'' + esc(row.productId) + '\\',' + row.unitPrice + ',' + row.unitCost + ',' + row.availQty + ',\\'retQty_' + idx + '\\',' + row.netTotal + ',' + row.soldQty + ')" class="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-rotate-left"></i> إرجاع</button>' +
+      '<button onclick="processClientItemReturn(\'' + esc(clientId) + '\',\'' + esc(row.invoiceId) + '\',\'' + esc(row.productId) + '\',' + row.unitPrice + ',' + row.unitCost + ',' + row.availQty + ',\'retQty_' + idx + '\',' + row.netTotal + ',' + row.soldQty + ')" class="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-rotate-left"></i> إرجاع</button>' +
       '</div></div>'
   ).join('') : '<div class="text-center py-6 text-slate-400 text-sm font-bold">لا توجد أصناف قابلة للإرجاع</div>';
 
