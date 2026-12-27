@@ -173,7 +173,8 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
       relatedIds.payments.push(doc.id);
       if (doc.data().isDeleted !== true) tx.update(doc.ref, { isDeleted: true, deletedAt: now, deletedReason: relatedReason, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
     }
-    return { ok: true, collection, docId, action, archivedAt: now, relatedIds };
+    const relatedReason = action === 'replace' ? 'invoice_edited' : (action === 'cancel' ? 'invoice_cancelled' : 'invoice_archived');
+    return { ok: true, collection, docId, action, archivedAt: now, relatedReason, relatedIds };
   });
 
   if (result.error === 'pin-not-configured') {
