@@ -1869,6 +1869,7 @@ const FireSync = {
     const blank = {
       cloudEpoch: epoch,
       wipeLock: true,
+      wipeAuthorized: true,
       wipeMode: 'clear',
       updatedAt: Date.now(),
       storeInfo: { name: 'مركز عاشور', phone: '', address: '', taxNumber: '', branchNumber: '', showTaxInInvoice: false },
@@ -1901,6 +1902,7 @@ const FireSync = {
 
     const finalDoc = { ...blank, updatedAt: Date.now() };
     delete finalDoc.wipeLock;
+    delete finalDoc.wipeAuthorized;
     delete finalDoc.wipeMode;
     await this._settingsRef(uid).set(finalDoc);
     this._wiping = false;
