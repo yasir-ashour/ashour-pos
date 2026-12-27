@@ -3182,6 +3182,14 @@ function buildClientGridStats() {
   const setMin = (map, id, value) => { const key = String(id), v = Number(value) || Infinity; map.set(key, Math.min(map.get(key) || Infinity, v)); };
   const setMax = (map, id, value) => { const key = String(id), v = Number(value) || 0; map.set(key, Math.max(map.get(key) || 0, v)); };
 
+  (state.clients || []).forEach(client => {
+    if (!client || client.isDeleted || client.id == null) return;
+    const id = String(client.id);
+    if (Math.max(0, roundMoney(toNum(client.openingDebt) - toNum(client.openingDebtSettled))) > 0) {
+      openCounts.set(id, (openCounts.get(id) || 0) + 1);
+      setMin(oldestDebt, id, 0);
+    }
+  });
   (state.invoices || []).forEach(inv => {
     if (!inv || inv.isDeleted || inv.clientId == null) return;
     const id = String(inv.clientId);
@@ -3544,8 +3552,15 @@ function renderClientLedger(clientId) {
   // 3.1 تبويب نظرة عامة
   if ($('ledgerOverviewPanel')) {
     const unpaidInvs = invs.filter(i => invOutstanding(i) > 0);
-    const oldestUnpaidTs = unpaidInvs.length ? Math.min(...unpaidInvs.map(i => i.ts || Date.now())) : 0;
-    const overdueDays = oldestUnpaidTs ? Math.floor((Date.now() - oldestUnpaidTs) / 86400000) : 0;
+    const unpaidDirectSales = dSales.filter(s => directSaleOutstanding(s) > 0);
+    const openingDebtOutstanding = Math.max(0, roundMoney(toNum(c.openingDebt) - toNum(c.openingDebtSettled)));
+    const receivableTimes = [
+      ...unpaidInvs.map(i => toNum(i.ts) || Date.now()),
+      ...unpaidDirectSales.map(s => toNum(s.ts) || Date.now()),
+      ...(openingDebtOutstanding > 0 ? [0] : [])
+    ];
+    const oldestUnpaidTs = receivableTimes.length ? Math.min(...receivableTimes) : 0;
+    const overdueDays = oldestUnpaidTs > 0 ? Math.floor((Date.now() - oldestUnpaidTs) / 86400000) : 0;
     $('ledgerOverviewPanel').innerHTML = `
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs sm:text-sm">
         <div class="bg-slate-50 border rounded-xl p-3 space-y-1">
@@ -3557,12 +3572,14 @@ function renderClientLedger(clientId) {
         <div class="bg-slate-50 border rounded-xl p-3 space-y-1">
           <div class="font-bold text-ashour"><i class="fa-solid fa-chart-simple"></i> ملخص النشاط</div>
           <div>عدد الفواتير: <b>${invs.length}</b> (مفتوحة: <b class="text-rose-600">${unpaidInvs.length}</b>)</div>
+          <div>المبيعات المباشرة المفتوحة: <b class="text-rose-600">${unpaidDirectSales.length}</b></div>
+          <div>الرصيد الافتتاحي المتبقي: <b class="text-rose-600">${fmtCur(openingDebtOutstanding)}</b></div>
           <div>عدد الدفعات: <b>${pays.length}</b></div>
           <div>عدد المرتجعات: <b>${rets.length}</b></div>
         </div>
         <div class="bg-slate-50 border rounded-xl p-3 space-y-1">
           <div class="font-bold text-ashour"><i class="fa-solid fa-clock-rotate-left"></i> حالة الذمة</div>
-          <div>أقدم فاتورة غير مسددة: <b class="${overdueDays > 30 ? 'text-rose-600' : 'text-slate-700'}">${unpaidInvs.length ? overdueDays + ' يوم' : 'لا يوجد'}</b></div>
+          <div>أقدم مستحق غير مسدد: <b class="${overdueDays > 30 ? 'text-rose-600' : 'text-slate-700'}">${openingDebtOutstanding > 0 ? 'رصيد افتتاحي' : (receivableTimes.length ? overdueDays + ' يوم' : 'لا يوجد')}</b></div>
           <div>الرصيد الافتتاحي: <b>${fmtCur(c.openingDebt || 0)}</b></div>
         </div>
       </div>`;
@@ -3629,7 +3646,19 @@ function renderClientLedger(clientId) {
     }).join('') || `<tr><td colspan="6" class="p-6 text-center text-slate-400">لا توجد دفعات مسجلة</td></tr>`;
   }
   const rows = [];
-  if (toNum(c.openingDebt) !== 0) { const od = toNum(c.openingDebt); rows.push({ ts: 0, date: 'افتتاحي', details: 'رصيد افتتاحي', debit: od>0?od:0, credit: od<0?-od:0, canDelete: false }); }
+  if (toNum(c.openingDebt) !== 0) {
+    const od = toNum(c.openingDebt);
+    const odPaid = Math.min(Math.max(0, od), toNum(c.openingDebtSettled));
+    const odRemaining = Math.max(0, roundMoney(od - odPaid));
+    rows.push({
+      ts: 0,
+      date: 'افتتاحي',
+      details: `رصيد افتتاحي — مسدد ${fmtCur(odPaid)} — متبقي ${fmtCur(odRemaining)}`,
+      debit: od > 0 ? od : 0,
+      credit: od < 0 ? -od : 0,
+      canDelete: false
+    });
+  }
   invs.forEach(i => rows.push({ ts: i.ts, date: i.date, details: `فاتورة ${i.id} (${(i.items || []).length} صنف) — إجمالي ${fmtCur(i.total)}، مدفوع ${fmtCur(invoicePaidTotal(i))}`, debit: toNum(i.remaining), credit: 0, canDelete: false, invoiceId: i.id }));
   dSales.forEach(s => rows.push({ ts: s.ts, date: s.date, details: `بيع سريع: ${s.name} (${s.qty}) — إجمالي ${fmtCur(s.total)}، مدفوع ${fmtCur(directSalePaidTotal(s))}`, debit: toNum(s.remaining), credit: 0, canDelete: false }));
   pays.forEach(p => rows.push({ ts: p.ts, date: p.date, details: `تسديد: ${p.notes||''}`, debit: 0, credit: toNum(p.amount), canDelete: true, payId: p.id }));
@@ -4304,6 +4333,11 @@ function printClientStatementPDF() {
       <div class="card"><small>إجمالي المرتجعات</small><b style="color:#b45309">${fmtCur(retsSum)}</b></div>
       <div class="card bal"><small>${bal < 0 ? 'رصيد دائن للزبون' : 'الرصيد الحالي المستحق'}</small><b style="color:${bal > 0 ? '#be123c' : '#047857'}">${fmtCur(Math.abs(bal))}</b></div>
     </div>
+
+    ${opening !== 0 ? `<h3>الرصيد الافتتاحي</h3>
+    <table><thead><tr><th>الرصيد عند البداية</th><th>المسدد</th><th>المرتجعات/التسويات</th><th>المتبقي</th></tr></thead><tbody>
+      <tr><td>${fmtCur(opening)}</td><td>${fmtCur(c.openingDebtPaymentSettled)}</td><td>${fmtCur(c.openingDebtReturnSettled)}</td><td>${opening < 0 ? 'رصيد دائن ' + fmtCur(Math.abs(opening)) : fmtCur(Math.max(0, roundMoney(opening - toNum(c.openingDebtSettled))))}</td></tr>
+    </tbody></table>` : ''}
 
     <h3>الفواتير (${invs.length})</h3>
     <table><thead><tr><th>التاريخ</th><th>رقم الفاتورة</th><th>الإجمالي</th><th>المدفوع</th><th>المرتجعات/التسويات</th><th>المتبقي</th></tr></thead><tbody>
