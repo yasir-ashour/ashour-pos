@@ -2577,45 +2577,28 @@ async function saveProduct() {
 window.saveProduct = saveProduct;
 
 async function deleteProduct(id) {
-  const pIndex = state.products.findIndex(p => p.id === id);
+  const pIndex = state.products.findIndex(p => String(p.id) === String(id));
   if (pIndex === -1) return;
-
   const confirm = await Swal.fire({
     title: 'تأكيد الأرشفة',
     text: 'سيتم أرشفة المنتج ولن يظهر في الكاشير ولا في جدول المنتجات. ويبقى محفوظاً في السحابة.',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#d97706',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'أرشفة',
-    cancelButtonText: 'إلغاء'
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#d97706', cancelButtonColor: '#64748b',
+    confirmButtonText: 'أرشفة', cancelButtonText: 'إلغاء'
   });
   if (!confirm.isConfirmed) return;
-
-  const deletedProduct = state.products[pIndex];
-  const prevCart = [...(state.cart || [])];
-  deletedProduct.isDeleted = true;
-  deletedProduct.deletedAt = Date.now();
-  deletedProduct._localTs = Date.now();
-  deletedProduct._isDirty = true;
-  state.cart = state.cart.filter(i => i.productId !== id);
-  logAudit('أرشفة منتج', deletedProduct ? deletedProduct.name : id);
-
-  try {
-    const ok = await saveToStorage();
-    if (!ok) throw new Error('save failed');
+  const product = state.products[pIndex];
+  const result = await requestSecureArchive({
+    collection: 'products', id: String(id), operation: 'archive',
+    reason: 'product_archived', title: 'أرشفة منتج ' + (product.name || id)
+  });
+  if (result && result.ok) {
+    state.cart = (state.cart || []).filter(i => String(i.productId) !== String(id));
+    await AshourDB.save(state);
     if (typeof renderAll === 'function') renderAll();
-    Swal.fire('تم', 'تم أرشفة المنتج بنجاح', 'success');
-  } catch (e) {
-    delete deletedProduct.isDeleted;
-    delete deletedProduct.deletedAt;
-    delete deletedProduct._isDirty;
-    state.cart = prevCart;
-    if (typeof renderAll === 'function') renderAll();
-    Swal.fire('خطأ', 'فشل الحفظ، تم التراجع', 'error');
+    Swal.fire('تم', 'اعتمد الخادم أرشفة المنتج.', 'success');
   }
 }
-window.deleteProduct = deleteProduct;
 
 async function openQuickProductModal(prefill = '') {
   const { value: formValues } = await Swal.fire({
@@ -2891,21 +2874,14 @@ async function restoreHeldInvoice(idx) {
 window.restoreHeldInvoice = restoreHeldInvoice;
 
 async function deleteHeldInvoice(idx) {
-  const h = (state.heldInvoices || [])[idx];
-  if (!h || h.isDeleted) return;
-  const previous = { isDeleted: h.isDeleted, deletedAt: h.deletedAt, _localTs: h._localTs, _isDirty: h._isDirty, updatedAt: h.updatedAt };
-  h.isDeleted = true; h.deletedAt = Date.now(); touchItem(h);
-  const saved = await saveToStorage();
-  if (!saved) {
-    ['isDeleted','deletedAt','_localTs','_isDirty','updatedAt'].forEach(k => {
-      if (previous[k] === undefined) delete h[k]; else h[k] = previous[k];
-    });
-    updateHeldInvoicesBadge(); return;
-  }
-  updateHeldInvoicesBadge(); openHeldInvoicesModal();
-  toast('تم حذف المعلّقة');
+  const held = (state.heldInvoices || [])[idx];
+  if (!held || held.isDeleted) return;
+  const result = await requestSecureArchive({
+    collection: 'heldInvoices', id: String(held.id), operation: 'archive',
+    reason: 'held_invoice_archived', title: 'حذف الفاتورة المعلقة'
+  });
+  if (result && result.ok) { updateHeldInvoicesBadge(); openHeldInvoicesModal(); toast('اعتمد الخادم حذف الفاتورة المعلقة'); }
 }
-window.deleteHeldInvoice = deleteHeldInvoice;
 
 /* ============================================================
    🔥 اختصارات لوحة المفاتيح الشاملة
@@ -3702,23 +3678,27 @@ recordDebtPayment = async function () {
 };
 window.recordDebtPayment = recordDebtPayment;
 function deletePayment(payId) {
-  Swal.fire({ title: 'أرشفة الدفعة؟', text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' }).then(async r => {
+  Swal.fire({
+    title: 'أرشفة الدفعة؟',
+    text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.',
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#d33', cancelButtonColor: '#3085d6',
+    confirmButtonText: 'نعم', cancelButtonText: 'إلغاء'
+  }).then(async r => {
     if (!r.isConfirmed) return;
     const pay = state.payments.find(p => String(p.id) === String(payId));
     if (!pay || pay.isDeleted) return;
-    pay.isDeleted = true; pay.deletedAt = Date.now(); pay._localTs = Date.now(); pay._isDirty = true;
-    recalculateClientAllocations(pay.clientId);
-    logAudit('أرشفة تسديد', `${pay.clientName} (${fmtCur(pay.amount)})`);
-    const ok = await saveToStorage();
-    if (!ok) {
-      delete pay.isDeleted; delete pay.deletedAt;
+    const result = await requestSecureArchive({
+      collection: 'payments', id: String(payId), operation: 'archive',
+      reason: 'client_payment_archived', title: 'أرشفة تسديد ' + fmtCur(pay.amount)
+    });
+    if (result && result.ok) {
       recalculateClientAllocations(pay.clientId);
-      return;
+      renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable();
+      toast('اعتمد الخادم أرشفة الدفعة');
     }
-    renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تمت الأرشفة');
   });
 }
-window.deletePayment = deletePayment;
 function getClientReturnableRows(clientId) {
   const same = id => String(id) === String(clientId);
   const rows = [];
@@ -4061,44 +4041,29 @@ async function deleteReturnBatch(batchKey, clientId) {
   const curBal = cid ? getClientRawBalance(cid) : 0;
   const newBal = roundMoney(curBal + totalAmt);
   const res = await Swal.fire({
-    icon: 'warning',
-    title: 'تأكيد حذف المرتجع',
+    icon: 'warning', title: 'تأكيد حذف المرتجع',
     html: `<div style="text-align:right;font-size:13px">
-      <p style="margin:0 0 8px;font-weight:700;color:#be123c">سيتم حذف إيصال المرتجع (${items.length} صنف) وإرجاع المبلغ لحساب الزبون:</p>
+      <p style="margin:0 0 8px;font-weight:700;color:#be123c">سيتم أرشفة إيصال المرتجع (${items.length} صنف) وإرجاع المبلغ لحساب الزبون:</p>
       <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;max-height:140px;overflow-y:auto;margin-bottom:8px">
         ${items.map(it => `<div style="display:flex;justify-content:space-between;padding:2px 0;font-weight:700"><span>${fmt(it.qty)} × ${esc(it.productName)}</span><span>${fmtCur(it.amount != null ? it.amount : it.total)}</span></div>`).join('')}
       </div>
       <div style="display:flex;justify-content:space-between;font-weight:900;font-size:15px"><span>إجمالي المرتجع:</span><span>${fmtCur(totalAmt)}</span></div>
       ${cid ? `<div style="font-size:12px;color:#475569;margin-top:4px">رصيد الزبون: ${fmtCur(curBal)} ← <b>${fmtCur(newBal)}</b></div>` : ''}
     </div>`,
-    showCancelButton: true,
-    confirmButtonText: 'نعم، احذف المرتجع',
-    cancelButtonText: 'إلغاء',
-    confirmButtonColor: '#e11d48',
-    cancelButtonColor: '#64748b'
+    showCancelButton: true, confirmButtonText: 'نعم، احذف المرتجع',
+    cancelButtonText: 'إلغاء', confirmButtonColor: '#e11d48', cancelButtonColor: '#64748b'
   });
   if (!res.isConfirmed) return;
-  const ts = Date.now();
-  const backups = items.map(x => ({ ref: x, isDeleted: x.isDeleted, deletedAt: x.deletedAt, _localTs: x._localTs, _isDirty: x._isDirty }));
-  items.forEach(x => { x.isDeleted = true; x.deletedAt = ts; x._localTs = ts; x._isDirty = true; });
-  if (cid && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(cid);
-  logAudit('حذف مرتجع', `${items[0].clientName || ''} — ${items.length} صنف بقيمة ${fmtCur(totalAmt)}`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    backups.forEach(b => { b.ref.isDeleted = b.isDeleted; b.ref.deletedAt = b.deletedAt; b.ref._localTs = b._localTs; b.ref._isDirty = b._isDirty; });
+  const result = await requestSecureArchive({
+    collection: 'returns', ids: items.map(x => String(x.id)), operation: 'archive',
+    reason: 'return_batch_archived', title: 'أرشفة إيصال مرتجع'
+  });
+  if (result && result.ok) {
     if (cid && typeof recalculateClientAllocations === 'function') recalculateClientAllocations(cid);
-    return;
+    if (cid) { if (typeof renderClientReturnsTab === 'function') renderClientReturnsTab(cid); renderClientLedger(cid); }
+    renderClientsGrid(); renderAll(); playSound('success'); toast('اعتمد الخادم حذف المرتجع وتحديث الرصيد');
   }
-  if (cid) {
-    if (typeof renderClientReturnsTab === 'function') renderClientReturnsTab(cid);
-    renderClientLedger(cid);
-  }
-  renderClientsGrid();
-  renderAll();
-  playSound('success');
-  toast('تم حذف المرتجع وتحديث رصيد الزبون');
 }
-window.deleteReturnBatch = deleteReturnBatch;
 
 function printReturnReceipt(retIdOrBatchKey) {
   const items = getReturnGroupItems(retIdOrBatchKey);
@@ -4870,23 +4835,19 @@ async function deleteCompanyPayment(cpId) {
   const r = await Swal.fire({
     title: 'حذف الدفعة؟',
     text: `تأكيد أرشفة دفعة بقيمة ${fmtCur(cp.amount)}؟ سيُعاد احتساب رصيد الشركة تلقائياً.`,
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc2626',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'نعم، حذف',
-    cancelButtonText: 'إلغاء'
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#dc2626', cancelButtonColor: '#64748b',
+    confirmButtonText: 'نعم، حذف', cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  cp.isDeleted = true; cp.deletedAt = Date.now(); cp._localTs = Date.now(); cp._isDirty = true;
-  logAudit('أرشفة دفعة شركة', `${cp.companyName}: ${fmtCur(cp.amount)}`);
-  const ok = await saveToStorage();
-  if (!ok) { delete cp.isDeleted; delete cp.deletedAt; return; }
-  openCompanyDetail(cp.companyId);
-  renderCompaniesGrid();
-  toast('تم حذف الدفعة');
+  const result = await requestSecureArchive({
+    collection: 'companyPayments', id: String(cpId), operation: 'archive',
+    reason: 'company_payment_archived', title: 'أرشفة دفعة شركة ' + fmtCur(cp.amount)
+  });
+  if (result && result.ok) {
+    openCompanyDetail(cp.companyId); renderCompaniesGrid(); toast('اعتمد الخادم أرشفة الدفعة');
+  }
 }
-window.deleteCompanyPayment = deleteCompanyPayment;
 
 async function deleteCompanyPurchaseDebt(purId) {
   const pur = (state.purchases || []).find(x => String(x.id) === String(purId) && !x.isDeleted);
@@ -4894,24 +4855,20 @@ async function deleteCompanyPurchaseDebt(purId) {
   const label = pur.isManualDebt ? 'الدين' : 'فاتورة الشراء';
   const r = await Swal.fire({
     title: `حذف ${label}؟`,
-    text: `تأكيد أرشفة ${label} بقيمة ${fmtCur(pur.total != null ? pur.total : pur.remaining)}؟ سيُعاد احتساب رصيد الشركة تلقائياً (إن وُجدت دفعات مسددة لهذه الشركة فتأكد من مراجعة رصيدها بعد الحذف).`,
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc2626',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'نعم، حذف',
-    cancelButtonText: 'إلغاء'
+    text: `تأكيد أرشفة ${label} بقيمة ${fmtCur(pur.total != null ? pur.total : pur.remaining)}؟ سيُعاد احتساب رصيد الشركة.`,
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#dc2626', cancelButtonColor: '#64748b',
+    confirmButtonText: 'نعم، حذف', cancelButtonText: 'إلغاء'
   });
   if (!r.isConfirmed) return;
-  pur.isDeleted = true; pur.deletedAt = Date.now(); pur._localTs = Date.now(); pur._isDirty = true;
-  logAudit('أرشفة دين/مشتريات شركة', `${pur.companyName}: ${fmtCur(pur.total != null ? pur.total : pur.remaining)}`);
-  const ok = await saveToStorage();
-  if (!ok) { delete pur.isDeleted; delete pur.deletedAt; return; }
-  openCompanyDetail(pur.companyId);
-  renderCompaniesGrid();
-  toast(`تم حذف ${label}`);
+  const result = await requestSecureArchive({
+    collection: 'purchases', id: String(purId), operation: 'archive',
+    reason: 'company_purchase_archived', title: 'أرشفة ' + label
+  });
+  if (result && result.ok) {
+    openCompanyDetail(pur.companyId); renderCompaniesGrid(); renderPurchases(); toast('اعتمد الخادم أرشفة ' + label);
+  }
 }
-window.deleteCompanyPurchaseDebt = deleteCompanyPurchaseDebt;
 
 // ==================== وصل التسديد الحراري المشترك (شركات + زبائن) ====================
 function showPaymentReceiptModal(data) {
@@ -5791,63 +5748,50 @@ async function deleteInvoice(invId) {
   if (state.settings && state.settings.role === 'cashier') {
     return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
   }
-  const inv = state.invoices.find(x => x.id === invId);
+  const inv = state.invoices.find(x => String(x.id) === String(invId));
   if (!inv || inv.isDeleted) return;
   const confirm = await Swal.fire({
     title: 'أرشفة الفاتورة؟',
     text: 'ستختفي من السجلات ولن تُحسب في الديون. وتبقى محفوظة في السحابة.',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#d97706',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'أرشفة',
-    cancelButtonText: 'إلغاء'
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#d97706', cancelButtonColor: '#64748b',
+    confirmButtonText: 'أرشفة', cancelButtonText: 'إلغاء'
   });
   if (!confirm.isConfirmed) return;
-  const returnChanges = archiveReturnsForInvoice(inv, 'invoice_archived');
-  const excessPaymentChanges = archiveExcessPaymentsForInvoice(inv, 'invoice_archived');
-  inv.isDeleted = true;
-  inv.deletedAt = Date.now();
-  inv._localTs = Date.now();
-  inv._isDirty = true;
-  recalculateClientAllocations(inv.clientId);
-  logAudit('أرشفة فاتورة', `${inv.id} (${fmtCur(inv.total)})`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    delete inv.isDeleted; delete inv.deletedAt; delete inv._isDirty;
-    restoreArchivedReturns(returnChanges);
-    restoreArchivedExcessPayments(excessPaymentChanges);
+  const result = await requestSecureArchive({
+    collection: 'invoices', id: String(invId), operation: 'archive',
+    reason: 'invoice_archived', title: 'أرشفة فاتورة ' + inv.id
+  });
+  if (result && result.ok) {
     recalculateClientAllocations(inv.clientId);
-    return;
+    renderAll();
+    Swal.fire('تم', 'اعتمد الخادم أرشفة الفاتورة والسجلات المرتبطة بها.', 'success');
   }
-  renderAll();
-  Swal.fire('تم', 'تم أرشفة الفاتورة', 'success');
 }
-window.deleteInvoice = deleteInvoice;
 
 async function cancelInvoice(invId) {
   if (state.settings && state.settings.role === 'cashier') {
     return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
   }
-  const invoice = state.invoices.find(x => x.id === invId); if (!invoice || invoice.status === 'cancelled') return;
-  const r = await Swal.fire({ title: `إلغاء ${invoice.id}؟`, text: 'ستُعلَّم الفاتورة كملغاة ولن تُحسب في الديون.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
+  const invoice = state.invoices.find(x => String(x.id) === String(invId));
+  if (!invoice || invoice.status === 'cancelled' || invoice.isDeleted) return;
+  const r = await Swal.fire({
+    title: 'إلغاء ' + invoice.id + '؟',
+    text: 'ستُعلَّم الفاتورة كملغاة ولن تُحسب في الديون.',
+    icon: 'warning', showCancelButton: true,
+    confirmButtonColor: '#d33', cancelButtonColor: '#3085d6',
+    confirmButtonText: 'نعم', cancelButtonText: 'إلغاء'
+  });
   if (!r.isConfirmed) return;
-  const returnChanges = archiveReturnsForInvoice(invoice, 'invoice_cancelled');
-  const excessPaymentChanges = archiveExcessPaymentsForInvoice(invoice, 'invoice_cancelled');
-  invoice.status = 'cancelled'; invoice.cancelledAt = nowStr(); invoice._localTs = Date.now(); invoice._isDirty = true;
-  recalculateClientAllocations(invoice.clientId);
-  logAudit('إلغاء فاتورة', `${invoice.id} (${fmtCur(invoice.total)})`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    invoice.status = 'active'; delete invoice.cancelledAt; delete invoice._isDirty;
-    restoreArchivedReturns(returnChanges);
-    restoreArchivedExcessPayments(excessPaymentChanges);
+  const result = await requestSecureArchive({
+    collection: 'invoices', id: String(invId), operation: 'cancel',
+    reason: 'invoice_cancelled', title: 'إلغاء فاتورة ' + invoice.id
+  });
+  if (result && result.ok) {
     recalculateClientAllocations(invoice.clientId);
-    return;
+    renderAll(); playSound('success'); toast('اعتمد الخادم إلغاء الفاتورة');
   }
-  renderAll(); playSound('success'); toast('تم الإلغاء');
 }
-window.cancelInvoice = cancelInvoice;
 
 /* ---------- عرض الفاتورة ---------- */
 function showReceiptModal(inv) {
@@ -6296,16 +6240,16 @@ async function saveExpense() {
 window.saveExpense = saveExpense;
 
 async function deleteExpense(id) {
-  const e = (state.dailyCloses || []).find(x => String(x.id) === String(id) && x.type === 'expense' && !x.isDeleted);
-  if (!e) return;
+  const expense = (state.dailyCloses || []).find(x => String(x.id) === String(id) && x.type === 'expense' && !x.isDeleted);
+  if (!expense) return;
   const r = await confirmArchive('حذف هذا المصروف؟');
   if (!r.isConfirmed) return;
-  e.isDeleted = true; e.deletedAt = Date.now(); e._localTs = Date.now(); e._isDirty = true;
-  await saveToStorage();
-  renderReports();
-  toast('تم حذف المصروف');
+  const result = await requestSecureArchive({
+    collection: 'dailyCloses', id: String(id), operation: 'archive',
+    reason: 'expense_archived', title: 'أرشفة مصروف'
+  });
+  if (result && result.ok) { renderReports(); toast('اعتمد الخادم أرشفة المصروف'); }
 }
-window.deleteExpense = deleteExpense;
 
 function isCashPaymentMethod(m) {
   const s = String(m || 'cash').trim().toLowerCase();
