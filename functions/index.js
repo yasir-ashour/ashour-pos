@@ -122,6 +122,10 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
   if ((action === 'cancel' || action === 'replace') && collection !== 'invoices') {
     throw new HttpsError('invalid-argument', 'عملية الإلغاء متاحة للفواتير فقط.');
   }
+  const replacementId = action === 'replace' ? String(data.replacementId || '') : '';
+  if (action === 'replace' && (!replacementId || replacementId.length > 180 || replacementId.includes('/'))) {
+    throw new HttpsError('invalid-argument', 'معرّف الفاتورة البديلة غير صالح.');
+  }
 
   const securityRef = pinRef(uid);
   const targetRef = archiveRef(uid, collection, docId);
@@ -142,6 +146,9 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
     if (!targetSnap.exists) return { error: 'not-found' };
 
     const target = targetSnap.data() || {};
+    if (action === 'replace' && target.isDeleted === true && String(target.replacedBy || '') !== replacementId) {
+      return { error: 'already-archived' };
+    }
     if (collection === 'dailyCloses' && target.type !== 'expense') {
       return { error: 'not-archivable' };
     }
@@ -162,11 +169,7 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
       if (target.status !== 'cancelled') tx.update(targetRef, { status: 'cancelled', cancelledAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
     } else if (target.isDeleted !== true) {
       const update = { isDeleted: true, deletedAt: now, deletedReason: action === 'replace' ? 'invoice_edited' : 'pin_authorized_archive', _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() };
-      if (action === 'replace') {
-        const replacementId = String(data.replacementId || '');
-        if (!replacementId || replacementId.length > 180 || replacementId.includes('/')) return { error: 'invalid-replacement' };
-        update.replacedBy = replacementId;
-      }
+      if (action === 'replace') update.replacedBy = replacementId;
       tx.update(targetRef, update);
     }
 
@@ -192,7 +195,7 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
   if (result.error === 'invalid-pin') {
     throw new HttpsError('permission-denied', 'رمز PIN غير صحيح.', result);
   }
-  if (result.error === 'invalid-replacement') throw new HttpsError('invalid-argument', 'معرّف الفاتورة البديلة غير صالح.');
+  if (result.error === 'already-archived') throw new HttpsError('failed-precondition', 'تم تعديل أو أرشفة الفاتورة من جهاز آخر؛ أعد تحميلها قبل المتابعة.');
   if (result.error === 'not-found') throw new HttpsError('not-found', 'السجل المطلوب غير موجود.');
   if (result.error === 'not-archivable') throw new HttpsError('failed-precondition', 'لا يمكن أرشفة هذا السجل.');
   if (result.error === 'too-many-related') throw new HttpsError('resource-exhausted', 'عدد السجلات المرتبطة كبير؛ لم يتم تنفيذ الأرشفة.');
