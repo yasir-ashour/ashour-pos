@@ -5098,8 +5098,10 @@ function showReceiptModal(inv) {
   if ($('recFooterTagline')) $('recFooterTagline').textContent = info.phone ? `هاتف: ${info.phone}` : '';
   const when = inv.ts ? new Date(inv.ts) : null;
   const dateText = when && !Number.isNaN(when.getTime())
-    ? when.toLocaleDateString('ar-EG') + ' ' + when.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
-    : String(inv.date || '').replace(/(\d{1,2}:\d{2}):\d{2}/, '$1');
+    ? when.toLocaleDateString('ar-EG-u-nu-latn') + ' ' + when.toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })
+    : String(inv.date || '')
+        .replace(/(\d{1,2}:\d{2}):\d{2}/, '$1')
+        .replace(/[٠-٩۰-۹]/g, digit => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(digit) % 10));
   if ($('recTimestamp')) $('recTimestamp').textContent = dateText || nowStr();
 
   $('recNum').textContent = inv.id || '';
