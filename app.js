@@ -309,6 +309,9 @@ async function loadFromStorage() {
   if (result && result.readFailed) {
     Swal.fire({ icon: 'error', title: 'تعذرت قراءة البيانات', text: 'تم إيقاف الحفظ لحماية بياناتك. أعد تحميل الصفحة، وإذا تكرر ذلك استعد نسخة احتياطية.', confirmButtonColor: '#d33' });
   } else {
+    if (typeof recalculateAllClientAllocationsLocal === 'function') {
+      try { recalculateAllClientAllocationsLocal(); } catch (e) { console.error('recalculate local receivables', e); }
+    }
     await AshourDB.save(state);
   }
   applyTheme(state.darkMode);
