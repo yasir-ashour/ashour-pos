@@ -1904,7 +1904,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
       let serverOriginalRestored = false;
       if (archivedOld && navigator.onLine && window.firebase && firebase.functions && firebase.auth().currentUser) {
         try {
-          const restoreOriginal = firebase.functions('us-central1').httpsCallable('restoreFailedInvoiceEdit');
+          const restoreOriginal = firebase.functions().httpsCallable('restoreFailedInvoiceEdit');
           await restoreOriginal({ invoiceId: String(oldInv.id), replacementId: String(inv.id) });
           serverOriginalRestored = true;
         } catch (restoreError) {
@@ -2166,7 +2166,7 @@ async function enqueuePendingArchive(op) {
 }
 
 async function executePendingArchive(op, pin) {
-  const call = firebase.functions('us-central1').httpsCallable('archiveRecord');
+  const call = firebase.functions().httpsCallable('archiveRecord');
   const response = await call({ collection: op.collection, docId: String(op.docId), action: op.action || 'archive', replacementId: op.replacementId || null, productId: op.productId || null, productIndex: op.productIndex == null ? null : op.productIndex, pin });
   const result = response && response.data ? response.data : {};
   applyServerArchiveResult(op, result);
@@ -2240,14 +2240,14 @@ async function requestSecureArchiveBatch(collection, ids, options = {}) {
 async function ensureArchivePinConfigured() {
   if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return false;
   try {
-    const statusCall = firebase.functions('us-central1').httpsCallable('getArchivePinStatus');
+    const statusCall = firebase.functions().httpsCallable('getArchivePinStatus');
     const status = await statusCall({});
     if (status && status.data && status.data.configured) {
       if (status.data.companyProductArchiveMigrationDone) window._companyArchiveMarkerMigrationDone = true;
       if (!window._companyArchiveMarkerMigrationDone) {
         const migrationPin = await askArchivePin();
         if (!migrationPin) return false;
-        const migrate = firebase.functions('us-central1').httpsCallable('migrateCompanyProductArchiveMarkers');
+        const migrate = firebase.functions().httpsCallable('migrateCompanyProductArchiveMarkers');
         await migrate({ pin: migrationPin });
         window._companyArchiveMarkerMigrationDone = true;
       }
@@ -2267,7 +2267,7 @@ async function ensureArchivePinConfigured() {
       inputValidator: value => !/^\d{4}$/.test(String(value || '')) ? 'يجب إدخال أربعة أرقام' : null
     });
     if (!r.isConfirmed) return false;
-    const setCall = firebase.functions('us-central1').httpsCallable('setArchivePin');
+    const setCall = firebase.functions().httpsCallable('setArchivePin');
     await setCall({ newPin: String(r.value), oldPin: null });
     state.pinSalt = generateSalt();
     state.pinHash = await hashPin(String(r.value), state.pinSalt);
@@ -2275,7 +2275,7 @@ async function ensureArchivePinConfigured() {
     state.pinAttempts = 0; state.pinLockUntil = 0;
     await saveToStorage({ touchTime: false });
     if (!window._companyArchiveMarkerMigrationDone) {
-      const migrate = firebase.functions('us-central1').httpsCallable('migrateCompanyProductArchiveMarkers');
+      const migrate = firebase.functions().httpsCallable('migrateCompanyProductArchiveMarkers');
       await migrate({ pin: String(r.value) });
       window._companyArchiveMarkerMigrationDone = true;
     }
@@ -2305,7 +2305,7 @@ async function flushPendingInvoiceEditRestores() {
   if (!Array.isArray(state.pendingInvoiceEditRestores) || !state.pendingInvoiceEditRestores.length) return;
   _flushingInvoiceEditRestores = true;
   try {
-    const restore = firebase.functions('us-central1').httpsCallable('restoreFailedInvoiceEdit');
+    const restore = firebase.functions().httpsCallable('restoreFailedInvoiceEdit');
     while (state.pendingInvoiceEditRestores.length && navigator.onLine) {
       const op = state.pendingInvoiceEditRestores[0];
       try {
@@ -6680,7 +6680,7 @@ async function changePinCode() {
     return warn('الاتصال مطلوب', 'يجب الاتصال بالإنترنت وتسجيل الدخول لتعيين رمز الحماية على الخادم.');
   }
   try {
-    const setPin = firebase.functions('us-central1').httpsCallable('setArchivePin');
+    const setPin = firebase.functions().httpsCallable('setArchivePin');
     await setPin({ newPin, oldPin: oldPin || null });
     state.pinSalt = generateSalt();
     state.pinHash = await hashPin(newPin, state.pinSalt);

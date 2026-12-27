@@ -1854,7 +1854,7 @@ const FireSync = {
       const prev = await this._settingsRef(uid).get();
       if (prev && prev.exists) epoch = (Number((prev.data() || {}).cloudEpoch) || 0) + 1;
     } catch (_) {}
-    const authorizeWipe = firebase.functions('us-central1').httpsCallable('authorizeCloudWipe');
+    const authorizeWipe = firebase.functions().httpsCallable('authorizeCloudWipe');
     await authorizeWipe({ pin, epoch });
 
     this._wiping = true;
