@@ -34,6 +34,26 @@ const {
     await assertFails(updateDoc(invoice, { status: 'cancelled' }));
     await assertFails(deleteDoc(invoice));
 
+    // A cancelled invoice must never be reactivated by a direct client update.
+    const cancelledInvoice = doc(db, 'users/owner-1/invoices/inv-cancelled');
+    await env.withSecurityRulesDisabled(async (adminContext) => {
+      await setDoc(doc(adminContext.firestore(), 'users/owner-1/invoices/inv-cancelled'), {
+        id: 'inv-cancelled', status: 'cancelled', total: 100, paid: 100, remaining: 0
+      });
+    });
+    await assertFails(updateDoc(cancelledInvoice, { status: 'active' }));
+    await assertSucceeds(updateDoc(cancelledInvoice, { notes: 'ملاحظة مسموحة دون تغيير حالة الإلغاء' }));
+
+    // An archived record can only be restored by the trusted server function.
+    const archivedInvoice = doc(db, 'users/owner-1/invoices/inv-archived');
+    await env.withSecurityRulesDisabled(async (adminContext) => {
+      await setDoc(doc(adminContext.firestore(), 'users/owner-1/invoices/inv-archived'), {
+        id: 'inv-archived', status: 'active', total: 50, paid: 0, remaining: 50, isDeleted: true
+      });
+    });
+    await assertFails(updateDoc(archivedInvoice, { isDeleted: false }));
+    await assertSucceeds(updateDoc(archivedInvoice, { notes: 'ملاحظة دون إلغاء علامة الأرشفة' }));
+
     const payment = doc(db, 'users/owner-1/payments/pay-1');
     await assertSucceeds(setDoc(payment, { id: 'pay-1', amount: 20 }));
     await assertFails(updateDoc(payment, { isDeleted: true }));
