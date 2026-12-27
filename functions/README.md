@@ -6,7 +6,7 @@ This repository is hosted as a static site on GitHub Pages. The archive authoriz
 
 - Callable Cloud Functions: `setArchivePin`, `archiveRecord`, `replaceInvoice`, `saveCompanyProducts`, `beginMaintenance` and `endMaintenance`.
 - Server-side PIN hashing with scrypt, attempt throttling and a temporary lock after repeated failures.
-- Firestore rules that reject client-side archive flags and invoice cancellation for protected collections, and block direct client writes to embedded company product arrays, and require a server-issued temporary maintenance lock for physical cloud deletes during backup replacement or full wipe.
+- Firestore rules that reject client-side archive flags and invoice cancellation for protected collections, block direct client writes to embedded company product arrays, and require a server-issued temporary maintenance lock for physical cloud deletes during backup replacement or full wipe.
 - Offline archive requests and company-product edits are stored locally without storing the PIN. Archive requests remain pending until the device reconnects, the user enters the PIN, and the callable function confirms the operation. Company-product updates are merged on the server by stable product ID and update timestamp.
 
 ## Deploy
