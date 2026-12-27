@@ -141,7 +141,7 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
 
     let relatedReturns = [];
     let relatedPayments = [];
-    if (collection === 'invoices' && action !== 'cancel') {
+    if (collection === 'invoices') {
       const returnsQuery = db.collection(`users/${uid}/returns`).where('invoiceId', '==', docId).limit(200);
       const paymentsQuery = db.collection(`users/${uid}/payments`).where('invoiceId', '==', docId).limit(200);
       const [returnsSnap, paymentsSnap] = await Promise.all([tx.get(returnsQuery), tx.get(paymentsQuery)]);
@@ -164,17 +164,14 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
     }
 
     const relatedIds = { returns: [], payments: [] };
+    const relatedReason = action === 'replace' ? 'invoice_edited' : (action === 'cancel' ? 'invoice_cancelled' : 'invoice_archived');
     for (const doc of relatedReturns) {
-      if (doc.data().isDeleted !== true) {
-        tx.update(doc.ref, { isDeleted: true, deletedAt: now, deletedReason: 'invoice_archived', _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
-        relatedIds.returns.push(doc.id);
-      }
+      relatedIds.returns.push(doc.id);
+      if (doc.data().isDeleted !== true) tx.update(doc.ref, { isDeleted: true, deletedAt: now, deletedReason: relatedReason, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
     }
     for (const doc of relatedPayments) {
-      if (doc.data().isDeleted !== true) {
-        tx.update(doc.ref, { isDeleted: true, deletedAt: now, deletedReason: 'invoice_archived', _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
-        relatedIds.payments.push(doc.id);
-      }
+      relatedIds.payments.push(doc.id);
+      if (doc.data().isDeleted !== true) tx.update(doc.ref, { isDeleted: true, deletedAt: now, deletedReason: relatedReason, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
     }
     return { ok: true, collection, docId, action, archivedAt: now, relatedIds };
   });
@@ -192,5 +189,42 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
   if (result.error === 'not-found') throw new HttpsError('not-found', 'السجل المطلوب غير موجود.');
   if (result.error === 'not-archivable') throw new HttpsError('failed-precondition', 'لا يمكن أرشفة هذا السجل.');
   if (result.error === 'too-many-related') throw new HttpsError('resource-exhausted', 'عدد السجلات المرتبطة كبير؛ لم يتم تنفيذ الأرشفة.');
+  return result;
+});
+
+exports.restoreFailedInvoiceEdit = onCall({ region: REGION, timeoutSeconds: 45 }, async (request) => {
+  const uid = requireUid(request);
+  const invoiceId = String(request.data && request.data.invoiceId || '');
+  const replacementId = String(request.data && request.data.replacementId || '');
+  if (!invoiceId || !replacementId || invoiceId.includes('/') || replacementId.includes('/')) {
+    throw new HttpsError('invalid-argument', 'بيانات استعادة الفاتورة غير صالحة.');
+  }
+  const originalRef = archiveRef(uid, 'invoices', invoiceId);
+  const replacementRef = archiveRef(uid, 'invoices', replacementId);
+  const returnsQuery = db.collection(`users/${uid}/returns`).where('invoiceId', '==', invoiceId).limit(200);
+  const paymentsQuery = db.collection(`users/${uid}/payments`).where('invoiceId', '==', invoiceId).limit(200);
+  const result = await db.runTransaction(async (tx) => {
+    const [originalSnap, replacementSnap, returnsSnap, paymentsSnap] = await Promise.all([
+      tx.get(originalRef), tx.get(replacementRef), tx.get(returnsQuery), tx.get(paymentsQuery)
+    ]);
+    if (!originalSnap.exists) return { error: 'not-found' };
+    if (replacementSnap.exists) return { error: 'replacement-exists' };
+    const original = originalSnap.data() || {};
+    if (String(original.replacedBy || '') !== replacementId || original.deletedReason !== 'invoice_edited') {
+      return { error: 'not-eligible' };
+    }
+    const now = Date.now();
+    tx.update(originalRef, { isDeleted: false, restoredAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+    for (const doc of returnsSnap.docs) {
+      if (doc.data().deletedReason === 'invoice_edited') tx.update(doc.ref, { isDeleted: false, restoredAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+    }
+    for (const doc of paymentsSnap.docs) {
+      if (doc.data().deletedReason === 'invoice_edited') tx.update(doc.ref, { isDeleted: false, restoredAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+    }
+    return { ok: true, restoredAt: now };
+  });
+  if (result.error === 'not-found') throw new HttpsError('not-found', 'الفاتورة الأصلية غير موجودة.');
+  if (result.error === 'replacement-exists') throw new HttpsError('failed-precondition', 'الفاتورة البديلة موجودة على الخادم؛ لم تتم استعادة الأصل.');
+  if (result.error === 'not-eligible') throw new HttpsError('failed-precondition', 'لا تنطبق شروط استعادة الفاتورة الأصلية.');
   return result;
 });
