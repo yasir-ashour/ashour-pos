@@ -280,6 +280,7 @@ exports.authorizeCloudWipe = onCall({ region: REGION, timeoutSeconds: 30 }, asyn
     tx.set(securityRef, { attempts: 0, lockedUntil: 0, lastVerifiedAt: now, updatedAt: now }, { merge: true });
     tx.set(settingsRef, {
       wipeLock: true,
+      wipeAuthorized: true,
       wipeMode: 'clear',
       cloudEpoch: epoch,
       updatedAt: now
