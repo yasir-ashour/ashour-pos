@@ -3706,21 +3706,53 @@ function invOutstanding(inv) {
   return Math.max(0, roundMoney(toNum(inv.remaining) - toNum(inv.settled)));
 }
 
-function allocatePaymentToInvoices(clientId, amount) {
+function directSaleOutstanding(sale) {
+  return Math.max(0, roundMoney(toNum(sale.remaining) - toNum(sale.settled)));
+}
+
+// توزيع FIFO موحد على الفواتير وسجلات البيع المباشر القديمة للزبون.
+function allocatePaymentToInvoices(clientId, amount, markDirty = true) {
   let left = roundMoney(amount);
   const allocs = [];
-  state.invoices
-    .filter(i => !i.isDeleted && i.status === 'active' && String(i.clientId) === String(clientId) && invOutstanding(i) > 0)
-    .sort((a, b) => (a.ts || 0) - (b.ts || 0))
-    .forEach(inv => {
-      if (left <= 0) return;
-      const take = Math.min(left, invOutstanding(inv));
-      inv.settled = roundMoney(toNum(inv.settled) + take);
-      inv.debtClosed = invOutstanding(inv) <= 0;
-      inv._isDirty = true; inv._localTs = Date.now();
-      allocs.push({ invoiceId: inv.id, amount: take });
-      left = roundMoney(left - take);
-    });
+  const now = Date.now();
+  const receivables = [];
+
+  (state.invoices || []).forEach(inv => {
+    if (inv && !inv.isDeleted && inv.status === 'active' &&
+        String(inv.clientId) === String(clientId) && invOutstanding(inv) > 0) {
+      receivables.push({ kind: 'invoice', record: inv, ts: toNum(inv.ts) });
+    }
+  });
+  (state.directSales || []).forEach(sale => {
+    if (sale && !sale.isDeleted && String(sale.clientId) === String(clientId) &&
+        directSaleOutstanding(sale) > 0) {
+      receivables.push({ kind: 'directSale', record: sale, ts: toNum(sale.ts) });
+    }
+  });
+
+  receivables.sort((a, b) => a.ts - b.ts).forEach(entry => {
+    if (left <= 0) return;
+    const record = entry.record;
+    const outstanding = entry.kind === 'invoice'
+      ? invOutstanding(record)
+      : directSaleOutstanding(record);
+    const take = Math.min(left, outstanding);
+    if (!(take > 0)) return;
+
+    record.settled = roundMoney(toNum(record.settled) + take);
+    if (entry.kind === 'invoice') {
+      record.debtClosed = invOutstanding(record) <= 0;
+      allocs.push({ invoiceId: record.id, amount: take });
+    } else {
+      record.debtClosed = directSaleOutstanding(record) <= 0;
+      allocs.push({ directSaleId: record.id, type: 'directSale', amount: take });
+    }
+    if (markDirty) {
+      record._isDirty = true;
+      record._localTs = now;
+    }
+    left = roundMoney(left - take);
+  });
   return allocs;
 }
 
@@ -3729,8 +3761,7 @@ function recalculateClientAllocations(clientId) {
   const same = (id) => String(id) === String(clientId);
   const now = Date.now();
   (state.invoices || []).forEach(inv => {
-    if (!inv || !same(inv.clientId)) return;
-    if (inv.isDeleted || inv.status !== 'active') return;
+    if (!inv || !same(inv.clientId) || inv.isDeleted || inv.status !== 'active') return;
     if (toNum(inv.settled) !== 0 || inv.debtClosed) {
       inv.settled = 0;
       inv.debtClosed = false;
@@ -3738,16 +3769,24 @@ function recalculateClientAllocations(clientId) {
       inv._localTs = now;
     }
   });
+  (state.directSales || []).forEach(sale => {
+    if (!sale || !same(sale.clientId) || sale.isDeleted) return;
+    if (toNum(sale.settled) !== 0 || sale.debtClosed) {
+      sale.settled = 0;
+      sale.debtClosed = false;
+      sale._isDirty = true;
+      sale._localTs = now;
+    }
+  });
   (state.payments || [])
     .filter(p => p && !p.isDeleted && same(p.clientId))
     .sort((a, b) => (a.ts || 0) - (b.ts || 0))
     .forEach(p => {
-      const allocs = allocatePaymentToInvoices(clientId, toNum(p.amount));
-      p.allocations = allocs;
+      p.allocations = allocatePaymentToInvoices(clientId, toNum(p.amount));
       p._isDirty = true;
       p._localTs = now;
     });
-  // المرتجعات تُخصم من متبقي الفواتير أيضاً (عبر settled) حتى لا تبقى الفاتورة مفتوحة بعد إرجاع كامل قيمتها
+  // المرتجعات تُخصم من المتبقي FIFO، مع احترام الفاتورة المرتبطة إن وُجدت.
   (state.returns || [])
     .filter(r => r && !r.isDeleted && same(r.clientId) && (r.refundType !== 'cash' || toNum(r.debtApplied) > 0))
     .sort((a, b) => (a.ts || 0) - (b.ts || 0))
@@ -3762,16 +3801,15 @@ function recalculateClientAllocations(clientId) {
         if (take > 0) {
           linked.settled = roundMoney(toNum(linked.settled) + take);
           linked.debtClosed = invOutstanding(linked) <= 0;
-          linked._isDirty = true; linked._localTs = now;
+          linked._isDirty = true;
+          linked._localTs = now;
           allocs.push({ invoiceId: linked.id, amount: take });
         }
       } else {
-        // مرتجع قديم غير مرتبط بفاتورة: يوزّع أثره المحاسبي على أقدم الفواتير المفتوحة
         const unlinkedReturnDebt = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
         allocs = allocatePaymentToInvoices(clientId, unlinkedReturnDebt);
       }
-      const before = JSON.stringify(r.allocations || []);
-      if (before !== JSON.stringify(allocs)) {
+      if (JSON.stringify(r.allocations || []) !== JSON.stringify(allocs)) {
         r.allocations = allocs;
         r._isDirty = true;
         r._localTs = now;
@@ -3793,44 +3831,58 @@ function recalculateClientAllocationsLocalOnly(clientId) {
     inv.settled = 0;
     inv.debtClosed = false;
   });
-  const allocLocal = (amt) => {
-    let left = roundMoney(amt);
-    (state.invoices || [])
-      .filter(i => i && !i.isDeleted && i.status === 'active' && same(i.clientId) && invOutstanding(i) > 0)
-      .sort((a, b) => (a.ts || 0) - (b.ts || 0))
-      .forEach(inv => {
-        if (left <= 0) return;
-        const take = Math.min(left, invOutstanding(inv));
-        inv.settled = roundMoney(toNum(inv.settled) + take);
-        inv.debtClosed = invOutstanding(inv) <= 0;
-        left = roundMoney(left - take);
-      });
-  };
-  (state.payments || []).filter(p => p && !p.isDeleted && same(p.clientId)).sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach(p => allocLocal(toNum(p.amount)));
-  (state.returns || []).filter(r => r && !r.isDeleted && same(r.clientId) && (r.refundType !== 'cash' || toNum(r.debtApplied) > 0)).sort((a, b) => (a.ts || 0) - (b.ts || 0)).forEach(r => {
-    const linked = r.invoiceId ? (state.invoices || []).find(i => i && String(i.id) === String(r.invoiceId) && !i.isDeleted && i.status === 'active' && same(i.clientId)) : null;
-    if (linked) {
-      const returnDebtAmount = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
-      const take = Math.min(returnDebtAmount, invOutstanding(linked));
-      if (take > 0) {
-        linked.settled = roundMoney(toNum(linked.settled) + take);
-        linked.debtClosed = invOutstanding(linked) <= 0;
-      }
-    } else {
-      allocLocal(r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount));
-    }
+  (state.directSales || []).forEach(sale => {
+    if (!sale || !same(sale.clientId) || sale.isDeleted) return;
+    sale.settled = 0;
+    sale.debtClosed = false;
   });
+  (state.payments || [])
+    .filter(p => p && !p.isDeleted && same(p.clientId))
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0))
+    .forEach(p => { p.allocations = allocatePaymentToInvoices(clientId, toNum(p.amount), false); });
+  (state.returns || [])
+    .filter(r => r && !r.isDeleted && same(r.clientId) && (r.refundType !== 'cash' || toNum(r.debtApplied) > 0))
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0))
+    .forEach(r => {
+      let allocs = [];
+      const linked = r.invoiceId
+        ? (state.invoices || []).find(i => i && String(i.id) === String(r.invoiceId) && !i.isDeleted && i.status === 'active' && same(i.clientId))
+        : null;
+      if (linked) {
+        const amount = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
+        const take = Math.min(amount, invOutstanding(linked));
+        if (take > 0) {
+          linked.settled = roundMoney(toNum(linked.settled) + take);
+          linked.debtClosed = invOutstanding(linked) <= 0;
+          allocs.push({ invoiceId: linked.id, amount: take });
+        }
+      } else {
+        allocs = allocatePaymentToInvoices(clientId, r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount), false);
+      }
+      r.allocations = allocs;
+    });
 }
 window.recalculateAllClientAllocationsLocal = recalculateAllClientAllocationsLocal;
 
 // sign = -1 للتراجع عن التوزيع، +1 لإعادته
 function shiftAllocations(allocs, sign) {
   (allocs || []).forEach(a => {
-    const inv = state.invoices.find(i => String(i.id) === String(a.invoiceId));
+    const amount = sign * toNum(a.amount);
+    if (a.directSaleId != null || a.type === 'directSale') {
+      const sale = (state.directSales || []).find(s => String(s.id) === String(a.directSaleId));
+      if (!sale) return;
+      sale.settled = Math.max(0, roundMoney(toNum(sale.settled) + amount));
+      sale.debtClosed = toNum(sale.remaining) > 0 && directSaleOutstanding(sale) <= 0;
+      sale._isDirty = true;
+      sale._localTs = Date.now();
+      return;
+    }
+    const inv = (state.invoices || []).find(i => String(i.id) === String(a.invoiceId));
     if (!inv) return;
-    inv.settled = Math.max(0, roundMoney(toNum(inv.settled) + sign * toNum(a.amount)));
+    inv.settled = Math.max(0, roundMoney(toNum(inv.settled) + amount));
     inv.debtClosed = toNum(inv.remaining) > 0 && invOutstanding(inv) <= 0;
-    inv._isDirty = true; inv._localTs = Date.now();
+    inv._isDirty = true;
+    inv._localTs = Date.now();
   });
 }
 
