@@ -22,7 +22,12 @@ service cloud.firestore {
         && (request.resource.data.get('isDeleted', false) == resource.data.get('isDeleted', false)
           || request.resource.data.get('isDeleted', false) == true)
         && (request.resource.data.get('status', '') == resource.data.get('status', '')
-          || (resource.data.get('status', '') != 'cancelled' && request.resource.data.get('status', '') == 'cancelled'));
+          || (resource.data.get('status', '') != 'cancelled' && request.resource.data.get('status', '') != 'cancelled'));
+    }
+
+    function invoiceStatusMayCancel() {
+      return request.resource.data.get('status', '') == resource.data.get('status', '')
+        || (resource.data.get('status', '') != 'cancelled' && request.resource.data.get('status', '') == 'cancelled');
     }
 
     function createAsActiveRecord() {
@@ -58,7 +63,7 @@ service cloud.firestore {
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
-      allow update: if isOwner(uid) && archiveStateUnchanged()
+      allow update: if isOwner(uid) && archiveStateUnchanged() && invoiceStatusMayCancel()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
