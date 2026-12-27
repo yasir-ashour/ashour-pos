@@ -101,6 +101,20 @@ test('FIFO allocation pays older direct sales before newer invoices', () => {
   ]);
 });
 
+test('cash customer c1 remains excluded from receivable allocation', () => {
+  const state = fixture({
+    clients: [{ id: 'c1', openingDebt: 25 }],
+    invoices: [{ id: 'cash-invoice', clientId: 'c1', status: 'active', remaining: 50 }]
+  });
+  const h = createHarness(state);
+  const allocations = h.allocatePaymentToInvoices('c1', 40);
+  h.recalculateClientAllocations('c1');
+
+  assert.deepEqual(JSON.parse(JSON.stringify(allocations)), []);
+  assert.equal(state.clients[0].openingDebtSettled || 0, 0);
+  assert.equal(state.invoices[0].settled || 0, 0);
+});
+
 test('FIFO settles opening debt before older dated receivables', () => {
   const state = fixture({
     clients: [{ id: 'c2', openingDebt: 50 }],
