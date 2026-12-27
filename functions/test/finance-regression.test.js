@@ -88,6 +88,35 @@ test('FIFO allocation pays older direct sales before newer invoices', () => {
   ]);
 });
 
+test('FIFO settles opening debt before older dated receivables', () => {
+  const state = fixture({
+    clients: [{ id: 'c2', openingDebt: 50 }],
+    directSales: [{ id: 'sale-1', clientId: 'c2', ts: 10, remaining: 40 }],
+    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', ts: 20, remaining: 100 }]
+  });
+  const h = createHarness(state);
+  const allocations = h.allocatePaymentToInvoices('c2', 60);
+
+  assert.equal(state.clients[0].openingDebtSettled, 50);
+  assert.equal(state.clients[0].openingDebtPaymentSettled, 50);
+  assert.equal(state.directSales[0].settled, 10);
+  assert.deepEqual(JSON.parse(JSON.stringify(allocations)), [
+    { clientId: 'c2', openingDebt: true, amount: 50, source: 'payment' },
+    { directSaleId: 'sale-1', type: 'directSale', amount: 10, source: 'payment' }
+  ]);
+});
+
+test('rollback restores opening-debt allocation without changing the original opening balance', () => {
+  const state = fixture({ clients: [{ id: 'c2', openingDebt: 30 }] });
+  const h = createHarness(state);
+  const allocations = h.allocatePaymentToInvoices('c2', 20);
+  assert.equal(state.clients[0].openingDebtSettled, 20);
+
+  h.shiftAllocations(allocations, -1);
+  assert.equal(state.clients[0].openingDebtSettled, 0);
+  assert.equal(state.clients[0].openingDebt, 30);
+});
+
 test('recalculation rebuilds invoice and direct-sale allocations deterministically', () => {
   const state = fixture({
     directSales: [{ id: 'sale-1', clientId: 'c2', ts: 10, remaining: 30, settled: 12 }],
