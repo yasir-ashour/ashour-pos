@@ -2184,13 +2184,17 @@ async function requestSecureArchive(collection, docId, options = {}) {
     return { ok: true, result: await executePendingArchive(op, pin) };
   } catch (e) {
     const code = String(e && e.code || '');
-    if (!navigator.onLine || /unavailable|deadline-exceeded|network-request-failed/.test(code)) {
-      if (op.action === 'replace') {
-        warn('انقطع الاتصال', 'لم يتم تعديل الفاتورة. أعد المحاولة بعد استقرار الإنترنت.');
-        return { ok: false, offline: true };
+    if (op.action === 'replace') {
+      const definitelyRejected = /functions\/(permission-denied|invalid-argument|failed-precondition|not-found|resource-exhausted|unauthenticated)/.test(code);
+      if (!definitelyRejected) {
+        queuePendingInvoiceEditRestore(op.docId, op.replacementId);
+        warn('تعذر إكمال تعديل الفاتورة', 'حُفظ طلب استعادة النسخة الأصلية محلياً احتياطياً. سيُتحقق منه عند عودة الاتصال حتى لا تختفي الفاتورة.');
+      } else {
+        warn('تعذر تعديل الفاتورة', (e && e.message) || 'رفض الخادم تعديل الفاتورة.');
       }
-      return enqueuePendingArchive(op);
+      return { ok: false, offline: !navigator.onLine };
     }
+    if (!navigator.onLine || /unavailable|deadline-exceeded|network-request-failed/.test(code)) return enqueuePendingArchive(op);
     console.error('requestSecureArchive', e);
     const msg = code === 'functions/failed-precondition' ? 'يجب تعيين رمز PIN جديد من إعدادات المتجر أولاً.' : ((e && e.message) || 'رفض الخادم عملية الأرشفة.');
     await warn('تعذر الأرشفة', msg, 'error');
@@ -2312,8 +2316,8 @@ async function flushPendingInvoiceEditRestores() {
         if (typeof renderAll === 'function') renderAll();
       } catch (e) {
         const code = String(e && e.code || '');
-        if (code === 'functions/failed-precondition' && /الفاتورة البديلة موجودة/.test(String(e.message || ''))) {
-          // البديل وصل إلى الخادم بالفعل؛ نبقي الأصل مؤرشفاً ونزيل طلب الاستعادة.
+        if (code === 'functions/failed-precondition' && (/الفاتورة البديلة موجودة|لا تنطبق شروط استعادة الفاتورة الأصلية/.test(String(e.message || '')))) {
+          // البديل موجود بالفعل أو لم ينجح أرشيف الأصل؛ لا حاجة إلى استعادة إضافية.
           state.pendingInvoiceEditRestores.shift();
           await saveToStorage({ touchTime: false });
           continue;
