@@ -2301,6 +2301,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-functions.js"></script>
 
 <script>
   // بيانات مشروعك
@@ -2321,6 +2322,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
   // ربط المتغيرات ليتعرف عليها الكود الخاص بك
   window.firebaseAuth = firebase.auth();
   window.firebaseDB = firebase.firestore();
+  window.firebaseFunctions = firebase.app().functions("us-central1");
   window.firebaseDB.enablePersistence({ synchronizeTabs: true }).catch(e => console.warn('persistence', e.code));
   window.googleProvider = new firebase.auth.GoogleAuthProvider();
   firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
