@@ -6319,35 +6319,46 @@ function computeWeeklyReconciliation() {
   const diff = roundMoney(actualSumBalances - expectedTotal);
 
   // فحص مستقل لسلامة بيانات التوزيع المخزنة، وليس مجرد إعادة حساب الرصيد بالمعادلة نفسها.
-  const allocated = new Map();
+  const allocatedPayments = new Map();
+  const allocatedReturns = new Map();
   let missingAllocationRecords = 0;
-  const addAllocation = (key, amount) => {
+  const addAllocation = (map, key, amount) => {
     if (!key) return;
-    allocated.set(key, roundMoney((allocated.get(key) || 0) + toNum(amount)));
+    map.set(key, roundMoney((map.get(key) || 0) + toNum(amount)));
   };
-  activePayments.forEach(p => {
-    if (!Array.isArray(p.allocations)) { missingAllocationRecords++; return; }
-    p.allocations.forEach(a => {
-      if (a && a.invoiceId != null) addAllocation('invoice:' + String(a.invoiceId), a.amount);
-      else if (a && a.directSaleId != null) addAllocation('directSale:' + String(a.directSaleId), a.amount);
+  const collectAllocations = (records, targetMap, shouldCountMissing) => {
+    records.forEach(record => {
+      if (!Array.isArray(record.allocations)) {
+        if (shouldCountMissing) missingAllocationRecords++;
+        return;
+      }
+      record.allocations.forEach(a => {
+        if (!a) return;
+        if (a.invoiceId != null) addAllocation(targetMap, 'invoice:' + String(a.invoiceId), a.amount);
+        else if (a.directSaleId != null) addAllocation(targetMap, 'directSale:' + String(a.directSaleId), a.amount);
+      });
     });
-  });
-  activeReturns.filter(r => r.refundType !== 'cash' || toNum(r.debtApplied) > 0).forEach(r => {
-    if (!Array.isArray(r.allocations)) { missingAllocationRecords++; return; }
-    r.allocations.forEach(a => {
-      if (a && a.invoiceId != null) addAllocation('invoice:' + String(a.invoiceId), a.amount);
-      else if (a && a.directSaleId != null) addAllocation('directSale:' + String(a.directSaleId), a.amount);
-    });
-  });
+  };
+  collectAllocations(activePayments, allocatedPayments, true);
+  collectAllocations(
+    activeReturns.filter(r => r.refundType !== 'cash' || toNum(r.debtApplied) > 0),
+    allocatedReturns,
+    true
+  );
+
   let allocationMismatchCount = 0;
-  activeInvoices.forEach(inv => {
-    const expectedSettled = allocated.get('invoice:' + String(inv.id)) || 0;
-    if (Math.abs(roundMoney(toNum(inv.settled) - expectedSettled)) >= 0.01) allocationMismatchCount++;
-  });
-  activeDirectSales.forEach(sale => {
-    const expectedSettled = allocated.get('directSale:' + String(sale.id)) || 0;
-    if (Math.abs(roundMoney(toNum(sale.settled) - expectedSettled)) >= 0.01) allocationMismatchCount++;
-  });
+  const checkAllocation = (key, record) => {
+    const paid = allocatedPayments.get(key) || 0;
+    const returned = allocatedReturns.get(key) || 0;
+    const total = roundMoney(paid + returned);
+    if (
+      Math.abs(roundMoney(toNum(record.settled) - total)) >= 0.01 ||
+      Math.abs(roundMoney(toNum(record.paymentSettled) - paid)) >= 0.01 ||
+      Math.abs(roundMoney(toNum(record.returnSettled) - returned)) >= 0.01
+    ) allocationMismatchCount++;
+  };
+  activeInvoices.forEach(inv => checkAllocation('invoice:' + String(inv.id), inv));
+  activeDirectSales.forEach(sale => checkAllocation('directSale:' + String(sale.id), sale));
 
   const balanced = Math.abs(diff) < 0.01 && missingAllocationRecords === 0 && allocationMismatchCount === 0;
   return {
