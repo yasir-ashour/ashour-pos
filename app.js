@@ -2142,6 +2142,10 @@ async function executePendingArchive(op, pin) {
   logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
   const ok = await saveToStorage({ touchTime: false });
   if (!ok) throw new Error('اعتمد الخادم الأرشفة، لكن تعذر حفظ النسخة المحلية. أعد تحميل التطبيق للمزامنة.');
+  if (typeof renderAll === 'function') renderAll();
+  if (op.collection === 'heldInvoices' && typeof updateHeldInvoicesBadge === 'function') updateHeldInvoicesBadge();
+  if (op.collection === 'companies' && typeof renderCompaniesGrid === 'function') renderCompaniesGrid();
+  if (op.collection === 'dailyCloses' && typeof renderReports === 'function') renderReports();
   return result;
 }
 
@@ -2274,7 +2278,7 @@ async function softDeleteItem(arrName, id, auditType, describe) {
     auditType,
     auditDetails: typeof describe === 'function' ? describe(item) : String(describe || '')
   });
-  return !!(result && (result.ok || result.queued));
+  return !!(result && result.ok);
 }
 
 function confirmArchive(title) {
