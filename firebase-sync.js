@@ -10,6 +10,11 @@ const FireSync = {
   _unsubscribes: [],
   _unsubscribePrint: null,
   _unsubscribeSettings: null,
+  _printHostHeartbeatTimer: null,
+  _printHostRef: null,
+  _printHostPageHideHandler: null,
+  _printHostVisibilityHandler: null,
+  _printHostId: null,
   _settingsFp: null,
   _retryTimer: null,
   _deltaPollTimer: null,
@@ -691,8 +696,25 @@ const FireSync = {
     this._unsubscribes = [];
     clearInterval(this._deltaPollTimer);
     this._deltaPollTimer = null;
+    this._stopPrintHostHeartbeat();
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} this._unsubscribeSettings = null; }
     if (this._unsubscribePrint) { try { this._unsubscribePrint(); } catch (e) {} this._unsubscribePrint = null; }
+  },
+
+  _stopPrintHostHeartbeat() {
+    clearInterval(this._printHostHeartbeatTimer);
+    this._printHostHeartbeatTimer = null;
+    if (this._printHostPageHideHandler) {
+      window.removeEventListener('pagehide', this._printHostPageHideHandler);
+      this._printHostPageHideHandler = null;
+    }
+    if (this._printHostVisibilityHandler) {
+      document.removeEventListener('visibilitychange', this._printHostVisibilityHandler);
+      this._printHostVisibilityHandler = null;
+    }
+    const ref = this._printHostRef;
+    this._printHostRef = null;
+    if (ref) ref.set({ status: 'host_offline', lastSeen: Date.now(), visibility: 'hidden' }, { merge: true }).catch(() => {});
   },
 
   _listenLooseLog() { return; },
@@ -956,21 +978,55 @@ const FireSync = {
 
   startPrintListener(uid) {
     if (!window.firebaseDB || !uid) return;
-    const isLaptop = window.matchMedia('(min-width: 1025px)').matches;
-    if (!isLaptop) return;
+    const ua = String(navigator.userAgent || '');
+    const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    if (isMobileDevice) return;
 
     if (this._unsubscribePrint) {
       this._unsubscribePrint();
       this._unsubscribePrint = null;
     }
+    this._stopPrintHostHeartbeat();
 
     const db = window.firebaseDB;
-    const queueCol = db.collection('users').doc(uid).collection('print_queue');
-    // تنظيف أوامر الطباعة المنتهية الأقدم من 24 ساعة
+    const userRef = db.collection('users').doc(uid);
+    const queueCol = userRef.collection('print_queue');
+    const hostRef = queueCol.doc('__ashour_laptop_host__');
+    this._printHostRef = hostRef;
+
+    try {
+      this._printHostId = localStorage.getItem('ashour_print_host_id') || '';
+      if (!this._printHostId) {
+        this._printHostId = 'host_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+        localStorage.setItem('ashour_print_host_id', this._printHostId);
+      }
+    } catch (_) {
+      this._printHostId = this._printHostId || ('host_' + Date.now());
+    }
+
+    const publishHostPresence = () => {
+      if (!navigator.onLine || !this.currentUser || this.currentUser.uid !== uid) return;
+      hostRef.set({
+        status: 'host_online',
+        hostId: this._printHostId,
+        lastSeen: Date.now(),
+        visibility: document.visibilityState || 'visible'
+      }, { merge: true }).catch((err) => console.warn('print host heartbeat', err));
+    };
+    publishHostPresence();
+    this._printHostHeartbeatTimer = setInterval(publishHostPresence, 15000);
+    this._printHostVisibilityHandler = publishHostPresence;
+    this._printHostPageHideHandler = () => {
+      hostRef.set({ status: 'host_offline', lastSeen: Date.now(), visibility: 'hidden' }, { merge: true }).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', this._printHostVisibilityHandler);
+    window.addEventListener('pagehide', this._printHostPageHideHandler);
+
+    // حذف الطلبات القديمة فقط؛ لا نحذف مستند حضور اللابتوب.
     queueCol.where('createdAt', '<', Date.now() - 86400000).limit(30).get().then((oldSnap) => {
       if (!oldSnap || oldSnap.empty) return;
       const b = db.batch();
-      oldSnap.docs.forEach((d) => b.delete(d.ref));
+      oldSnap.docs.forEach((d) => { if (d.id !== '__ashour_laptop_host__') b.delete(d.ref); });
       b.commit().catch(() => {});
     }).catch(() => {});
 
@@ -980,12 +1036,12 @@ const FireSync = {
       snap.docChanges().forEach(async (change) => {
         if (change.type !== 'added' && change.type !== 'modified') return;
         const docId = change.doc.id;
-        if (this._claimingPrintIds.has(docId)) return;
+        if (docId === '__ashour_laptop_host__' || this._claimingPrintIds.has(docId)) return;
+        if (document.visibilityState === 'hidden') return;
         const job = change.doc.data() || {};
         if (typeof printInvoiceByRemoteJob !== 'function' || !job.invoiceData) return;
-        // تجاهل الأوامر القديمة العالقة (> 10 دقائق) حتى لا تُطبع دفعة واحدة عند فتح اللابتوب
         if (job.createdAt && (Date.now() - Number(job.createdAt)) > 600000) {
-          change.doc.ref.update({ status: 'expired' }).catch(() => {});
+          change.doc.ref.update({ status: 'expired', expiredAt: Date.now() }).catch(() => {});
           return;
         }
         this._claimingPrintIds.add(docId);
@@ -994,7 +1050,7 @@ const FireSync = {
           claimed = await db.runTransaction(async (tx) => {
             const fresh = await tx.get(change.doc.ref);
             if (!fresh.exists || (fresh.data() || {}).status !== 'pending') return false;
-            tx.update(change.doc.ref, { status: 'printing', claimedAt: Date.now() });
+            tx.update(change.doc.ref, { status: 'printing', claimedAt: Date.now(), claimedBy: this._printHostId });
             return true;
           });
         } catch (err) {
@@ -1013,7 +1069,7 @@ const FireSync = {
             this._claimingPrintIds.delete(docId);
           },
           () => {
-            change.doc.ref.update({ status: 'failed' }).catch(() => {});
+            change.doc.ref.update({ status: 'failed', failedAt: Date.now() }).catch(() => {});
             this._claimingPrintIds.delete(docId);
           }
         );
@@ -1027,32 +1083,68 @@ const FireSync = {
   async sendPrintJobToCloud(invoice) {
     if (!this.currentUser || !navigator.onLine || !window.firebaseDB || !invoice || this._wiping) return false;
     try {
+      const userRef = window.firebaseDB.collection('users').doc(this.currentUser.uid);
+      const queueCol = userRef.collection('print_queue');
       const clean = JSON.parse(JSON.stringify(invoice));
       delete clean._isDirty;
       delete clean._mirroredAt;
       const jobKey = String(invoice.printJobId || (String(invoice.id) + '_' + Date.now())).replace(/\\//g, '_');
-      const ref = window.firebaseDB.collection('users').doc(this.currentUser.uid).collection('print_queue').doc(jobKey);
-      const existing = await ref.get();
+      const ref = queueCol.doc(jobKey);
+
+      // لا نعد الهاتف بالإرسال إلا إذا كان اللابتوب حاضراً وصفحته في المقدمة.
+      const existing = await ref.get({ source: 'server' });
       const existingStatus = existing && existing.exists ? String((existing.data() || {}).status || '') : '';
+      if (['printing', 'dialog_closed', 'printed'].includes(existingStatus)) return true;
+
+      const hostSnap = await queueCol.doc('__ashour_laptop_host__').get({ source: 'server' });
+      const host = hostSnap && hostSnap.exists ? (hostSnap.data() || {}) : {};
+      const hostFresh = host.status === 'host_online' &&
+        host.visibility === 'visible' &&
+        (Date.now() - Number(host.lastSeen || 0)) < 45000;
+      if (!hostFresh) return false;
+
       if (!existing || !existing.exists || existingStatus === 'failed' || existingStatus === 'expired') {
         await Promise.race([
-          ref.set({ status: 'pending', invoiceData: clean, createdAt: Date.now() }),
+          ref.set({
+            status: 'pending',
+            invoiceData: clean,
+            createdAt: Date.now(),
+            requestedAt: Date.now()
+          }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة إرسال الطباعة')), 10000))
         ]);
       }
-      try {
+
+      // ننتظر إقرار اللابتوب باستلام الطلب (تحويل الحالة إلى printing).
+      return await new Promise((resolve) => {
+        let settled = false;
         let unsub = null;
-        unsub = ref.onSnapshot((d) => {
-          const s = d && d.exists ? (d.data() || {}).status : null;
-          if (s === 'dialog_closed' || s === 'printed') {
-            if (typeof setPrintJobStatus === 'function') setPrintJobStatus(invoice.id, 'out', 'dialog_closed');
-            if (unsub) unsub();
+        const finish = (ok) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (unsub) { try { unsub(); } catch (_) {} }
+          resolve(ok);
+        };
+        const timer = setTimeout(() => finish(false), 12000);
+        unsub = ref.onSnapshot((snap) => {
+          if (!snap || !snap.exists) return;
+          const status = String((snap.data() || {}).status || '');
+          if (['printing', 'dialog_closed', 'printed'].includes(status)) {
+            if (typeof setPrintJobStatus === 'function') setPrintJobStatus(invoice.id, 'out', status === 'printing' ? 'printing' : 'dialog_closed');
+            finish(true);
+          } else if (status === 'failed' || status === 'expired') {
+            finish(false);
           }
+        }, (err) => {
+          console.error('print acknowledgement', err);
+          finish(false);
         });
-        setTimeout(() => { try { if (unsub) unsub(); } catch (_) {} }, 10 * 60 * 1000);
-      } catch (_) {}
-      return true;
-    } catch (e) { console.error('sendPrintJobToCloud', e); return false; }
+      });
+    } catch (e) {
+      console.error('sendPrintJobToCloud', e);
+      return false;
+    }
   },
 
   async _deleteCollection(uid, name) {
