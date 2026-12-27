@@ -1769,8 +1769,14 @@ async function _checkoutPOSInner(shouldPrint = true) {
     const priceModeLabel = getActivePriceType() === 'wholesale' ? 'جملة' : 'تجزئة';
     const invId = nextInvoiceNumber();
 
-    // أرشفة الفاتورة الأصلية قبل حساب رصيد الزبون حتى لا تُحسب مرتين
+    // لا نسمح بتعديل فاتورة قائمة قبل اعتماد أرشفة نسختها السابقة على الخادم.
     if (oldInv) {
+      if (!navigator.onLine) { warn('الاتصال مطلوب', 'تعديل الفاتورة يتطلب اتصالاً لاعتماد أرشفة النسخة السابقة بأمان. لم يتم حفظ أي تغيير.'); return; }
+      const archiveResult = await requestSecureArchive('invoices', oldInv.id, {
+        action: 'replace', replacementId: invId,
+        auditType: 'تعديل فاتورة', auditDetails: `${oldInv.id} ← ${invId}`
+      });
+      if (!archiveResult || !archiveResult.ok) return;
       oldInv.isDeleted = true; oldInv.deletedAt = Date.now(); oldInv.replacedBy = invId;
       oldInv._localTs = Date.now(); oldInv._isDirty = true;
       archivedOld = true;
@@ -2600,27 +2606,12 @@ async function deleteProduct(id) {
   if (!confirm.isConfirmed) return;
 
   const deletedProduct = state.products[pIndex];
+  const secureResult = await requestSecureArchive('products', id, { auditType: 'أرشفة منتج', auditDetails: deletedProduct ? deletedProduct.name : id });
+  if (!secureResult || !secureResult.ok) return;
   const prevCart = [...(state.cart || [])];
-  deletedProduct.isDeleted = true;
-  deletedProduct.deletedAt = Date.now();
-  deletedProduct._localTs = Date.now();
-  deletedProduct._isDirty = true;
   state.cart = state.cart.filter(i => i.productId !== id);
-  logAudit('أرشفة منتج', deletedProduct ? deletedProduct.name : id);
-
-  try {
-    const ok = await saveToStorage();
-    if (!ok) throw new Error('save failed');
-    if (typeof renderAll === 'function') renderAll();
-    Swal.fire('تم', 'تم أرشفة المنتج بنجاح', 'success');
-  } catch (e) {
-    delete deletedProduct.isDeleted;
-    delete deletedProduct.deletedAt;
-    delete deletedProduct._isDirty;
-    state.cart = prevCart;
-    if (typeof renderAll === 'function') renderAll();
-    Swal.fire('خطأ', 'فشل الحفظ، تم التراجع', 'error');
-  }
+  if (typeof renderAll === 'function') renderAll();
+  Swal.fire('تم', 'تمت أرشفة المنتج بعد تحقق الخادم', 'success');
 }
 window.deleteProduct = deleteProduct;
 
@@ -2900,17 +2891,8 @@ window.restoreHeldInvoice = restoreHeldInvoice;
 async function deleteHeldInvoice(idx) {
   const h = (state.heldInvoices || [])[idx];
   if (!h || h.isDeleted) return;
-  const previous = { isDeleted: h.isDeleted, deletedAt: h.deletedAt, _localTs: h._localTs, _isDirty: h._isDirty, updatedAt: h.updatedAt };
-  h.isDeleted = true; h.deletedAt = Date.now(); touchItem(h);
-  const saved = await saveToStorage();
-  if (!saved) {
-    ['isDeleted','deletedAt','_localTs','_isDirty','updatedAt'].forEach(k => {
-      if (previous[k] === undefined) delete h[k]; else h[k] = previous[k];
-    });
-    updateHeldInvoicesBadge(); return;
-  }
-  updateHeldInvoicesBadge(); openHeldInvoicesModal();
-  toast('تم حذف المعلّقة');
+  const result = await requestSecureArchive('heldInvoices', h.id, { auditType: 'أرشفة فاتورة معلقة', auditDetails: String(h.id) });
+  if (result && result.ok) { updateHeldInvoicesBadge(); openHeldInvoicesModal(); toast('تمت أرشفة الفاتورة المعلقة بعد تحقق الخادم'); }
 }
 window.deleteHeldInvoice = deleteHeldInvoice;
 
