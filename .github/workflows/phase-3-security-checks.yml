@@ -33,13 +33,13 @@ jobs:
           node <<'NODE'
           const fs = require('node:fs');
           const html = fs.readFileSync('index.html', 'utf8');
-          const scripts = [...html.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)]
+          const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)]
             .map(match => match[1]).filter(code => code.trim());
           for (const [index, code] of scripts.entries()) {
             try { new Function(code); }
             catch (error) { throw new Error(`Inline script ${index + 1}: ${error.message}`); }
           }
-          process.stdout.write(`Parsed ${scripts.length} inline script(s).\\n`);
+          process.stdout.write(`Parsed ${scripts.length} inline script(s).\n`);
           NODE
       - name: Test Firestore security rules in emulator
         run: npm run test:rules --prefix functions
