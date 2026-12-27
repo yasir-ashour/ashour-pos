@@ -25,28 +25,30 @@ npm run test:rules --prefix functions
 
 ## النشر من GitHub Actions (اختياري)
 
-أضفت سير عمل يدوي باسم **Deploy Firebase security backend**. لتفعيله:
+أضفت سير عمل يدوي باسم **Deploy Firebase security backend**. بعد دمج ملفات إعداد النشر إلى الفرع الافتراضي سيظهر في Actions. لتفعيله:
 
 1. من Firebase Console أنشئ Service Account مخصصاً للنشر بصلاحيات Firebase Admin وCloud Functions Admin وFirestore Admin وCloud Build Editor وService Account User وArtifact Registry Administrator وService Usage Consumer.
 2. أضف مفتاح JSON كـ GitHub Actions repository secret بالاسم `FIREBASE_SERVICE_ACCOUNT_ASHOUR_POS` من Settings → Secrets and variables → Actions.
 3. افتح Actions → Deploy Firebase security backend.
-4. اختر الفرع `phase-3-server-side-archive-security`، واكتب `DEPLOY` في خانة التأكيد، ثم شغّل workflow.
+4. اختر الفرع `phase-3-server-side-archive-security`، واختر `functions` أولاً واكتب `DEPLOY` في خانة التأكيد.
+5. بعد تحديث الواجهة على الأجهزة الثلاثة، شغّل workflow مرة ثانية واختر `firestore-rules`.
 
 لا تضع ملف المفتاح في المستودع أو في المحادثة. يتطلب نشر Cloud Functions تفعيل خطة Blaze. سير العمل ينشر Functions وFirestore Rules فقط، ولا ينشر واجهة GitHub Pages.
 
 ## ترتيب النشر الآمن
 
-1. افتح مجلد المشروع بعد سحب هذا الفرع.
-2. نفّذ `npm install --prefix functions`.
-3. سجّل الدخول عبر `firebase login`.
-4. تحقق من المشروع المحدد: `firebase use ashour-pos`.
-5. انشر وظائف الخادم أولاً: `firebase deploy --only functions --project ashour-pos`.
-6. بعد نجاح الوظائف، انشر قواعد Firestore: `firebase deploy --only firestore:rules --project ashour-pos`.
-7. اختبر الوظائف وقواعد Firestore على حساب المتجر قبل نشر واجهة الويب.
-8. بعد اجتياز الاختبارات، ادمج تحديث الواجهة إلى `main` ليقوم GitHub Pages بنشره على:
-   `https://yasir-ashour.github.io/ashour-pos/`.
+**الترتيب مهم حتى لا تتوقف الأرشفة في النسخة القديمة:**
 
-لا تنشر الواجهة الجديدة قبل نشر الوظائف والقواعد؛ لأن الأرشفة ستعتمد على وظائف الخادم الجديدة.
+1. من نسخة هذا الفرع، سجّل الدخول عبر `firebase login` وحدد المشروع `firebase use ashour-pos`.
+2. نفّذ `npm install --prefix functions`.
+3. انشر Cloud Functions فقط أولاً: `firebase deploy --only functions --project ashour-pos`.
+4. بعد نجاح الوظائف، ادمج سلسلة تحديثات الواجهة إلى `main` حتى تنشر GitHub Pages الإصدار الجديد على:
+   `https://yasir-ashour.github.io/ashour-pos/`.
+5. افتح الموقع على الأجهزة الثلاثة وتأكد من تحميل الإصدار الجديد وإتمام إعداد PIN.
+6. بعد التأكد من أن الأجهزة تستخدم الواجهة الجديدة، انشر قواعد Firestore أخيراً:
+   `firebase deploy --only firestore:rules --project ashour-pos`.
+
+لا تنشر قواعد Firestore قبل تحديث الواجهة على الأجهزة؛ لأن النسخة القديمة كانت تنفذ الأرشفة مباشرة من المتصفح، وستُرفض هذه العمليات فور تفعيل القواعد الجديدة.
 
 ## السلوك الأمني
 
