@@ -40,13 +40,13 @@
     const s = settings(), sale = s.templates.sale, pay = s.templates.payment;
     let style = $('ashourPrinterDynamicStyle');
     if (!style) { style = document.createElement('style'); style.id = 'ashourPrinterDynamicStyle'; document.head.appendChild(style); }
-    const saleZoom = Math.max(.9, Math.min(1.05, Number(sale.fontSize || 13) / 13));
+    const saleZoom = 1; // لا نُصغّر عرض الإيصال بسبب إعداد حجم الخط
     const payZoom = Math.max(.8, Math.min(1.7, Number(pay.fontSize || 13) / 13));
     const saleWidth = Number(state.printerWidth) === 58 ? '47mm' : '76mm';
     const payWidth = Number(state.printerWidth) === 58 ? '49mm' : '70mm';
     style.textContent =
       '@media print {@page{size:' + (Number(state.printerWidth) === 58 ? '58mm' : '80mm') + ' auto;margin:0}' +
-      '#printableReceipt{zoom:' + saleZoom + '!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;margin:0 auto!important;position:relative!important;left:auto!important;right:auto!important;transform:none!important;box-sizing:border-box!important;}' +
+      '#printableReceipt{zoom:1!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;margin-left:auto!important;margin-right:auto!important;position:relative!important;left:auto!important;right:auto!important;transform:none!important;box-sizing:border-box!important;}' +
       '#printableReceipt img{display:' + (sale.showLogo ? 'block' : 'none') + '!important;}' +
       '#printablePaymentReceipt{zoom:' + payZoom + '!important;width:' + payWidth + '!important;max-width:' + payWidth + '!important;}' +
       '#printablePaymentReceipt img{display:' + (pay.showLogo ? 'block' : 'none') + '!important;}' +
