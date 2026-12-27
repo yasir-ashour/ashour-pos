@@ -31,7 +31,11 @@ service cloud.firestore {
     }
 
     match /users/{uid}/store/{docId} {
-      allow read, write: if isOwner(uid);
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && request.resource.data.get('wipeLock', false) != true;
+      allow update: if isOwner(uid)
+        && (request.resource.data.get('wipeLock', false) != true || resource.data.get('wipeLock', false) == true);
+      allow delete: if isOwner(uid) && ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/invoices/{docId} {
