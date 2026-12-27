@@ -29,6 +29,11 @@ const shiftSource = section(
   'async function recordDebtPayment()',
   false
 );
+const localOnlySource = section(
+  'function recalculateClientAllocationsLocalOnly(clientId) {',
+  'window.recalculateAllClientAllocationsLocal =',
+  false
+);
 const reconciliationSource = section(
   'function computeWeeklyReconciliation() {',
   'window.computeWeeklyReconciliation = computeWeeklyReconciliation;'
@@ -60,7 +65,7 @@ function createHarness(state) {
   };
   vm.createContext(context);
   vm.runInContext(
-    balanceSource + '\n' + allocationSource + '\n' + shiftSource + '\n' + reconciliationSource + '\n' + agingSource,
+    balanceSource + '\n' + allocationSource + '\n' + shiftSource + '\n' + localOnlySource + '\n' + reconciliationSource + '\n' + agingSource,
     context,
     { filename: 'app-finance-production-extract.js' }
   );
@@ -255,6 +260,36 @@ test('debt aging keeps receivables without dates unclassified', () => {
   assert.equal(report.total, 100);
   assert.equal(report.unclassified, 50);
   assert.equal(report.d30, 50);
+});
+
+test('local recalculation rebuilds missing legacy payment and return allocations', () => {
+  const state = fixture({
+    clients: [{ id: 'c2', openingDebt: 20 }],
+    invoices: [{ id: 'invoice-1', clientId: 'c2', status: 'active', ts: 10, remaining: 50 }],
+    payments: [{ id: 'payment-1', clientId: 'c2', ts: 20, amount: 25 }],
+    returns: [{
+      id: 'return-1', clientId: 'c2', invoiceId: 'invoice-1',
+      ts: 30, refundType: 'credit', amount: 10
+    }]
+  });
+  const h = createHarness(state);
+  h.recalculateClientAllocationsLocalOnly('c2');
+
+  assert.deepEqual(JSON.parse(JSON.stringify(state.payments[0].allocations)), [
+    { clientId: 'c2', openingDebt: true, amount: 20, source: 'payment' },
+    { invoiceId: 'invoice-1', amount: 5, source: 'payment' }
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.returns[0].allocations)), [
+    { invoiceId: 'invoice-1', amount: 10, source: 'return' }
+  ]);
+  assert.equal(state.clients[0].openingDebtSettled, 20);
+  assert.equal(state.invoices[0].settled, 15);
+
+  const report = h.computeWeeklyReconciliation();
+  assert.equal(report.missingAllocationRecords, 0);
+  assert.equal(report.allocationMismatchCount, 0);
+  assert.equal(report.diff, 0);
+  assert.equal(report.balanced, true);
 });
 
 test('weekly reconciliation checks stored allocations, not only the repeated balance formula', () => {
