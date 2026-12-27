@@ -104,7 +104,7 @@ exports.setArchivePin = functions.region(REGION).https.onCall(async (data, conte
   const uid = requireAuth(context);
   const newPin = data && data.newPin;
   const currentPin = data && data.currentPin;
-  if (!validPin(newPin)) fail('invalid-argument', 'يجب أن يتكون رمز الأرشفة الجديد من أربعة أرقام.');
+  if (!validPin(newPin) || newPin === '1234') fail('invalid-argument', 'اختر رمز أرشفة جديداً من أربعة أرقام، ولا تستخدم الرمز الافتراضي 1234.');
   const { security, legacySettings } = refsFor(uid);
   const current = await security.get();
 
