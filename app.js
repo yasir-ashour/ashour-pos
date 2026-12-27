@@ -2306,7 +2306,7 @@ async function flushPendingInvoiceEditRestores() {
             item._localTs = Date.now(); item._isDirty = true;
           });
         });
-        recalculateClientAllocations(invoice && invoice.clientId);
+        if (invoice) recalculateClientAllocations(invoice.clientId);
         state.pendingInvoiceEditRestores.shift();
         await saveToStorage({ touchTime: false });
         if (typeof renderAll === 'function') renderAll();
