@@ -2111,11 +2111,11 @@ function archiveHex(bytes) { return Array.from(new Uint8Array(bytes)).map(x => x
 function archiveUnhex(hex) { return new Uint8Array(String(hex).match(/.{2}/g).map(x => parseInt(x,16))); }
 async function archivePinDigest(pin, salt) {
   if (!window.crypto || !window.crypto.subtle) throw new Error('المتصفح لا يدعم التشفير الآمن.');
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
-  return archiveHex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:archiveUnhex(salt),iterations:210000,hash:'SHA-256'},key,256));
+  const key = await window.crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return archiveHex(await window.crypto.subtle.deriveBits({name:'PBKDF2',salt:archiveUnhex(salt),iterations:210000,hash:'SHA-256'},key,256));
 }
 async function saveLocalArchivePin(pin) {
-  const saltBytes = new Uint8Array(16); crypto.getRandomValues(saltBytes);
+  const saltBytes = new Uint8Array(16); window.crypto.getRandomValues(saltBytes);
   const salt = archiveHex(saltBytes);
   const record = {algorithm:'PBKDF2-SHA256',salt,hash:await archivePinDigest(pin,salt),attempts:0,lockedUntil:0};
   localStorage.setItem(archivePinStorageKey(),JSON.stringify(record));
@@ -2286,7 +2286,7 @@ window.flushPendingInvoiceEditRestores = flushPendingInvoiceEditRestores;
 
 let _flushingArchiveQueue = false;
 async function flushPendingArchives() {
-  if (_flushingArchiveQueue || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
+  if (_flushingArchiveQueue) return;
   const queue = ensurePendingArchiveQueue();
   if (!queue.length) return;
   _flushingArchiveQueue = true;
