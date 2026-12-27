@@ -23,6 +23,17 @@ npm run test:rules --prefix functions
 
 الاختبار الأخير يشغّل Firestore Emulator ويتأكد من رفض أرشفة الفواتير والدفعات مباشرة من العميل، ومنع تفعيل قفل التصفير من الواجهة، مع الحفاظ على تحديثات طابور الطباعة العادية.
 
+## النشر من GitHub Actions (اختياري)
+
+أضفت سير عمل يدوي باسم **Deploy Firebase security backend**. لتفعيله:
+
+1. من Firebase Console أنشئ Service Account مخصصاً للنشر بصلاحيات Firebase Admin وCloud Functions Admin وFirestore Admin وCloud Build Editor وService Account User وArtifact Registry Administrator وService Usage Consumer.
+2. أضف مفتاح JSON كـ GitHub Actions repository secret بالاسم `FIREBASE_SERVICE_ACCOUNT_ASHOUR_POS` من Settings → Secrets and variables → Actions.
+3. افتح Actions → Deploy Firebase security backend.
+4. اختر الفرع `phase-3-server-side-archive-security`، واكتب `DEPLOY` في خانة التأكيد، ثم شغّل workflow.
+
+لا تضع ملف المفتاح في المستودع أو في المحادثة. يتطلب نشر Cloud Functions تفعيل خطة Blaze. سير العمل ينشر Functions وFirestore Rules فقط، ولا ينشر واجهة GitHub Pages.
+
 ## ترتيب النشر الآمن
 
 1. افتح مجلد المشروع بعد سحب هذا الفرع.
