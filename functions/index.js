@@ -180,7 +180,6 @@ exports.saveCompanyProducts = functions.region(REGION).https.onCall(async (data,
     const currentById = new Map(current.filter(p => p && p.id != null).map(p => [String(p.id), p]));
     const incomingIds = new Set();
     const incomingById = new Map();
-
     for (const item of incoming) {
       if (!item || typeof item !== 'object' || item.id == null) fail('invalid-argument', 'يوجد منتج شركة بلا معرّف ثابت.');
       const id = String(item.id);
@@ -188,43 +187,44 @@ exports.saveCompanyProducts = functions.region(REGION).https.onCall(async (data,
       incomingIds.add(id);
       incomingById.set(id, item);
     }
-    for (const old of current) {
-      if (!old || old.id == null) continue;
-      if (!incomingIds.has(String(old.id))) fail('failed-precondition', 'لا يسمح بحذف منتج من القائمة مباشرة. استخدم عملية الأرشفة المعتمدة.');
-    }
 
-    const updates = [];
     for (const id of archiveIds) {
       const old = currentById.get(id);
       if (!old) fail('not-found', 'منتج الشركة المطلوب أرشفته غير موجود.');
       if (old.isDeleted === true) fail('failed-precondition', 'منتج الشركة مؤرشف بالفعل.');
-      const submitted = incomingById.get(id);
-      if (!submitted) fail('invalid-argument', 'بيانات المنتج المطلوب أرشفته غير موجودة.');
     }
 
-    const finalProducts = incoming.map(item => {
-      const id = String(item.id);
-      const old = currentById.get(id);
-      const clean = { ...item, id };
+    // دمج حسب معرف المنتج والطابع الزمني: لا يؤدي جهاز يحمل نسخة قديمة
+    // إلى حذف منتج أضافه جهاز آخر أو الكتابة فوق تعديل أحدث.
+    const finalProducts = [];
+    for (const old of current) {
+      if (!old || old.id == null) continue;
+      const id = String(old.id);
+      const submitted = incomingById.get(id);
+      if (!submitted) {
+        finalProducts.push(old);
+        continue;
+      }
+      const oldDeleted = old.isDeleted === true;
+      const wantsDeleted = submitted.isDeleted === true;
+      if (oldDeleted && !wantsDeleted) fail('failed-precondition', 'استعادة منتج الشركة تحتاج عملية استعادة مستقلة.');
+      if (!oldDeleted && (wantsDeleted || submitted.deletedAt != null || submitted.deletedReason != null) && !archiveIds.includes(id)) {
+        fail('permission-denied', 'أرشفة منتجات الشركة تتطلب رمز PIN معتمداً.');
+      }
+
+      const incomingTs = Math.max(Number(submitted.updatedAt) || 0, Number(submitted._localTs) || 0);
+      const currentTs = Math.max(Number(old.updatedAt) || 0, Number(old._localTs) || 0, Number(old.deletedAt) || 0);
+      const clean = incomingTs >= currentTs ? { ...old, ...submitted, id } : { ...old, id };
       delete clean._isDirty;
       delete clean._mirroredAt;
       delete clean._cloudFail;
-      if (!old) {
-        if (clean.isDeleted === true || clean.deletedAt != null || clean.deletedReason != null) {
-          fail('permission-denied', 'لا يمكن إنشاء منتج شركة مؤرشف مباشرة.');
-        }
-        return clean;
-      }
-      const oldDeleted = old.isDeleted === true;
-      const wantsDeleted = clean.isDeleted === true;
-      if (oldDeleted && !wantsDeleted) fail('failed-precondition', 'استعادة منتج الشركة تحتاج عملية استعادة مستقلة.');
-      if (!oldDeleted && wantsDeleted && !archiveIds.includes(id)) {
-        fail('permission-denied', 'أرشفة منتجات الشركة تتطلب رمز PIN معتمداً.');
-      }
+
       if (archiveIds.includes(id)) {
         clean.isDeleted = true;
         clean.deletedAt = now;
         clean.deletedReason = 'company_product_archived';
+        clean.updatedAt = now;
+        clean._localTs = now;
       } else if (oldDeleted) {
         clean.isDeleted = true;
         clean.deletedAt = old.deletedAt;
@@ -234,9 +234,21 @@ exports.saveCompanyProducts = functions.region(REGION).https.onCall(async (data,
         delete clean.deletedAt;
         delete clean.deletedReason;
       }
-      return clean;
-    });
+      finalProducts.push(clean);
+    }
 
+    for (const item of incoming) {
+      const id = String(item.id);
+      if (currentById.has(id)) continue;
+      const clean = { ...item, id };
+      if (clean.isDeleted === true || clean.deletedAt != null || clean.deletedReason != null || archiveIds.includes(id)) {
+        fail('permission-denied', 'لا يمكن إنشاء منتج شركة مؤرشف مباشرة.');
+      }
+      delete clean._isDirty;
+      delete clean._mirroredAt;
+      delete clean._cloudFail;
+      finalProducts.push(clean);
+    }
     tx.update(companyRef, {
       products: finalProducts,
       updatedAt: now,
