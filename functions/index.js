@@ -1,0 +1,191 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const admin = require('firebase-admin');
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+
+admin.initializeApp();
+const db = admin.firestore();
+const REGION = 'us-central1';
+const MAX_PIN_ATTEMPTS = 5;
+const LOCK_MS = 10 * 60 * 1000;
+const PIN_KEY_BYTES = 64;
+const ARCHIVABLE = new Set([
+  'invoices', 'payments', 'returns', 'purchases', 'companyPayments',
+  'personDebts', 'dailyCloses', 'orders', 'directSales',
+  'noInvoiceItems', 'refunds', 'heldInvoices'
+]);
+
+function requireUid(request) {
+  if (!request.auth || !request.auth.uid) {
+    throw new HttpsError('unauthenticated', 'يجب تسجيل الدخول أولاً.');
+  }
+  return request.auth.uid;
+}
+
+function cleanPin(value) {
+  const pin = String(value == null ? '' : value);
+  if (!/^\d{4}$/.test(pin)) {
+    throw new HttpsError('invalid-argument', 'يجب أن يتكون رمز PIN من أربعة أرقام.');
+  }
+  return pin;
+}
+
+function makePinRecord(pin) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(pin, salt, PIN_KEY_BYTES).toString('hex');
+  return {
+    salt,
+    hash,
+    algorithm: 'scrypt',
+    keyLength: PIN_KEY_BYTES,
+    attempts: 0,
+    lockedUntil: 0,
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  };
+}
+
+function verifyPin(pin, record) {
+  if (!record || record.algorithm !== 'scrypt' || !record.salt || !record.hash) return false;
+  try {
+    const expected = Buffer.from(record.hash, 'hex');
+    const actual = crypto.scryptSync(pin, record.salt, PIN_KEY_BYTES);
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  } catch (_) {
+    return false;
+  }
+}
+
+function pinRef(uid) {
+  return db.doc(`users/${uid}/security/archivePin`);
+}
+
+function archiveRef(uid, collection, docId) {
+  return db.doc(`users/${uid}/${collection}/${docId}`);
+}
+
+exports.setArchivePin = onCall({ region: REGION, timeoutSeconds: 30 }, async (request) => {
+  const uid = requireUid(request);
+  const newPin = cleanPin(request.data && request.data.newPin);
+  const oldPinRaw = request.data && request.data.oldPin;
+  const oldPin = oldPinRaw == null || oldPinRaw === '' ? null : cleanPin(oldPinRaw);
+  const ref = pinRef(uid);
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const now = Date.now();
+    if (snap.exists) {
+      const current = snap.data() || {};
+      if (Number(current.lockedUntil) > now) {
+        return { error: 'locked', lockedUntil: Number(current.lockedUntil) };
+      }
+      if (!oldPin || !verifyPin(oldPin, current)) {
+        const attempts = Number(current.attempts || 0) + 1;
+        const lockedUntil = attempts >= MAX_PIN_ATTEMPTS ? now + LOCK_MS : 0;
+        tx.set(ref, { attempts: lockedUntil ? 0 : attempts, lockedUntil, updatedAt: now }, { merge: true });
+        return { error: 'invalid-old-pin', attemptsRemaining: Math.max(0, MAX_PIN_ATTEMPTS - attempts), lockedUntil };
+      }
+    }
+    const next = makePinRecord(newPin);
+    next.createdAt = snap.exists ? Number((snap.data() || {}).createdAt || now) : now;
+    next.updatedAt = now;
+    tx.set(ref, next);
+    return { ok: true };
+  });
+  if (result.error === 'locked') {
+    throw new HttpsError('resource-exhausted', 'تم إيقاف المحاولات مؤقتاً. حاول لاحقاً.', result);
+  }
+  if (result.error) {
+    throw new HttpsError('permission-denied', 'رمز PIN الحالي غير صحيح.', result);
+  }
+  return { ok: true };
+});
+
+exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (request) => {
+  const uid = requireUid(request);
+  const data = request.data || {};
+  const collection = String(data.collection || '');
+  const docId = String(data.docId || '');
+  const action = data.action === 'cancel' ? 'cancel' : 'archive';
+  const pin = cleanPin(data.pin);
+
+  if (!ARCHIVABLE.has(collection) || !docId || docId.length > 180 || docId.includes('/')) {
+    throw new HttpsError('invalid-argument', 'طلب الأرشفة غير صالح.');
+  }
+  if (action === 'cancel' && collection !== 'invoices') {
+    throw new HttpsError('invalid-argument', 'عملية الإلغاء متاحة للفواتير فقط.');
+  }
+
+  const securityRef = pinRef(uid);
+  const targetRef = archiveRef(uid, collection, docId);
+  const result = await db.runTransaction(async (tx) => {
+    const [securitySnap, targetSnap] = await Promise.all([tx.get(securityRef), tx.get(targetRef)]);
+    const now = Date.now();
+    if (!securitySnap.exists) return { error: 'pin-not-configured' };
+    const security = securitySnap.data() || {};
+    if (Number(security.lockedUntil) > now) {
+      return { error: 'locked', lockedUntil: Number(security.lockedUntil) };
+    }
+    if (!verifyPin(pin, security)) {
+      const attempts = Number(security.attempts || 0) + 1;
+      const lockedUntil = attempts >= MAX_PIN_ATTEMPTS ? now + LOCK_MS : 0;
+      tx.set(securityRef, { attempts: lockedUntil ? 0 : attempts, lockedUntil, updatedAt: now }, { merge: true });
+      return { error: 'invalid-pin', attemptsRemaining: Math.max(0, MAX_PIN_ATTEMPTS - attempts), lockedUntil };
+    }
+    if (!targetSnap.exists) return { error: 'not-found' };
+
+    const target = targetSnap.data() || {};
+    if (collection === 'dailyCloses' && target.type !== 'expense') {
+      return { error: 'not-archivable' };
+    }
+
+    let relatedReturns = [];
+    let relatedPayments = [];
+    if (collection === 'invoices' && action === 'archive') {
+      const returnsQuery = db.collection(`users/${uid}/returns`).where('invoiceId', '==', docId).limit(200);
+      const paymentsQuery = db.collection(`users/${uid}/payments`).where('invoiceId', '==', docId).limit(200);
+      const [returnsSnap, paymentsSnap] = await Promise.all([tx.get(returnsQuery), tx.get(paymentsQuery)]);
+      if (returnsSnap.size >= 200 || paymentsSnap.size >= 200) return { error: 'too-many-related' };
+      relatedReturns = returnsSnap.docs;
+      relatedPayments = paymentsSnap.docs;
+    }
+
+    tx.set(securityRef, { attempts: 0, lockedUntil: 0, lastVerifiedAt: now, updatedAt: now }, { merge: true });
+    if (action === 'cancel') {
+      if (target.status !== 'cancelled') {
+        tx.update(targetRef, { status: 'cancelled', cancelledAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+      }
+    } else if (target.isDeleted !== true) {
+      tx.update(targetRef, { isDeleted: true, deletedAt: now, deletedReason: 'pin_authorized_archive', _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+    }
+
+    const relatedIds = { returns: [], payments: [] };
+    for (const doc of relatedReturns) {
+      if (doc.data().isDeleted !== true) {
+        tx.update(doc.ref, { isDeleted: true, deletedAt: now, deletedReason: 'invoice_archived', _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+        relatedIds.returns.push(doc.id);
+      }
+    }
+    for (const doc of relatedPayments) {
+      if (doc.data().isDeleted !== true) {
+        tx.update(doc.ref, { isDeleted: true, deletedAt: now, deletedReason: 'invoice_archived', _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+        relatedIds.payments.push(doc.id);
+      }
+    }
+    return { ok: true, collection, docId, action, archivedAt: now, relatedIds };
+  });
+
+  if (result.error === 'pin-not-configured') {
+    throw new HttpsError('failed-precondition', 'يجب تعيين رمز PIN جديد من إعدادات المتجر أولاً.');
+  }
+  if (result.error === 'locked') {
+    throw new HttpsError('resource-exhausted', 'تم إيقاف محاولات PIN مؤقتاً. حاول لاحقاً.', result);
+  }
+  if (result.error === 'invalid-pin') {
+    throw new HttpsError('permission-denied', 'رمز PIN غير صحيح.', result);
+  }
+  if (result.error === 'not-found') throw new HttpsError('not-found', 'السجل المطلوب غير موجود.');
+  if (result.error === 'not-archivable') throw new HttpsError('failed-precondition', 'لا يمكن أرشفة هذا السجل.');
+  if (result.error === 'too-many-related') throw new HttpsError('resource-exhausted', 'عدد السجلات المرتبطة كبير؛ لم يتم تنفيذ الأرشفة.');
+  return result;
+});
