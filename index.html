@@ -105,7 +105,7 @@ tailwind.config = {
   @media print {
     @page { size: 80mm auto; margin: 0; }
     /* مساحة ورق ثابتة، ومحتوى أضيق قليلاً ليبقى داخل حدود الطابعة ومتمركزاً تلقائياً */
-    :root { --rw: 76mm; }
+    :root { --rw: 72mm; }
 
     html, body {
       width: 80mm !important;
@@ -228,8 +228,8 @@ tailwind.config = {
     #printableReceipt {
       display: block !important;
       position: static !important;
-      width: var(--rw, 78mm) !important;
-      max-width: 78mm !important;
+      width: var(--rw, 72mm) !important;
+      max-width: 72mm !important;
       margin-left: auto !important;
       margin-right: auto !important;
       position: relative !important;
@@ -445,6 +445,69 @@ tailwind.config = {
     #printableReceipt th:not(:first-child),
     #printableReceipt td:not(:first-child) {
       text-align: center !important;
+    }
+
+    /* الإصدار v153: منطقة طباعة آمنة لطابعة 80mm (عرض الطباعة الفعلي 72mm) لمنع قص الحافة اليمنى */
+    #printableReceipt {
+      width: 72mm !important;
+      max-width: 72mm !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+      overflow: visible !important;
+      box-sizing: border-box !important;
+      text-rendering: geometricPrecision !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    #printableReceipt,
+    #printableReceipt * {
+      box-sizing: border-box !important;
+    }
+    /* حذف السطرين من الورقة الحرارية فقط مع بقاء قيمهما وحساباتهما في النظام والمعاينة */
+    #printableReceipt #recSubtotalRow,
+    #printableReceipt #recRemainingRow {
+      display: none !important;
+    }
+    /* تكبير بيانات رأس الفاتورة وإبرازها بوضوح */
+    #printableReceipt .receipt-details-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      column-gap: 2mm !important;
+      row-gap: 1.5mm !important;
+      padding: 1.5mm 0 !important;
+    }
+    #printableReceipt .receipt-details-grid .receipt-meta-row {
+      min-width: 0 !important;
+      overflow: visible !important;
+      padding: .7mm 0 !important;
+    }
+    #printableReceipt .receipt-details-grid .receipt-meta-row > span:first-child {
+      font-size: 12px !important;
+      line-height: 1.35 !important;
+      font-weight: 900 !important;
+      color: #000 !important;
+    }
+    #printableReceipt .receipt-details-grid .receipt-meta-row > span:last-child {
+      font-size: 14px !important;
+      line-height: 1.4 !important;
+      font-weight: 900 !important;
+      color: #000 !important;
+      overflow-wrap: anywhere !important;
+    }
+    #printableReceipt #recStoreName {
+      font-size: 20px !important;
+      font-weight: 900 !important;
+    }
+    #printableReceipt table {
+      width: 100% !important;
+      max-width: 100% !important;
+      table-layout: fixed !important;
+      margin-left: 0 !important;
+      margin-right: 0 !important;
+    }
+    #printableReceipt th,
+    #printableReceipt td {
+      overflow-wrap: anywhere !important;
+      word-break: normal !important;
     }
   }
   ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -2080,11 +2143,11 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       
       <div class="space-y-0.5 text-[11px] font-bold">
         <div class="receipt-meta-row"><span>الدين السابق:</span><span id="recPrevBalance">0</span></div>
-        <div class="receipt-meta-row"><span>مجموع الفاتورة:</span><span id="recSubtotal">0</span></div>
+        <div id="recSubtotalRow" class="receipt-meta-row"><span>مجموع الفاتورة:</span><span id="recSubtotal">0</span></div>
         <div id="recDiscountRow" class="receipt-meta-row hidden"><span>الخصم:</span><span id="recDiscount">0</span></div>
         <div class="receipt-meta-row receipt-print-emphasis"><span data-print-label="سعر الفاتورة">الصافي:</span><span id="recTotal">0</span></div>
         <div class="receipt-meta-row"><span>المدفوع:</span><span id="recPaid">0</span></div>
-        <div class="receipt-meta-row"><span>الباقي:</span><span id="recRemaining">0</span></div>
+        <div id="recRemainingRow" class="receipt-meta-row"><span>الباقي:</span><span id="recRemaining">0</span></div>
         <div class="receipt-meta-row receipt-print-emphasis"><span data-print-label="إجمالي الدين بعد الفاتورة">المبلغ المتبقي الكامل:</span><span id="recCurrentBalance">0</span></div>
       </div>
       
@@ -2333,15 +2396,15 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=152"></script>
-<script src="firebase-sync.js?v=152"></script>
-<script src="db.js?v=152"></script>
-<script src="app.js?v=152"></script>
-<script src="updates.js?v=152"></script>
-<script src="upgrade.js?v=152"></script>
-<script src="local-sync.js?v=152"></script>
-<script src="printer-settings.js?v=152"></script>
-<script src="dashboard.js?v=152"></script>
+<script src="auth-login.js?v=153"></script>
+<script src="firebase-sync.js?v=153"></script>
+<script src="db.js?v=153"></script>
+<script src="app.js?v=153"></script>
+<script src="updates.js?v=153"></script>
+<script src="upgrade.js?v=153"></script>
+<script src="local-sync.js?v=153"></script>
+<script src="printer-settings.js?v=153"></script>
+<script src="dashboard.js?v=153"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
