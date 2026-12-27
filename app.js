@@ -1830,6 +1830,10 @@ async function _checkoutPOSInner(shouldPrint = true) {
           else convertedOrder[k] = convertedOrderSnapshot[k];
         });
       }
+      if (oldInv) {
+        recalculateClientAllocations(oldInv.clientId);
+        if (String(oldInv.clientId) !== String(client.id)) recalculateClientAllocations(client.id);
+      }
       playSound('error');
       return;
     }
@@ -3329,6 +3333,15 @@ async function recordDebtPayment() {
   });
 }
 window.recordDebtPayment = recordDebtPayment;
+let _recordDebtPaymentBusy = false;
+const _recordDebtPaymentUnlocked = recordDebtPayment;
+recordDebtPayment = async function () {
+  if (_recordDebtPaymentBusy) return;
+  _recordDebtPaymentBusy = true;
+  try { return await _recordDebtPaymentUnlocked.apply(this, arguments); }
+  finally { _recordDebtPaymentBusy = false; }
+};
+window.recordDebtPayment = recordDebtPayment;
 function deletePayment(payId) {
   Swal.fire({ title: 'أرشفة الدفعة؟', text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' }).then(async r => {
     if (!r.isConfirmed) return;
@@ -4674,6 +4687,15 @@ async function savePurchase() {
   if (!ok) { state.purchases.pop(); state.products.forEach(p => { if (prevCostMap.has(p.id)) p.cost = prevCostMap.get(p.id); }); return; }
   tempPurchaseItems = []; closeModal('purchaseModal'); renderPurchases(); renderCompaniesGrid(); renderAll(); playSound('success'); toast('تم حفظ فاتورة الشراء');
 }
+window.savePurchase = savePurchase;
+let _savePurchaseBusy = false;
+const _savePurchaseUnlocked = savePurchase;
+savePurchase = async function () {
+  if (_savePurchaseBusy) return;
+  _savePurchaseBusy = true;
+  try { return await _savePurchaseUnlocked.apply(this, arguments); }
+  finally { _savePurchaseBusy = false; }
+};
 window.savePurchase = savePurchase;
 
 function renderPurchases() {
