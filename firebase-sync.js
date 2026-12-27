@@ -224,6 +224,10 @@ const FireSync = {
         }
         // التعديل المحلي أحدث: لا يجوز لحذف قديم من جهاز آخر أن يمحوه
         if (remote.isDeleted && !local.isDeleted) {
+          // الأرشفة السحابية نهائية حتى لو كانت بيانات الجهاز المحلي أحدث زمنياً.
+          // نحافظ على حقول السجل المحلية الأحدث، لكن ننسخ علامة الأرشفة قبل رفعها.
+          local.isDeleted = true;
+          local.deletedAt = Math.max(Number(remote.deletedAt) || 0, Number(local.deletedAt) || 0, Date.now());
           local._isDirty = true;
           const now = Date.now();
           local._localTs = now;
