@@ -17,7 +17,7 @@ function section(startMarker, endMarker, includeEnd = true) {
 
 const balanceSource = section(
   'function getClientRawBalance(clientId) {',
-  'function getClientDebt(clientId)',
+  'function getClientCustomPrice(client, productId)',
   false
 );
 const allocationSource = section(
@@ -71,6 +71,14 @@ function fixture(overrides = {}) {
     returns: []
   }, overrides);
 }
+
+test('overpayments and advance payments preserve customer credit balances', () => {
+  const h = createHarness(fixture());
+  assert.equal(h.getClientBalanceAfterPayment(25, 60), -35);
+  assert.equal(h.getClientBalanceAfterPayment(0, 20), -20);
+  assert.equal(h.getClientBalanceAfterPayment(-10, 15), -25);
+  assert.equal(h.getClientBalanceAfterPayment(100, 40), 60);
+});
 
 test('FIFO allocation pays older direct sales before newer invoices', () => {
   const state = fixture({
