@@ -5195,6 +5195,9 @@ function mergeSyncedRecord(local, remote, collectionName, preferRemote) {
   return null;
 }
 window.mergeSyncedRecord = mergeSyncedRecord;
+
+function personDebtNetAmount(d) { return roundMoney(toNum(d && d.amount) - toNum(d && d.creditBalance)); }
+
 async function savePersonDebt() {
   const name = $('debtPersonName').value.trim(), phone = $('debtPersonPhone').value.trim();
   const type = document.querySelector('input[name="debtTypeRadio"]:checked')?.value || 'take';
@@ -5205,8 +5208,8 @@ async function savePersonDebt() {
   if (!(amount > 0)) return warn('خطأ', 'أدخل مبلغاً');
   const now = Date.now(), date = nowStr();
   const debtRecord = touchItem({
-    id: 'pd_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, name, phone, type, amount, notes, exchangeRate: getRate(),
-    history: [{ id: 'pdh_' + now, ts: now, date, kind: 'add', amount, note: notes || 'رصيد بداية' }]
+    id: 'pd_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, name, phone, type, amount, creditBalance: 0, openingAmount: amount, notes, exchangeRate: getRate(),
+    history: [{ id: 'pdh_' + now, ts: now, date, kind: 'add', amount, isOpeningBalance: true, note: notes || 'رصيد بداية' }]
   });
   const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
   state.personDebts.push(debtRecord);
@@ -5233,7 +5236,7 @@ function openAdjustPersonDebtModal(id, kind) {
       : '<i class="fa-solid fa-plus-circle text-ashour"></i> زيادة مبلغ الدين';
   }
   if ($('pdAdjName')) $('pdAdjName').textContent = `${d.name} (${d.type === 'take' ? 'لي' : 'له'})`;
-  if ($('pdAdjCurrentBal')) $('pdAdjCurrentBal').textContent = fmtCur(d.amount);
+  if ($('pdAdjCurrentBal')) { const net = personDebtNetAmount(d); $('pdAdjCurrentBal').textContent = net >= 0 ? fmtCur(net) : 'رصيد دائن ' + fmtCur(Math.abs(net)); }
   if ($('pdAdjCurLabel')) $('pdAdjCurLabel').textContent = state.displayCurrency === 'USD' ? '$' : 'ل.س.ج';
   if ($('pdAdjAmount')) $('pdAdjAmount').value = '';
   if ($('pdAdjNote')) $('pdAdjNote').value = '';
@@ -5267,14 +5270,14 @@ function updatePersonDebtAdjustPreview() {
   const id = $('pdAdjId')?.value;
   const kind = $('pdAdjKind')?.value || 'add';
   const d = (state.personDebts || []).find(x => String(x.id) === String(id) && !x.isDeleted);
-  const cur = d ? toNum(d.amount) : 0;
+  const cur = d ? personDebtNetAmount(d) : 0;
   const raw = Math.max(0, toNum($('pdAdjAmount')?.value));
   const delta = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
-  const after = kind === 'pay' ? Math.max(0, roundMoney(cur - delta)) : roundMoney(cur + delta);
+  const after = kind === 'pay' ? roundMoney(cur - delta) : roundMoney(cur + delta);
   const el = $('pdAdjAfterVal');
   if (el) {
-    el.textContent = fmtCur(after);
-    el.className = after === 0 ? 'font-extrabold text-emerald-700 text-sm' : 'font-extrabold text-slate-800 text-sm';
+    el.textContent = after >= 0 ? fmtCur(after) : 'رصيد دائن ' + fmtCur(Math.abs(after));
+    el.className = after <= 0 ? 'font-extrabold text-emerald-700 text-sm' : 'font-extrabold text-slate-800 text-sm';
   }
 }
 window.updatePersonDebtAdjustPreview = updatePersonDebtAdjustPreview;
@@ -5287,18 +5290,29 @@ async function savePersonDebtAdjustment() {
   const raw = toNum($('pdAdjAmount')?.value);
   const delta = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
   if (!(delta > 0)) return warn('خطأ', 'أدخل مبلغاً صحيحاً');
-  if (kind === 'pay' && delta > toNum(d.amount)) {
-    return warn('تنبيه', 'المبلغ المدفوع (' + fmtCur(delta) + ') أكبر من الرصيد الحالي (' + fmtCur(d.amount) + ')');
+  const currentNet = personDebtNetAmount(d);
+  if (kind === 'pay' && delta > Math.max(0, currentNet)) {
+    return warn('تنبيه', 'المبلغ المدفوع (' + fmtCur(delta) + ') أكبر من الرصيد الحالي (' + fmtCur(Math.max(0, currentNet)) + ')');
   }
   const note = ($('pdAdjNote')?.value || '').trim() || (kind === 'pay' ? 'تسديد دفعة' : 'زيادة دين');
   const now = Date.now(), date = nowStr();
   const previous = JSON.parse(JSON.stringify(d));
   const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
-  if (!Array.isArray(d.history)) {
-    d.history = [{ id: 'pdh_init_' + now, ts: toNum(d.ts) || now, date: d.date || date, kind: 'add', amount: toNum(d.amount), note: d.notes || 'الرصيد السابق' }];
+  if (!Array.isArray(d.history)) d.history = [];
+  if (d.openingAmount == null) {
+    const orderedHistory = d.history.slice().sort((a, b) => toNum(a.ts) - toNum(b.ts));
+    const opening = orderedHistory.find(h => h && (h.isOpeningBalance === true || String(h.id || '').startsWith('pdh_init_'))) || orderedHistory[0];
+    d.openingAmount = opening ? toNum(opening.amount) : currentNet;
+    if (opening) opening.isOpeningBalance = true;
   }
-  d.history.push({ id: 'pdh_' + now + '_' + Math.random().toString(36).slice(2, 6), ts: now, date, kind, amount: delta, note, ...(kind === 'pay' ? { cashMovement: true, cashDirection: d.type === 'take' ? 'in' : 'out' } : {}) });
-  d.amount = kind === 'pay' ? Math.max(0, roundMoney(toNum(d.amount) - delta)) : roundMoney(toNum(d.amount) + delta);
+  if (!d.history.some(h => h && h.isOpeningBalance === true)) {
+    d.history.unshift({ id: 'pdh_init_' + now, ts: toNum(d.ts) || now, date: d.date || date, kind: 'add', amount: toNum(d.openingAmount), isOpeningBalance: true, note: d.notes || 'الرصيد السابق' });
+  }
+  const opUid = window.crypto && typeof window.crypto.randomUUID === 'function' ? window.crypto.randomUUID() : now.toString(36) + '_' + Math.random().toString(36).slice(2, 12);
+  d.history.push({ id: 'pdh_' + opUid, ts: now, date, kind, amount: delta, note, ...(kind === 'pay' ? { cashMovement: true, cashDirection: d.type === 'take' ? 'in' : 'out' } : {}) });
+  const nextNet = kind === 'pay' ? roundMoney(currentNet - delta) : roundMoney(currentNet + delta);
+  d.amount = Math.max(0, nextNet);
+  d.creditBalance = Math.max(0, roundMoney(-nextNet));
   d.notes = note;
   touchItem(d);
   logAudit(kind === 'pay' ? 'تسديد دين شخصي' : 'زيادة دين شخصي', d.name + ': ' + (kind === 'pay' ? '-' : '+') + fmtCur(delta) + ' → المتبقي ' + fmtCur(d.amount));
@@ -5335,7 +5349,7 @@ function viewPersonDebtHistory(id) {
   }).join('');
   Swal.fire({
     title: `سجل حركات: ${esc(d.name)}`,
-    html: `<div class="text-right mb-2 text-xs font-bold text-slate-600">الرصيد الحالي: <b class="text-ashour">${fmtCur(d.amount)}</b></div><div class="max-h-64 overflow-y-auto">${rowsHtml}</div>`,
+    html: `<div class="text-right mb-2 text-xs font-bold text-slate-600">الرصيد الحالي: <b class="text-ashour">${personDebtNetAmount(d) >= 0 ? fmtCur(personDebtNetAmount(d)) : 'رصيد دائن ' + fmtCur(Math.abs(personDebtNetAmount(d)))}</b></div><div class="max-h-64 overflow-y-auto">${rowsHtml}</div>`,
     confirmButtonText: 'إغلاق',
     confirmButtonColor: '#0F5C4E'
   });
@@ -5345,8 +5359,8 @@ window.viewPersonDebtHistory = viewPersonDebtHistory;
 function renderPersonDebts() {
   const takeList = state.personDebts.filter(d => !d.isDeleted && d.type === 'take');
   const giveList = state.personDebts.filter(d => !d.isDeleted && d.type === 'give');
-  if ($('debtSumTake')) $('debtSumTake').textContent = fmtCur(sumList(takeList, d => d.amount));
-  if ($('debtSumGive')) $('debtSumGive').textContent = fmtCur(sumList(giveList, d => d.amount));
+  if ($('debtSumTake')) $('debtSumTake').textContent = fmtCur(sumList(takeList, d => Math.max(0, personDebtNetAmount(d))));
+  if ($('debtSumGive')) $('debtSumGive').textContent = fmtCur(sumList(giveList, d => Math.max(0, personDebtNetAmount(d))));
   const activeList = currentDebtTab === 'give' ? giveList : takeList;
   $('personDebtsTableBody').innerHTML = activeList.map(d => {
     const cnt = Array.isArray(d.history) ? d.history.length : 1;
@@ -5354,7 +5368,7 @@ function renderPersonDebts() {
     return `<tr class="hover:bg-slate-50 border-b border-slate-100">
       <td class="p-3 font-bold text-slate-800">${esc(d.name)}</td>
       <td class="p-3 text-xs text-slate-500">${esc(d.phone||'-')}</td>
-      <td class="p-3 font-extrabold ${d.type==='take'?'text-emerald-700':'text-rose-600'}">${fmtCur(d.amount)}</td>
+      <td class="p-3 font-extrabold ${personDebtNetAmount(d) < 0 ? 'text-sky-700' : (d.type==='take'?'text-emerald-700':'text-rose-600')}">${personDebtNetAmount(d) >= 0 ? fmtCur(personDebtNetAmount(d)) : 'رصيد دائن ' + fmtCur(Math.abs(personDebtNetAmount(d)))}</td>
       <td class="p-3 text-xs text-slate-600">${esc(d.notes||'-')}${cnt > 1 ? ` <span class="text-[10px] text-slate-400">(${cnt} حركات)</span>` : ''}</td>
       <td class="p-3 text-center whitespace-nowrap">
         <button type="button" onclick="openAdjustPersonDebtModal('${idEsc}', 'add')" class="bg-amber-50 text-amber-800 hover:bg-amber-500 hover:text-white border border-amber-200 px-2 py-1 rounded-lg text-xs font-bold ml-1" title="زيادة الدين"><i class="fa-solid fa-plus"></i> زيادة</button>
