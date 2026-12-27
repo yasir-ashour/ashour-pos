@@ -172,7 +172,10 @@ const {
 
     const product = doc(db, 'users/owner-1/products/product-1');
     await assertSucceeds(setDoc(product, { id: 'product-1', name: 'Product' }));
-    await assertFails(updateDoc(product, { isDeleted: true }));
+    await assertSucceeds(updateDoc(product, {
+      isDeleted: true, deletedAt: Date.now(), deletedReason: 'pin_authorized_archive'
+    }));
+    await assertFails(updateDoc(product, { isDeleted: false, deletedAt: deleteField(), deletedReason: deleteField() }));
     await assertFails(setDoc(doc(db, 'users/owner-1/invoices/pre-archived'), {
       status: 'active', total: 10, paid: 0, remaining: 10, isDeleted: true
     }));
