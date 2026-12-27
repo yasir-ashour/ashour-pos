@@ -4957,7 +4957,10 @@ async function savePurchase() {
   const purId = 'pur_' + purTs + '_' + Math.random().toString(36).slice(2, 8);
   const code = ($('purPreviewCode')?.textContent || '').trim() || generatePurchaseCode();
   const itemsCopy = tempPurchaseItems.map(it => ({ ...it, total: calcLineTotal(it.costPrice, it.qty) }));
-  const prevCostMap = new Map(state.products.map(p => [p.id, toNum(p.cost)]));
+  const prevProductStates = state.products.map(p => ({
+    product: p, cost: p.cost, localTs: p._localTs, isDirty: p._isDirty, updatedAt: p.updatedAt
+  }));
+  const auditLength = Array.isArray(state.auditLog) ? state.auditLog.length : 0;
   itemsCopy.forEach(it => {
     const prod = state.products.find(p => p.id === it.productId);
     if (!prod) return;
@@ -4984,9 +4987,15 @@ async function savePurchase() {
   logAudit('فاتورة شراء', `فاتورة شراء #${code} من ${pur.companyName} بقيمة ${fmtCur(total)} — متبقٍ ${fmtCur(rem)}`);
   const ok = await saveToStorage();
   if (!ok) {
-    state.purchases.pop();
+    state.purchases = state.purchases.filter(x => x !== pur);
     if (excessCompanyPayment) state.companyPayments = state.companyPayments.filter(x => x !== excessCompanyPayment);
-    state.products.forEach(p => { if (prevCostMap.has(p.id)) p.cost = prevCostMap.get(p.id); });
+    prevProductStates.forEach(s => {
+      s.product.cost = s.cost;
+      if (s.localTs === undefined) delete s.product._localTs; else s.product._localTs = s.localTs;
+      if (s.isDirty === undefined) delete s.product._isDirty; else s.product._isDirty = s.isDirty;
+      if (s.updatedAt === undefined) delete s.product.updatedAt; else s.product.updatedAt = s.updatedAt;
+    });
+    if (Array.isArray(state.auditLog)) state.auditLog.splice(auditLength);
     return;
   }
   tempPurchaseItems = []; closeModal('purchaseModal'); renderPurchases(); renderCompaniesGrid(); renderAll(); playSound('success'); toast('تم حفظ فاتورة الشراء');
