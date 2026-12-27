@@ -3582,13 +3582,14 @@ function renderClientLedger(clientId) {
     }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
     $('ledgerInvoicesBody').innerHTML = fInvs.map(inv => {
       const out = invOutstanding(inv);
+      const paidTotal = roundMoney(toNum(inv.paid) + toNum(inv.settled));
       const itemsSummary = (inv.items || []).slice(0, 3).map(x => `${esc(x.name)} (${fmt(x.qty)})`).join('، ') + ((inv.items || []).length > 3 ? '...' : '');
       return `<tr class="hover:bg-slate-50">
         <td class="p-2.5 text-slate-500 whitespace-nowrap">${esc(inv.date || '')}</td>
         <td class="p-2.5 font-bold text-ashour">${esc(inv.id)}</td>
         <td class="p-2.5 text-xs text-slate-600">${itemsSummary}</td>
         <td class="p-2.5 font-bold">${fmtCur(inv.total)}</td>
-        <td class="p-2.5 text-emerald-700">${fmtCur(inv.paid)}</td>
+        <td class="p-2.5 text-emerald-700">${fmtCur(paidTotal)}</td>
         <td class="p-2.5 font-bold ${out > 0 ? 'text-rose-600' : 'text-emerald-600'}">${out > 0 ? fmtCur(out) : 'مسددة'}</td>
         <td class="p-2.5 text-center whitespace-nowrap">
           <button type="button" onclick="reprintInvoice('${esc(inv.id)}')" class="bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg text-xs font-bold"><i class="fa-solid fa-print"></i></button>
@@ -3607,7 +3608,9 @@ function renderClientLedger(clientId) {
       return true;
     }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
     $('ledgerPaymentsBody').innerHTML = fPays.map(p => {
-      const remAfter = p.balanceAfter != null ? fmtCur(p.balanceAfter) : '—';
+      const remAfter = p.balanceAfter != null
+        ? (toNum(p.balanceAfter) < 0 ? 'رصيد دائن ' + fmtCur(Math.abs(toNum(p.balanceAfter))) : fmtCur(p.balanceAfter))
+        : '—';
       return `<tr class="hover:bg-slate-50">
         <td class="p-2.5 text-slate-500 whitespace-nowrap">${esc(p.date || '')}</td>
         <td class="p-2.5 font-bold text-emerald-700">${fmtCur(p.amount)}</td>
@@ -3623,7 +3626,7 @@ function renderClientLedger(clientId) {
   }
   const rows = [];
   if (toNum(c.openingDebt) !== 0) { const od = toNum(c.openingDebt); rows.push({ ts: 0, date: 'افتتاحي', details: 'رصيد افتتاحي', debit: od>0?od:0, credit: od<0?-od:0, canDelete: false }); }
-  invs.forEach(i => rows.push({ ts: i.ts, date: i.date, details: `فاتورة ${i.id} (${i.items.length} صنف) — إجمالي ${fmtCur(i.total)}، مدفوع ${fmtCur(i.paid)}`, debit: toNum(i.remaining), credit: 0, canDelete: false, invoiceId: i.id }));
+  invs.forEach(i => rows.push({ ts: i.ts, date: i.date, details: `فاتورة ${i.id} (${(i.items || []).length} صنف) — إجمالي ${fmtCur(i.total)}، مدفوع ${fmtCur(roundMoney(toNum(i.paid) + toNum(i.settled)))}`, debit: toNum(i.remaining), credit: 0, canDelete: false, invoiceId: i.id }));
   dSales.forEach(s => rows.push({ ts: s.ts, date: s.date, details: `بيع سريع: ${s.name} (${s.qty}) — إجمالي ${fmtCur(s.total)}، مدفوع ${fmtCur(s.paid)}`, debit: toNum(s.remaining), credit: 0, canDelete: false }));
   pays.forEach(p => rows.push({ ts: p.ts, date: p.date, details: `تسديد: ${p.notes||''}`, debit: 0, credit: toNum(p.amount), canDelete: true, payId: p.id }));
   rets.forEach(r => {
@@ -3837,7 +3840,8 @@ async function recordDebtPayment() {
   const raw = toNum($('payDebtAmount').value);
   const amt = state.displayCurrency === 'USD' ? usdToSyp(raw) : roundMoney(raw);
   if (!(amt > 0)) return warn('خطأ', 'أدخل مبلغاً صحيحاً');
-  const curDebt = getClientDebt(clientId);
+  const rawBalanceBefore = roundMoney(getClientRawBalance(clientId));
+  const curDebt = Math.max(0, rawBalanceBefore);
   if (curDebt <= 0) {
     const r = await Swal.fire({ title: 'لا يوجد دين مسجل', text: `تسجيل ${fmtCur(amt)} كدفعة مقدمة لـ ${c.name}؟`, icon: 'info', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
     if (!r.isConfirmed) return;
@@ -3847,9 +3851,9 @@ async function recordDebtPayment() {
   }
   // إغلاق أقدم الفواتير بقدر الدين الفعلي فقط (الفائض يبقى رصيداً دائناً)
   const payMethod = $('payDebtMethod')?.value || 'نقدي';
-  const balAfter = roundMoney(Math.max(0, curDebt - amt));
+  const balAfter = roundMoney(rawBalanceBefore - amt);
   const allocs = allocatePaymentToInvoices(clientId, Math.min(amt, curDebt));
-  const p = { id: 'pay_' + Date.now(), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: curDebt, balanceAfter: balAfter, notes: amt > curDebt && curDebt > 0 ? 'تسديد + رصيد دائن' : (curDebt <= 0 ? 'دفعة مقدمة' : 'تسديد دفعة من الدين'), exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
+  const p = { id: 'pay_' + Date.now(), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: rawBalanceBefore, balanceAfter: balAfter, notes: amt > curDebt && curDebt > 0 ? 'تسديد + رصيد دائن' : (curDebt <= 0 ? 'دفعة مقدمة' : 'تسديد دفعة من الدين'), exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
   state.payments.push(p);
   if (c) { c._isDirty = true; c._localTs = Date.now(); }
   logAudit('تسديد دين', `${c.name} سدد ${fmtCur(amt)}`);
@@ -3864,7 +3868,7 @@ async function recordDebtPayment() {
     partyName: c ? c.name : '',
     partyPhone: c ? (c.phone || '') : '',
     method: p.method || 'نقدي',
-    prevBalance: curDebt,
+    prevBalance: rawBalanceBefore,
     paidAmount: amt,
     remBalance: balAfter,
     notes: p.notes || '',
@@ -4105,11 +4109,12 @@ function printClientStatementPDF() {
   if (!c) return;
   const same = (id) => String(id) === String(clientId);
   const invs = state.invoices.filter(i => !i.isDeleted && same(i.clientId) && i.status === 'active').sort((a,b) => (a.ts||0) - (b.ts||0));
+  const dSales = (state.directSales || []).filter(s => s && !s.isDeleted && same(s.clientId)).sort((a,b) => (a.ts||0) - (b.ts||0));
   const pays = state.payments.filter(p => !p.isDeleted && same(p.clientId)).sort((a,b) => (a.ts||0) - (b.ts||0));
   const rets = state.returns.filter(r => !r.isDeleted && same(r.clientId)).sort((a,b) => (a.ts||0) - (b.ts||0));
   const opening = toNum(c.openingDebt);
-  const salesSum = sumList(invs, i => i.total);
-  const paidSum = sumList(invs, i => i.paid) + sumList(pays, p => p.amount);
+  const salesSum = sumList(invs, i => i.total) + sumList(dSales, s => s.total);
+  const paidSum = sumList(invs, i => i.paid) + sumList(dSales, s => s.paid) + sumList(pays, p => p.amount);
   const retsSum = sumList(rets, r => r.amount != null ? r.amount : r.total);
   const bal = getClientRawBalance(clientId);
   const info = state.storeInfo || {};
@@ -4168,7 +4173,7 @@ function printClientStatementPDF() {
     </div>
 
     <div class="cards">
-      <div class="card"><small>إجمالي الفواتير</small><b>${fmtCur(salesSum)}</b></div>
+      <div class="card"><small>إجمالي المبيعات</small><b>${fmtCur(salesSum)}</b></div>
       <div class="card"><small>إجمالي المدفوعات</small><b style="color:#047857">${fmtCur(paidSum)}</b></div>
       <div class="card"><small>إجمالي المرتجعات</small><b style="color:#b45309">${fmtCur(retsSum)}</b></div>
       <div class="card bal"><small>${bal < 0 ? 'رصيد دائن للزبون' : 'الرصيد الحالي المستحق'}</small><b style="color:${bal > 0 ? '#be123c' : '#047857'}">${fmtCur(Math.abs(bal))}</b></div>
@@ -4176,12 +4181,17 @@ function printClientStatementPDF() {
 
     <h3>الفواتير (${invs.length})</h3>
     <table><thead><tr><th>التاريخ</th><th>رقم الفاتورة</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th></tr></thead><tbody>
-      ${invs.map(i => `<tr><td>${esc(i.date)}</td><td>${esc(i.id)}</td><td>${fmtCur(i.total)}</td><td>${fmtCur(i.paid)}</td><td style="font-weight:700;color:${invOutstanding(i)>0?'#be123c':'#047857'}">${fmtCur(invOutstanding(i))}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد فواتير</td></tr>'}
+      ${invs.map(i => `<tr><td>${esc(i.date)}</td><td>${esc(i.id)}</td><td>${fmtCur(i.total)}</td><td>${fmtCur(roundMoney(toNum(i.paid) + toNum(i.settled)))}</td><td style="font-weight:700;color:${invOutstanding(i)>0?'#be123c':'#047857'}">${fmtCur(invOutstanding(i))}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد فواتير</td></tr>'}
     </tbody></table>
+
+    ${dSales.length ? `<h3>المبيعات المباشرة (${dSales.length})</h3>
+    <table><thead><tr><th>التاريخ</th><th>البيان</th><th>الإجمالي</th><th>المدفوع عند البيع</th><th>المتبقي عند البيع</th></tr></thead><tbody>
+      ${dSales.map(s => `<tr><td>${esc(s.date || '')}</td><td>${esc(s.name || 'بيع مباشر')}</td><td>${fmtCur(s.total)}</td><td>${fmtCur(s.paid)}</td><td>${fmtCur(s.remaining)}</td></tr>`).join('')}
+    </tbody></table>` : ''}
 
     <h3>الدفعات المسجلة (${pays.length})</h3>
     <table><thead><tr><th>التاريخ</th><th>المبلغ</th><th>طريقة الدفع</th><th>الرصيد بعد الدفعة</th><th>ملاحظات</th></tr></thead><tbody>
-      ${pays.map(p => `<tr><td>${esc(p.date)}</td><td style="font-weight:700;color:#047857">${fmtCur(p.amount)}</td><td>${esc(p.method || 'نقدي')}</td><td>${p.balanceAfter != null ? fmtCur(p.balanceAfter) : '—'}</td><td>${esc(p.notes || '')}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد دفعات</td></tr>'}
+      ${pays.map(p => `<tr><td>${esc(p.date)}</td><td style="font-weight:700;color:#047857">${fmtCur(p.amount)}</td><td>${esc(p.method || 'نقدي')}</td><td>${p.balanceAfter != null ? (toNum(p.balanceAfter) < 0 ? 'رصيد دائن ' + fmtCur(Math.abs(toNum(p.balanceAfter))) : fmtCur(p.balanceAfter)) : '—'}</td><td>${esc(p.notes || '')}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">لا توجد دفعات</td></tr>'}
     </tbody></table>
 
     ${rets.length ? `<h3>المرتجعات (${rets.length})</h3>
@@ -5076,7 +5086,17 @@ function showPaymentReceiptModal(data) {
   if ($('prPartyLabel')) $('prPartyLabel').textContent = isCompany ? 'اسم الشركة:' : 'اسم الزبون:';
   if ($('prPartyName')) $('prPartyName').textContent = data.partyName || '-';
   if ($('prMethod')) $('prMethod').textContent = data.method || 'نقدي';
-  if ($('prPrevBalance')) $('prPrevBalance').textContent = fmtSypVal(data.prevBalance || 0);
+  if ($('prPrevBalance')) {
+    const previous = toNum(data.prevBalance);
+    if (!isCompany && previous < 0) {
+      if ($('prPrevBalance').previousElementSibling) $('prPrevBalance').previousElementSibling.textContent = 'رصيد دائن سابق:';
+      $('prPrevBalance').textContent = fmtSypVal(Math.abs(previous));
+      $('prPrevBalance').style.color = '#047857';
+    } else {
+      $('prPrevBalance').textContent = fmtSypVal(previous);
+      $('prPrevBalance').style.color = '';
+    }
+  }
   if ($('prPaidAmount')) $('prPaidAmount').textContent = fmtSypVal(data.paidAmount || 0);
   if ($('prRemBalance')) {
     const rb = toNum(data.remBalance);
@@ -5117,7 +5137,7 @@ function reprintClientPaymentReceipt(payId) {
   const p = (state.payments || []).find(x => String(x.id) === String(payId) && !x.isDeleted);
   if (!p) return warn('تنبيه', 'لم يتم العثور على الدفعة');
   const c = (state.clients || []).find(x => String(x.id) === String(p.clientId));
-  const rem = p.balanceAfter != null ? toNum(p.balanceAfter) : getClientDebt(p.clientId);
+  const rem = p.balanceAfter != null ? toNum(p.balanceAfter) : getClientRawBalance(p.clientId);
   const prev = p.balanceBefore != null ? toNum(p.balanceBefore) : roundMoney(rem + toNum(p.amount));
   showPaymentReceiptModal({
     kind: 'client',
