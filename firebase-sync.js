@@ -1947,7 +1947,7 @@ const FireSync = {
     delete finalDoc.wipeLock;
     delete finalDoc.wipeMode;
     await this._settingsRef(uid).set(finalDoc);
-    await window.firebaseFunctions.httpsCallable('endMaintenance')({});
+    await window.firebaseFunctions.httpsCallable('endMaintenance')({ resetArchivePin: true });
     this._wiping = false;
     return { ok: true, epoch };
   }
