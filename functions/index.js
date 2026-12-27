@@ -14,7 +14,7 @@ const PIN_KEY_BYTES = 64;
 const ARCHIVABLE = new Set([
   'invoices', 'payments', 'returns', 'purchases', 'companyPayments',
   'personDebts', 'dailyCloses', 'orders', 'directSales',
-  'noInvoiceItems', 'refunds', 'heldInvoices', 'products'
+  'noInvoiceItems', 'refunds', 'heldInvoices', 'products', 'companies'
 ]);
 
 function requireUid(request) {
@@ -113,7 +113,8 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
   const data = request.data || {};
   const collection = String(data.collection || '');
   const docId = String(data.docId || '');
-  const action = ['archive', 'cancel', 'replace'].includes(data.action) ? data.action : 'archive';
+  const action = ['archive', 'cancel', 'replace', 'archive-company-product'].includes(data.action) ? data.action : 'archive';
+  const productId = action === 'archive-company-product' ? String(data.productId || '') : '';
   const pin = cleanPin(data.pin);
 
   if (!ARCHIVABLE.has(collection) || !docId || docId.length > 180 || docId.includes('/')) {
@@ -125,6 +126,9 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
   const replacementId = action === 'replace' ? String(data.replacementId || '') : '';
   if (action === 'replace' && (!replacementId || replacementId.length > 180 || replacementId.includes('/'))) {
     throw new HttpsError('invalid-argument', 'معرّف الفاتورة البديلة غير صالح.');
+  }
+  if (action === 'archive-company-product' && (collection !== 'companies' || !productId || productId.length > 180 || productId.includes('/'))) {
+    throw new HttpsError('invalid-argument', 'معرّف منتج الشركة غير صالح.');
   }
 
   const securityRef = pinRef(uid);
@@ -152,6 +156,15 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
     if (action === 'replace' && target.status !== 'active') return { error: 'not-active' };
     if (collection === 'dailyCloses' && target.type !== 'expense') {
       return { error: 'not-archivable' };
+    }
+    if (action === 'archive-company-product') {
+      const products = Array.isArray(target.products) ? target.products : [];
+      if (!products.some(p => p && String(p.id) === productId)) return { error: 'product-not-found' };
+      const archivedProductIds = Array.isArray(target.archivedProductIds) ? target.archivedProductIds.map(String) : [];
+      if (!archivedProductIds.includes(productId)) archivedProductIds.push(productId);
+      tx.set(securityRef, { attempts: 0, lockedUntil: 0, lastVerifiedAt: now, updatedAt: now }, { merge: true });
+      tx.update(targetRef, { archivedProductIds, updatedAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+      return { ok: true, collection, docId, action, productId, archivedAt: now, relatedReason: null, relatedIds: { returns: [], payments: [] } };
     }
 
     let relatedReturns = [];
@@ -198,6 +211,7 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
   }
   if (result.error === 'already-archived') throw new HttpsError('failed-precondition', 'تم تعديل أو أرشفة الفاتورة من جهاز آخر؛ أعد تحميلها قبل المتابعة.');
   if (result.error === 'not-active') throw new HttpsError('failed-precondition', 'الفاتورة لم تعد نشطة؛ أعد تحميلها قبل تعديلها.');
+  if (result.error === 'product-not-found') throw new HttpsError('not-found', 'منتج الشركة لم يعد موجوداً.');
   if (result.error === 'not-found') throw new HttpsError('not-found', 'السجل المطلوب غير موجود.');
   if (result.error === 'not-archivable') throw new HttpsError('failed-precondition', 'لا يمكن أرشفة هذا السجل.');
   if (result.error === 'too-many-related') throw new HttpsError('resource-exhausted', 'عدد السجلات المرتبطة كبير؛ لم يتم تنفيذ الأرشفة.');
@@ -272,4 +286,45 @@ exports.authorizeCloudWipe = onCall({ region: REGION, timeoutSeconds: 30 }, asyn
   if (result.error === 'locked') throw new HttpsError('resource-exhausted', 'تم إيقاف محاولات PIN مؤقتاً. حاول لاحقاً.');
   if (result.error === 'invalid-pin') throw new HttpsError('permission-denied', 'رمز PIN غير صحيح.');
   return { ok: true, epoch };
+});
+
+function normalizeArabicServer(value) {
+  return String(value || '').toLowerCase()
+    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[أآإٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+    .replace(/[ؤئ]/g, 'ء').replace(/گ/g, 'ك').replace(/پ/g, 'ب')
+    .replace(/[\u064b-\u065f\u0670]/g, '').replace(/\s+/g, ' ').trim();
+}
+function stableCompanyProductIdServer(companyId, index, name) {
+  const hash = value => {
+    let h = 2166136261;
+    for (const ch of String(value || '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(36);
+  };
+  return 'cp_' + hash(companyId) + '_' + Math.max(0, Number(index) || 0) + '_' + hash(normalizeArabicServer(String(name || '').trim()));
+}
+
+exports.migrateCompanyProductArchiveMarkers = onCall({ region: REGION, timeoutSeconds: 60 }, async (request) => {
+  const uid = requireUid(request);
+  const snap = await db.collection(`users/${uid}/companies`).get();
+  let changed = 0;
+  let batch = db.batch();
+  let writes = 0;
+  for (const doc of snap.docs) {
+    const data = doc.data() || {};
+    const products = Array.isArray(data.products) ? data.products : [];
+    const ids = new Set(Array.isArray(data.archivedProductIds) ? data.archivedProductIds.map(String) : []);
+    products.forEach((product, index) => {
+      if (product && product.isDeleted === true) ids.add(String(product.id || stableCompanyProductIdServer(doc.id, index, product.name)));
+    });
+    const next = Array.from(ids);
+    const current = Array.isArray(data.archivedProductIds) ? data.archivedProductIds.map(String) : [];
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      batch.update(doc.ref, { archivedProductIds: next, updatedAt: Date.now() });
+      changed++; writes++;
+      if (writes >= 400) { await batch.commit(); batch = db.batch(); writes = 0; }
+    }
+  }
+  if (writes) await batch.commit();
+  return { ok: true, companiesUpdated: changed };
 });
