@@ -100,6 +100,33 @@ async function verifyLegacySetupPin(uid, pin, legacyHash, legacySalt) {
   if (!outcome.valid) fail('permission-denied', 'رمز PIN الحالي غير صحيح.');
 }
 
+exports.beginMaintenance = functions.region(REGION).https.onCall(async (data, context) => {
+  const uid = requireAuth(context);
+  await checkStoredPin(uid, String((data && data.pin) || ''));
+  const mode = ['replace', 'clear'].includes(String(data && data.mode)) ? String(data.mode) : 'replace';
+  const now = Date.now();
+  const { security } = refsFor(uid);
+  await security.set({
+    maintenanceLock: true,
+    maintenanceMode: mode,
+    maintenanceStartedAt: now,
+    maintenanceExpiresAt: admin.firestore.Timestamp.fromMillis(now + 30 * 60 * 1000)
+  }, { merge: true });
+  return { ok: true, expiresAt: now + 30 * 60 * 1000 };
+});
+
+exports.endMaintenance = functions.region(REGION).https.onCall(async (data, context) => {
+  const uid = requireAuth(context);
+  const { security } = refsFor(uid);
+  await security.set({
+    maintenanceLock: false,
+    maintenanceMode: null,
+    maintenanceEndedAt: Date.now(),
+    maintenanceExpiresAt: admin.firestore.Timestamp.fromMillis(0)
+  }, { merge: true });
+  return { ok: true };
+});
+
 exports.setArchivePin = functions.region(REGION).https.onCall(async (data, context) => {
   const uid = requireAuth(context);
   const newPin = data && data.newPin;
