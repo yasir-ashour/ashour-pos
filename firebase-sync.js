@@ -701,7 +701,7 @@ const FireSync = {
     if (this._unsubscribePrint) { try { this._unsubscribePrint(); } catch (e) {} this._unsubscribePrint = null; }
   },
 
-  _stopPrintHostHeartbeat() {
+  _stopPrintHostHeartbeat(markOffline = true) {
     clearInterval(this._printHostHeartbeatTimer);
     this._printHostHeartbeatTimer = null;
     if (this._printHostPageHideHandler) {
@@ -714,7 +714,7 @@ const FireSync = {
     }
     const ref = this._printHostRef;
     this._printHostRef = null;
-    if (ref) ref.set({ status: 'host_offline', lastSeen: Date.now(), visibility: 'hidden' }, { merge: true }).catch(() => {});
+    if (markOffline && ref) ref.set({ status: 'host_offline', lastSeen: Date.now(), visibility: 'hidden' }, { merge: true }).catch(() => {});
   },
 
   _listenLooseLog() { return; },
@@ -986,7 +986,7 @@ const FireSync = {
       this._unsubscribePrint();
       this._unsubscribePrint = null;
     }
-    this._stopPrintHostHeartbeat();
+    this._stopPrintHostHeartbeat(false);
 
     const db = window.firebaseDB;
     const userRef = db.collection('users').doc(uid);
