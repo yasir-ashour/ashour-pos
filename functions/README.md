@@ -4,7 +4,7 @@ This repository is hosted as a static site on GitHub Pages. The archive authoriz
 
 ## What this adds
 
-- Callable Cloud Functions: `setArchivePin`, `archiveRecord` and `saveCompanyProducts`.
+- Callable Cloud Functions: `setArchivePin`, `archiveRecord`, `replaceInvoice` and `saveCompanyProducts`.
 - Server-side PIN hashing with scrypt, attempt throttling and a temporary lock after repeated failures.
 - Firestore rules that reject client-side archive flags and invoice cancellation for protected collections, and block direct client writes to embedded company product arrays.
 - Offline archive requests and company-product edits are stored locally without storing the PIN. Archive requests remain pending until the device reconnects, the user enters the PIN, and the callable function confirms the operation. Company-product updates are merged on the server by stable product ID and update timestamp.
