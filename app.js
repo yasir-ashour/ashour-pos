@@ -1355,9 +1355,11 @@ function verifyCartItem() {
 }
 window.verifyCartItem = verifyCartItem;
 
-function setPaidExact() { const input = $('posPaidAmount'); input.value = ''; input.placeholder = 'المبلغ المدفوع'; updatePaymentSummaryPreview(); }
-function setCreditMode() { const input = $('posPaidAmount'); input.value = 0; input.placeholder = 'المبلغ المدفوع'; updatePaymentSummaryPreview(); }
+let selectedPosPaymentMode = 'cash';
+function setPaidExact() { selectedPosPaymentMode = 'cash'; const input = $('posPaidAmount'); input.value = ''; input.placeholder = 'المبلغ المدفوع'; updatePaymentSummaryPreview(); }
+function setCreditMode() { selectedPosPaymentMode = 'credit'; const input = $('posPaidAmount'); input.value = 0; input.placeholder = 'المبلغ المدفوع'; updatePaymentSummaryPreview(); }
 function setPartialMode() {
+  selectedPosPaymentMode = 'partial';
   const input = $('posPaidAmount');
   if (!input) return;
   input.value = '0';
@@ -1598,7 +1600,10 @@ function updatePaymentSummaryPreview() {
   const remaining = Math.max(0, roundMoney(total - paidRecorded));
   const summaryValues = { posSummaryTotal: total, posSummaryDiscount: discount, posSummaryPaid: paid, posSummaryRemaining: remaining };
   Object.entries(summaryValues).forEach(([id, value]) => { const el = $(id); if (el) el.textContent = fmtCur(value); });
-  const mode = total > 0 && paid >= total ? 'cash' : (paid <= 0 ? 'credit' : 'partial');
+  if (paid >= total && total > 0) selectedPosPaymentMode = 'cash';
+  else if (paid > 0) selectedPosPaymentMode = 'partial';
+  else if (selectedPosPaymentMode !== 'partial') selectedPosPaymentMode = 'credit';
+  const mode = selectedPosPaymentMode;
   const modeButtons = {
     cash: ['posPayCashBtn', 'bg-emerald-700 text-white ring-2 ring-emerald-300', 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'],
     partial: ['posPayPartialBtn', 'bg-amber-700 text-white ring-2 ring-amber-300', 'bg-amber-50 text-amber-800 hover:bg-amber-100'],
