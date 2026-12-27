@@ -3276,7 +3276,7 @@ function renderClientsGrid(expand = false) {
         </div>
         <div class="grid grid-cols-2 gap-2 text-xs font-bold mb-3 border-t pt-2">
           <div><span class="text-slate-500 block text-[10px]">الدين</span><span class="${debtClass}">${fmtCur(balance)}</span></div>
-          <div><span class="text-slate-500 block text-[10px]">فواتير مفتوحة</span><span class="text-amber-600">${openInvs}</span></div>
+          <div><span class="text-slate-500 block text-[10px]">مستحقات مفتوحة</span><span class="text-amber-600">${openInvs}</span></div>
           <div><span class="text-slate-500 block text-[10px]">آخر فاتورة</span><span>${esc(lastInv)}</span></div>
           <div><span class="text-slate-500 block text-[10px]">آخر دفعة</span><span>${esc(lastPay)}</span></div>
         </div>
@@ -4240,7 +4240,7 @@ function printClientStatementPDF() {
     </tbody></table>
 
     ${dSales.length ? `<h3>المبيعات المباشرة (${dSales.length})</h3>
-    <table><thead><tr><th>التاريخ</th><th>البيان</th><th>الإجمالي</th><th>المدفوع عند البيع</th><th>المتبقي عند البيع</th></tr></thead><tbody>
+    <table><thead><tr><th>التاريخ</th><th>البيان</th><th>الإجمالي</th><th>إجمالي المدفوع</th><th>المتبقي</th></tr></thead><tbody>
       ${dSales.map(s => `<tr><td>${esc(s.date || '')}</td><td>${esc(s.name || 'بيع مباشر')}</td><td>${fmtCur(s.total)}</td><td>${fmtCur(roundMoney(toNum(s.paid) + toNum(s.settled)))}</td><td>${fmtCur(directSaleOutstanding(s))}</td></tr>`).join('')}
     </tbody></table>` : ''}
 
