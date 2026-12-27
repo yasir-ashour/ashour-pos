@@ -1557,10 +1557,7 @@ async function dispatchPrintJob(inv) {
   logPrintJob(job, 'out', 'queued');
   let ok = false;
   try {
-    if (window.LocalSync && window.LocalSync.isEnabled() && window.LocalSync.connected) {
-      ok = !!window.LocalSync.sendPrintJob(job);
-    }
-    if (!ok && navigator.onLine && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
+    if (navigator.onLine && window.FireSync && typeof window.FireSync.sendPrintJobToCloud === 'function') {
       ok = !!(await window.FireSync.sendPrintJobToCloud(job));
     }
   } catch (_) { ok = false; }
@@ -6086,7 +6083,7 @@ window.renderAll = renderAll;
 function toggleMobileCart(force) {
   const cart = document.querySelector('.pos-v2-cart');
   if (!cart) return;
-  if (!isMobilePrintDevice()) return;
+  if (!window.matchMedia('(max-width: 1024px)').matches) return;
   const wasOpen = cart.classList.contains('mobile-cart-open');
   const open = force === true ? true : force === false ? false : !wasOpen;
   const layout = cart.closest('.pos-v2-layout');
