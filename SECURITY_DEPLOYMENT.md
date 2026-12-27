@@ -11,6 +11,18 @@
 - خطة Firebase Blaze مفعّلة؛ نشر Cloud Functions يتطلب ربط حساب فوترة.
 - تفعيل Cloud Functions وCloud Build وArtifact Registry عند طلب Firebase ذلك.
 
+## فحص محلي قبل النشر
+
+من جذر المستودع نفّذ:
+
+```bash
+npm install --prefix functions
+npm run lint --prefix functions
+npm run test:rules --prefix functions
+```
+
+الاختبار الأخير يشغّل Firestore Emulator ويتأكد من رفض أرشفة الفواتير والدفعات مباشرة من العميل، ومنع تفعيل قفل التصفير من الواجهة، مع الحفاظ على تحديثات طابور الطباعة العادية.
+
 ## ترتيب النشر الآمن
 
 1. افتح مجلد المشروع بعد سحب هذا الفرع.
