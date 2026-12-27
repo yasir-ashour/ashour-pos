@@ -6578,11 +6578,11 @@ function computeDebtAging() {
       receivables.push({ amount: directSaleOutstanding(sale), ts: Number.isFinite(ts) && ts > 0 ? ts : null });
     });
 
-    // الأقدم المؤرخ أولاً؛ السجلات بلا تاريخ تُعرض في خانة غير مصنّف بدلاً من افتراض عمرها.
+    // السجلات بلا تاريخ تُخصّص أولاً إلى خانة غير مصنّف، ثم تُرتّب السجلات المؤرخة من الأقدم.
     receivables.sort((a, b) => {
       if (a.ts == null && b.ts == null) return 0;
-      if (a.ts == null) return 1;
-      if (b.ts == null) return -1;
+      if (a.ts == null) return -1;
+      if (b.ts == null) return 1;
       return a.ts - b.ts;
     });
 
