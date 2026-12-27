@@ -6377,7 +6377,8 @@ function computeWeeklyReconciliation() {
       }
       record.allocations.forEach(a => {
         if (!a) return;
-        if (a.invoiceId != null) addAllocation(targetMap, 'invoice:' + String(a.invoiceId), a.amount);
+        if (a.openingDebt === true) addAllocation(targetMap, 'openingDebt:' + String(a.clientId), a.amount);
+        else if (a.invoiceId != null) addAllocation(targetMap, 'invoice:' + String(a.invoiceId), a.amount);
         else if (a.directSaleId != null) addAllocation(targetMap, 'directSale:' + String(a.directSaleId), a.amount);
       });
     });
@@ -6402,6 +6403,17 @@ function computeWeeklyReconciliation() {
   };
   activeInvoices.forEach(inv => checkAllocation('invoice:' + String(inv.id), inv));
   activeDirectSales.forEach(sale => checkAllocation('directSale:' + String(sale.id), sale));
+  clients.forEach(client => {
+    const key = 'openingDebt:' + String(client.id);
+    const paid = allocatedPayments.get(key) || 0;
+    const returned = allocatedReturns.get(key) || 0;
+    const total = roundMoney(paid + returned);
+    if (
+      Math.abs(roundMoney(toNum(client.openingDebtSettled) - total)) >= 0.01 ||
+      Math.abs(roundMoney(toNum(client.openingDebtPaymentSettled) - paid)) >= 0.01 ||
+      Math.abs(roundMoney(toNum(client.openingDebtReturnSettled) - returned)) >= 0.01
+    ) allocationMismatchCount++;
+  });
 
   const balanced = Math.abs(diff) < 0.01 && missingAllocationRecords === 0 && allocationMismatchCount === 0;
   return {
