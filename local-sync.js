@@ -90,7 +90,7 @@
       return (clean.updatedAt || 0) + '|' + (clean.deletedAt || 0) + '|' + JSON.stringify(clean).length + '|' + (clean.total ?? clean.amount ?? clean.price ?? '');
     },
 
-    _mergeCollection(localArr, remoteArr) {
+    _mergeCollection(localArr, remoteArr, collectionName) {
       const map = new Map();
       (Array.isArray(localArr) ? localArr : []).forEach((it) => {
         if (it && it.id != null) map.set(String(it.id), it);
@@ -107,8 +107,23 @@
         }
         const lt = this._touched(loc);
         const rt = this._touched(rem);
-        if (rt > lt) {
-          map.set(key, rem);
+        const special = typeof window.mergeSyncedRecord === 'function'
+          ? window.mergeSyncedRecord(loc, rem, collectionName, rt >= lt)
+          : null;
+        const chosen = rt > lt ? rem : loc;
+        const merged = { ...chosen, ...(special ? special.fields : {}) };
+        if (loc.isDeleted || rem.isDeleted) {
+          merged.isDeleted = true;
+          merged.deletedAt = Math.max(Number(loc.deletedAt) || 0, Number(rem.deletedAt) || 0);
+        }
+        if (special && special.changed) {
+          const mergeTs = Math.max(lt, rt) + 1;
+          merged.updatedAt = mergeTs;
+          merged._localTs = mergeTs;
+          delete merged._mirroredAt;
+        }
+        if (rt > lt || (special && special.changed) || (loc.isDeleted !== merged.isDeleted)) {
+          map.set(key, merged);
           changed = true;
         }
       });
@@ -251,7 +266,7 @@
               this._sentFp.set(col + ':' + String(rem.id), this._fp(rem));
             }
           });
-          const res = this._mergeCollection(state[col], msg.data[col]);
+          const res = this._mergeCollection(state[col], msg.data[col], col);
           if (res.changed) {
             state[col] = res.list;
             anyChanged = true;
