@@ -6502,6 +6502,15 @@ async function changePinCode() {
   if (!/^\d{4}$/.test(newPin)) return warn('رمز غير صالح', 'يجب أن يتكون رمز PIN من 4 أرقام');
   const oldH = await hashPin(oldPin, state.pinSalt);
   if (oldH !== state.pinHash) return warn('خطأ', 'الرمز الحالي غير صحيح', 'error');
+  if (!navigator.onLine || !window.firebaseFunctions || !window.FireSync || !window.FireSync.currentUser) {
+    return warn('يلزم الاتصال بالإنترنت', 'يجب الاتصال بخادم المتجر لتحديث رمز الأرشفة بشكل آمن. لم يتم تغيير الرمز.', 'warning');
+  }
+  try {
+    const setPin = window.firebaseFunctions.httpsCallable('setArchivePin');
+    await setPin({ currentPin: oldPin, newPin });
+  } catch (error) {
+    return warn('تعذر تحديث رمز الأرشفة', error && error.message ? error.message : 'رفض الخادم تغيير الرمز. لم يتم تعديل الرمز المحلي.', 'error');
+  }
   const prev = {
     pinSalt: state.pinSalt,
     pinHash: state.pinHash,
