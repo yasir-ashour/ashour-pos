@@ -15,7 +15,7 @@ service cloud.firestore {
 
     function updateDoesNotArchive() {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-        'isDeleted', 'deletedAt', 'deletedReason'
+        'isDeleted', 'deletedAt', 'deletedReason', 'cancelledAt'
       ]);
     }
 
