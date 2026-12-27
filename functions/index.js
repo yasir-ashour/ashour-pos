@@ -13,7 +13,7 @@ const PIN_KEY_BYTES = 64;
 const ARCHIVABLE = new Set([
   'invoices', 'payments', 'returns', 'purchases', 'companyPayments',
   'personDebts', 'dailyCloses', 'orders', 'directSales',
-  'noInvoiceItems', 'refunds', 'heldInvoices'
+  'noInvoiceItems', 'refunds', 'heldInvoices', 'products'
 ]);
 
 function requireUid(request) {
@@ -106,13 +106,13 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
   const data = request.data || {};
   const collection = String(data.collection || '');
   const docId = String(data.docId || '');
-  const action = data.action === 'cancel' ? 'cancel' : 'archive';
+  const action = ['archive', 'cancel', 'replace'].includes(data.action) ? data.action : 'archive';
   const pin = cleanPin(data.pin);
 
   if (!ARCHIVABLE.has(collection) || !docId || docId.length > 180 || docId.includes('/')) {
     throw new HttpsError('invalid-argument', 'طلب الأرشفة غير صالح.');
   }
-  if (action === 'cancel' && collection !== 'invoices') {
+  if ((action === 'cancel' || action === 'replace') && collection !== 'invoices') {
     throw new HttpsError('invalid-argument', 'عملية الإلغاء متاحة للفواتير فقط.');
   }
 
@@ -141,7 +141,7 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
 
     let relatedReturns = [];
     let relatedPayments = [];
-    if (collection === 'invoices' && action === 'archive') {
+    if (collection === 'invoices' && action !== 'cancel') {
       const returnsQuery = db.collection(`users/${uid}/returns`).where('invoiceId', '==', docId).limit(200);
       const paymentsQuery = db.collection(`users/${uid}/payments`).where('invoiceId', '==', docId).limit(200);
       const [returnsSnap, paymentsSnap] = await Promise.all([tx.get(returnsQuery), tx.get(paymentsQuery)]);
@@ -152,11 +152,15 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
 
     tx.set(securityRef, { attempts: 0, lockedUntil: 0, lastVerifiedAt: now, updatedAt: now }, { merge: true });
     if (action === 'cancel') {
-      if (target.status !== 'cancelled') {
-        tx.update(targetRef, { status: 'cancelled', cancelledAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
-      }
+      if (target.status !== 'cancelled') tx.update(targetRef, { status: 'cancelled', cancelledAt: now, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
     } else if (target.isDeleted !== true) {
-      tx.update(targetRef, { isDeleted: true, deletedAt: now, deletedReason: 'pin_authorized_archive', _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
+      const update = { isDeleted: true, deletedAt: now, deletedReason: action === 'replace' ? 'invoice_edited' : 'pin_authorized_archive', _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() };
+      if (action === 'replace') {
+        const replacementId = String(data.replacementId || '');
+        if (!replacementId || replacementId.length > 180 || replacementId.includes('/')) return { error: 'invalid-replacement' };
+        update.replacedBy = replacementId;
+      }
+      tx.update(targetRef, update);
     }
 
     const relatedIds = { returns: [], payments: [] };
@@ -184,6 +188,7 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
   if (result.error === 'invalid-pin') {
     throw new HttpsError('permission-denied', 'رمز PIN غير صحيح.', result);
   }
+  if (result.error === 'invalid-replacement') throw new HttpsError('invalid-argument', 'معرّف الفاتورة البديلة غير صالح.');
   if (result.error === 'not-found') throw new HttpsError('not-found', 'السجل المطلوب غير موجود.');
   if (result.error === 'not-archivable') throw new HttpsError('failed-precondition', 'لا يمكن أرشفة هذا السجل.');
   if (result.error === 'too-many-related') throw new HttpsError('resource-exhausted', 'عدد السجلات المرتبطة كبير؛ لم يتم تنفيذ الأرشفة.');
