@@ -1,9 +1,4 @@
 
-exports.getArchivePinStatus = onCall({ region: REGION }, async (request) => {
-  const uid = requireUid(request);
-  const snap = await pinRef(uid).get();
-  return { configured: snap.exists && !!(snap.data() && snap.data().algorithm === 'scrypt') };
-});
 'use strict';
 
 const crypto = require('node:crypto');
@@ -70,6 +65,12 @@ function pinRef(uid) {
 function archiveRef(uid, collection, docId) {
   return db.doc(`users/${uid}/${collection}/${docId}`);
 }
+
+exports.getArchivePinStatus = onCall({ region: REGION }, async (request) => {
+  const uid = requireUid(request);
+  const snap = await pinRef(uid).get();
+  return { configured: snap.exists && !!(snap.data() && snap.data().algorithm === 'scrypt') };
+});
 
 exports.setArchivePin = onCall({ region: REGION, timeoutSeconds: 30 }, async (request) => {
   const uid = requireUid(request);
@@ -179,7 +180,6 @@ exports.archiveRecord = onCall({ region: REGION, timeoutSeconds: 60 }, async (re
       relatedIds.payments.push(doc.id);
       if (doc.data().isDeleted !== true) tx.update(doc.ref, { isDeleted: true, deletedAt: now, deletedReason: relatedReason, _localTs: now, _serverTs: admin.firestore.FieldValue.serverTimestamp() });
     }
-    const relatedReason = action === 'replace' ? 'invoice_edited' : (action === 'cancel' ? 'invoice_cancelled' : 'invoice_archived');
     return { ok: true, collection, docId, action, archivedAt: now, relatedReason, relatedIds };
   });
 
