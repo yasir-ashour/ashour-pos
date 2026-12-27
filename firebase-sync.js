@@ -528,7 +528,13 @@ const FireSync = {
           this._setLastSyncTs(uid, key, maxTs);
         }
         if (isFirst) this._noteFirstCol(key);
-        if (changed && !isFirst) this._scheduleRemoteRefresh(true);
+        if (changed && !isFirst) {
+          if (['clients', 'invoices', 'payments', 'returns', 'directSales', 'tombstones'].includes(key) &&
+              typeof window.recalculateAllClientAllocationsLocal === 'function') {
+            try { window.recalculateAllClientAllocationsLocal(); } catch (e) { console.error('recalculate remote receivables', e); }
+          }
+          this._scheduleRemoteRefresh(true);
+        }
       }, (err) => {
         console.error('listen ' + key, err);
         if (this._stopForQuota(err)) return;
@@ -655,6 +661,9 @@ const FireSync = {
 
     localStorage.setItem(cursorKey, String(lowerTs));
     this._applyTombstones();
+    if (typeof window.recalculateAllClientAllocationsLocal === 'function') {
+      try { window.recalculateAllClientAllocationsLocal(); } catch (e) { console.error('recalculate older archive', e); }
+    }
     if (window.AshourDB && typeof AshourDB.save === 'function') await AshourDB.save(state);
     if (typeof safeRenderAll === 'function') safeRenderAll();
     else if (typeof renderAll === 'function') renderAll();
@@ -702,6 +711,9 @@ const FireSync = {
     }
     this._applyTombstones();
     this._ensureCashClient();
+    if (typeof window.recalculateAllClientAllocationsLocal === 'function') {
+      try { window.recalculateAllClientAllocationsLocal(); } catch (e) { console.error('recalculate initial receivables', e); }
+    }
     if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state).catch(() => {});
     if (typeof ensureCookieProducts === 'function') { try { ensureCookieProducts(); } catch (_) {} }
     if (typeof refreshCategoryWidgets === 'function') refreshCategoryWidgets();
