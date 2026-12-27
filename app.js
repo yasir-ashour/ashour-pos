@@ -4272,6 +4272,7 @@ async function saveCompanyProductEdit() {
   const c = state.companies.find(x => String(x.id) === String(state.activeCompanyId)); if (!c) return;
   const idxVal = $('cpEditIdx').value, editIndex = idxVal === '' ? -1 : parseInt(idxVal, 10), name = $('cpNameInput').value.trim();
   const previousProducts = JSON.parse(JSON.stringify(Array.isArray(c.products) ? c.products : []));
+  const previousCompanyMeta = { updatedAt: c.updatedAt, _localTs: c._localTs, _isDirty: c._isDirty };
   if (!name) return warn('خطأ', 'أدخل اسم المنتج');
   const cur = $('cpInputCurrency')?.value === 'USD' ? 'USD' : 'SYP';
   const rawBox = Math.max(0, toNum($('cpBoxPriceInput').value));
@@ -4306,7 +4307,11 @@ async function saveCompanyProductEdit() {
   else c.products.push(item);
   touchItem(c);
   const saved = await saveToStorage();
-  if (!saved) { c.products = previousProducts; return warn('تعذر الحفظ', 'لم يتم حفظ تعديل منتج الشركة. حاول مرة أخرى.', 'error'); }
+  if (!saved) {
+    c.products = previousProducts;
+    ['updatedAt','_localTs','_isDirty'].forEach(k => { if (previousCompanyMeta[k] === undefined) delete c[k]; else c[k] = previousCompanyMeta[k]; });
+    return warn('تعذر الحفظ', 'لم يتم حفظ تعديل منتج الشركة. حاول مرة أخرى.', 'error');
+  }
   closeModal('companyProductModal');
   renderCompanyProducts(c);
   renderCompaniesGrid();
@@ -4331,10 +4336,15 @@ async function deleteCompanyProduct(idx) {
   if (!r.isConfirmed) return;
   const product = c.products[idx];
   const previousProducts = JSON.parse(JSON.stringify(c.products));
+  const previousCompanyMeta = { updatedAt: c.updatedAt, _localTs: c._localTs, _isDirty: c._isDirty };
   product.isDeleted = true; product.deletedAt = Date.now(); product.updatedAt = Date.now(); product._localTs = product.updatedAt;
   touchItem(c);
   const saved = await saveToStorage();
-  if (!saved) { c.products = previousProducts; return warn('تعذر الحفظ', 'لم يتم حذف منتج الشركة. حاول مرة أخرى.', 'error'); }
+  if (!saved) {
+    c.products = previousProducts;
+    ['updatedAt','_localTs','_isDirty'].forEach(k => { if (previousCompanyMeta[k] === undefined) delete c[k]; else c[k] = previousCompanyMeta[k]; });
+    return warn('تعذر الحفظ', 'لم يتم حذف منتج الشركة. حاول مرة أخرى.', 'error');
+  }
   renderCompanyProducts(c);
   renderCompaniesGrid();
   toast('تم حذف المنتج');
