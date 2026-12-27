@@ -1889,14 +1889,6 @@ async function _checkoutPOSInner(shouldPrint = true) {
         s.inv.settled = s.settled;
         s.inv.debtClosed = s.debtClosed;
       });
-      if (serverOriginalRestored) {
-        retChanges.forEach(ch => {
-          Object.keys(ch.prev).forEach(k => {
-            if (ch.prev[k] === undefined) delete ch.ret[k];
-            else ch.ret[k] = ch.prev[k];
-          });
-        });
-      }
       let serverOriginalRestored = false;
       if (archivedOld && navigator.onLine && window.firebase && firebase.functions && firebase.auth().currentUser) {
         try {
@@ -1908,7 +1900,15 @@ async function _checkoutPOSInner(shouldPrint = true) {
           warn('تنبيه مهم', 'تعذر استعادة الفاتورة الأصلية تلقائياً بعد فشل الحفظ. بقيت مؤرشفة على الخادم، راجع الأرشيف قبل إعادة المحاولة.', 'warning');
         }
       }
-      if (serverOriginalRestored) restoreArchivedExcessPayments(excessPaymentChanges);
+      if (serverOriginalRestored) {
+        const restoreLinked = (arr) => (arr || []).forEach(item => {
+          if (!item || String(item.invoiceId) !== String(oldInv.id) || item.deletedReason !== 'invoice_edited') return;
+          delete item.isDeleted; delete item.deletedAt; delete item.deletedReason;
+          item._localTs = Date.now(); item._isDirty = true;
+        });
+        restoreLinked(state.returns);
+        restoreLinked(state.payments);
+      }
       if (excessPayment) {
         if (typeof shiftAllocations === 'function') shiftAllocations(excessPayment.allocations, -1);
         state.payments.pop();
