@@ -2196,14 +2196,18 @@ async function ensureArchiveCloudReady() {
     throw new Error('تعذر التحقق من حالة المزامنة؛ أوقفنا العملية لحماية الحسابات.');
   }
   const synced = await sync.saveToCloud(state);
-  if (synced !== true || sync._pendingUploadCount() !== 0 || sync._pendingSave || sync._isRemoteUpdate) {
+  if (synced !== true || sync._pendingUploadCount() !== 0 || sync._pendingSave || sync._isRemoteUpdate ||
+      sync._hasPendingUpload || sync._isSyncing || sync._activeSave) {
     throw new Error('توجد بيانات لم تكتمل مزامنتها. استخدم زر «إعادة المزامنة الآن» ثم أعد المحاولة.');
   }
-  if (!window.AshourDB || typeof AshourDB.getSyncQueue !== 'function') {
+  if (!window.AshourDB || typeof AshourDB.getSyncQueueStatus !== 'function') {
     throw new Error('تعذر التحقق من طابور المزامنة المحلي؛ أوقفنا العملية لحماية البيانات.');
   }
-  const queue = await AshourDB.getSyncQueue();
-  if (Array.isArray(queue) && queue.length) {
+  const queueStatus = await AshourDB.getSyncQueueStatus();
+  if (!queueStatus || queueStatus.ok !== true || !Array.isArray(queueStatus.queue)) {
+    throw new Error('تعذرت قراءة طابور المزامنة المحلي؛ أوقفنا الأرشفة دون تغيير البيانات.');
+  }
+  if (queueStatus.queue.length) {
     throw new Error('توجد عمليات محلية بانتظار الرفع. أكمل المزامنة أولاً ثم أعد المحاولة.');
   }
   return { uid: user.uid, db: window.firebaseDB, sync };
