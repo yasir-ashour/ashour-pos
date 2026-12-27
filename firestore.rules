@@ -31,7 +31,10 @@ service cloud.firestore {
     function ownerHasWipeLock(uid) {
       return isOwner(uid)
         && exists(/databases/$(database)/documents/users/$(uid)/store/settings)
-        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true;
+        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true
+        && exists(/databases/$(database)/documents/users/$(uid)/security/archivePin)
+        && get(/databases/$(database)/documents/users/$(uid)/security/archivePin).data.maintenanceLock == true
+        && get(/databases/$(database)/documents/users/$(uid)/security/archivePin).data.maintenanceExpiresAt > request.time;
     }
 
     // Settings are still synced by the signed-in owner. Server-only archive PIN
