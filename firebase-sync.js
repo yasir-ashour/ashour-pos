@@ -1102,17 +1102,11 @@ const FireSync = {
       const jobKey = String(invoice.printJobId || (String(invoice.id) + '_' + Date.now())).replace(/\\//g, '_');
       const ref = queueCol.doc(jobKey);
 
-      // لا نعد الهاتف بالإرسال إلا إذا كان اللابتوب حاضراً وصفحته في المقدمة.
+      // لا نعتمد على نبضة حضور منفصلة؛ قد تكون متأخرة رغم أن مستمع الطباعة يعمل.
+      // نرسل إلى الطابور أولاً، ثم ننتظر تأكيد اللابتوب الحقيقي عبر تغيير حالة الطلب.
       const existing = await ref.get({ source: 'server' });
       const existingStatus = existing && existing.exists ? String((existing.data() || {}).status || '') : '';
       if (['printing', 'dialog_closed', 'printed'].includes(existingStatus)) return true;
-
-      const hostSnap = await queueCol.doc('__ashour_laptop_host__').get({ source: 'server' });
-      const host = hostSnap && hostSnap.exists ? (hostSnap.data() || {}) : {};
-      const hostFresh = host.status === 'host_online' &&
-        host.visibility === 'visible' &&
-        (Date.now() - Number(host.lastSeen || 0)) < 45000;
-      if (!hostFresh) return false;
 
       if (!existing || !existing.exists || existingStatus === 'failed' || existingStatus === 'expired') {
         await Promise.race([
@@ -1137,7 +1131,7 @@ const FireSync = {
           if (unsub) { try { unsub(); } catch (_) {} }
           resolve(ok);
         };
-        const timer = setTimeout(() => finish(false), 12000);
+        const timer = setTimeout(() => finish(false), 20000);
         unsub = ref.onSnapshot((snap) => {
           if (!snap || !snap.exists) return;
           const status = String((snap.data() || {}).status || '');
