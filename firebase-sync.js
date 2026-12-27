@@ -1903,6 +1903,8 @@ const FireSync = {
     delete finalDoc.wipeLock;
     delete finalDoc.wipeMode;
     await this._settingsRef(uid).set(finalDoc);
+    this._wiping = false;
+    this.startRealtimeListener(uid);
     return { ok: true, epoch };
   }
 };
