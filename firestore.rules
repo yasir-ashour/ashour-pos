@@ -35,7 +35,7 @@ service cloud.firestore {
       allow create: if isOwner(uid) && request.resource.data.get('wipeLock', false) != true;
       allow update: if isOwner(uid)
         && (request.resource.data.get('wipeLock', false) != true || resource.data.get('wipeLock', false) == true);
-      allow delete: if isOwner(uid) && ownerHasWipeLock(uid);
+      allow delete: if isOwner(uid) && docId != 'settings' && ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/invoices/{docId} {
