@@ -46,7 +46,7 @@
     const payWidth = Number(state.printerWidth) === 58 ? '49mm' : '70mm';
     style.textContent =
       '@media print {@page{size:' + (Number(state.printerWidth) === 58 ? '58mm' : '80mm') + ' auto;margin:0}' +
-      '#printableReceipt{zoom:1!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;margin-left:auto!important;margin-right:auto!important;position:relative!important;left:auto!important;right:auto!important;transform:none!important;box-sizing:border-box!important;}' +
+      '#printableReceipt{zoom:1!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;margin-left:auto!important;margin-right:auto!important;position:relative!important;left:1mm!important;right:auto!important;transform:none!important;box-sizing:border-box!important;}' +
       '#printableReceipt img{display:' + (sale.showLogo ? 'block' : 'none') + '!important;}' +
       '#printablePaymentReceipt{zoom:' + payZoom + '!important;width:' + payWidth + '!important;max-width:' + payWidth + '!important;}' +
       '#printablePaymentReceipt img{display:' + (pay.showLogo ? 'block' : 'none') + '!important;}' +
