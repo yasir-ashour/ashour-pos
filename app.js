@@ -2858,55 +2858,94 @@ function filterClients(type, btn) {
 }
 window.filterClients = filterClients;
 
-function renderClientsGrid() {
+let _clientsRenderLimit = 60;
+
+function buildClientGridStats() {
+  const invoiceSums = new Map(), directSums = new Map(), paymentSums = new Map(), returnSums = new Map();
+  const openCounts = new Map(), oldestDebt = new Map(), lastInvoiceTs = new Map(), lastPaymentTs = new Map();
+  const add = (map, id, value) => { const key = String(id); map.set(key, roundMoney((map.get(key) || 0) + toNum(value))); };
+  const setMin = (map, id, value) => { const key = String(id), v = Number(value) || Infinity; map.set(key, Math.min(map.get(key) || Infinity, v)); };
+  const setMax = (map, id, value) => { const key = String(id), v = Number(value) || 0; map.set(key, Math.max(map.get(key) || 0, v)); };
+
+  (state.invoices || []).forEach(inv => {
+    if (!inv || inv.isDeleted || inv.clientId == null) return;
+    const id = String(inv.clientId);
+    if (inv.status === 'active') {
+      add(invoiceSums, id, inv.remaining);
+      const outstanding = invOutstanding(inv);
+      if (outstanding > 0) {
+        openCounts.set(id, (openCounts.get(id) || 0) + 1);
+        setMin(oldestDebt, id, inv.ts);
+      }
+    }
+    if (inv.status !== 'cancelled') setMax(lastInvoiceTs, id, inv.ts);
+  });
+  (state.directSales || []).forEach(sale => {
+    if (!sale || sale.isDeleted || sale.clientId == null) return;
+    const id = String(sale.clientId);
+    add(directSums, id, sale.remaining);
+    if (toNum(sale.remaining) > 0) setMin(oldestDebt, id, sale.ts);
+  });
+  (state.payments || []).forEach(payment => {
+    if (!payment || payment.isDeleted || payment.clientId == null) return;
+    const id = String(payment.clientId);
+    add(paymentSums, id, payment.amount);
+    setMax(lastPaymentTs, id, payment.ts);
+  });
+  (state.returns || []).forEach(ret => {
+    if (!ret || ret.isDeleted || ret.clientId == null) return;
+    add(returnSums, ret.clientId, ret.refundType === 'cash' ? toNum(ret.debtApplied) : toNum(ret.amount));
+  });
+  const balances = new Map();
+  (state.clients || []).forEach(client => {
+    if (!client || client.id == null) return;
+    const id = String(client.id);
+    balances.set(id, roundMoney(toNum(client.openingDebt) + (invoiceSums.get(id) || 0) + (directSums.get(id) || 0) - (paymentSums.get(id) || 0) - (returnSums.get(id) || 0)));
+  });
+  return { balances, openCounts, oldestDebt, lastInvoiceTs, lastPaymentTs };
+}
+
+function renderClientsGrid(expand = false) {
+  if (expand) _clientsRenderLimit += 60; else _clientsRenderLimit = 60;
   const search = normalizeArabic(($('clientSearch')?.value || '').trim());
   const grid = $('clientsGrid');
   if (!grid) return;
-
-  let clients = state.clients.filter(c => c && c.id !== 'c1' && !c.isDeleted);
-  if (currentClientFilter === 'debt') clients = clients.filter(c => getClientRawBalance(c.id) > 0);
+  const stats = buildClientGridStats();
+  const balanceOf = id => stats.balances.get(String(id)) || 0;
+  let clients = (state.clients || []).filter(c => c && c.id !== 'c1' && !c.isDeleted);
+  if (currentClientFilter === 'debt') clients = clients.filter(c => balanceOf(c.id) > 0);
   else if (currentClientFilter === 'wholesale') clients = clients.filter(c => c.type === 'wholesale');
   else if (currentClientFilter === 'retail') clients = clients.filter(c => c.type !== 'wholesale');
-
   if (search) {
-    const hayMap = new Map(getIndexedClients().map(e => [e.item.id, e.hay]));
+    const hayMap = new Map(getIndexedClients().map(e => [String(e.item.id), e.hay]));
     const tokens = search.split(' ').filter(Boolean);
     const searchDigits = search.replace(/\D/g, '');
     clients = clients.filter(c => {
-      const h = hayMap.get(c.id) || normalizeArabic(c.name + ' ' + (c.phone || ''));
+      const h = hayMap.get(String(c.id)) || normalizeArabic(c.name + ' ' + (c.phone || ''));
       const phoneDigits = String(c.phone || '').replace(/\D/g, '');
       if (searchDigits && searchDigits.length >= 3 && phoneDigits.endsWith(searchDigits)) return true;
       if (searchDigits && searchDigits.length >= 4 && phoneDigits.includes(searchDigits)) return true;
       return tokens.every(t => h.includes(t));
     });
   }
-  // رتب أصحاب الديون حسب أقدم فاتورة ما زالت غير مسددة، ثم قيمة الدين.
-  const oldestDebtTs = (clientId) => {
-    let oldest = Infinity;
-    (state.invoices || []).forEach(inv => {
-      if (!inv || inv.isDeleted || inv.status !== 'active' || String(inv.clientId) !== String(clientId)) return;
-      if (invOutstanding(inv) > 0) oldest = Math.min(oldest, Number(inv.ts) || Infinity);
-    });
-    (state.directSales || []).forEach(sale => {
-      if (!sale || sale.isDeleted || String(sale.clientId) !== String(clientId)) return;
-      if (toNum(sale.remaining) > 0) oldest = Math.min(oldest, Number(sale.ts) || Infinity);
-    });
-    return oldest;
-  };
+  // رتب أصحاب الديون حسب أقدم فاتورة مفتوحة دون إعادة مسح جميع الفواتير لكل زبون.
   clients.sort((a, b) => {
-    const aDebt = getClientRawBalance(a.id) > 0, bDebt = getClientRawBalance(b.id) > 0;
+    const aBal = balanceOf(a.id), bBal = balanceOf(b.id);
+    const aDebt = aBal > 0, bDebt = bBal > 0;
     if (aDebt !== bDebt) return aDebt ? -1 : 1;
-    const ageDiff = oldestDebtTs(a.id) - oldestDebtTs(b.id);
-    return ageDiff || (getClientRawBalance(b.id) - getClientRawBalance(a.id));
+    const aAge = stats.oldestDebt.get(String(a.id)) || Infinity;
+    const bAge = stats.oldestDebt.get(String(b.id)) || Infinity;
+    if (aAge !== bAge) return aAge - bAge;
+    return bBal - aBal;
   });
-
-  grid.innerHTML = clients.map(c => {
-    const balance = getClientRawBalance(c.id);
-    const invs = state.invoices.filter(i => String(i.clientId) === String(c.id) && !i.isDeleted && i.status !== 'cancelled');
-    const openInvs = invs.filter(i => invOutstanding(i) > 0 && i.status === 'active').length;
-    const lastInv = invs.length ? new Date(invs[invs.length - 1].ts).toLocaleDateString('ar-EG') : 'لا يوجد';
-    const pays = (state.payments || []).filter(p => String(p.clientId) === String(c.id) && !p.isDeleted);
-    const lastPay = pays.length ? new Date(pays[pays.length - 1].ts).toLocaleDateString('ar-EG') : 'لا يوجد';
+  const visibleClients = clients.slice(0, _clientsRenderLimit);
+  grid.innerHTML = visibleClients.map(c => {
+    const balance = balanceOf(c.id);
+    const openInvs = stats.openCounts.get(String(c.id)) || 0;
+    const lastInvTs = stats.lastInvoiceTs.get(String(c.id)) || 0;
+    const lastPayTs = stats.lastPaymentTs.get(String(c.id)) || 0;
+    const lastInv = lastInvTs ? new Date(lastInvTs).toLocaleDateString('ar-EG') : 'لا يوجد';
+    const lastPay = lastPayTs ? new Date(lastPayTs).toLocaleDateString('ar-EG') : 'لا يوجد';
     const debtClass = balance > 0 ? 'text-rose-600' : 'text-emerald-600';
     return `
       <div class="bg-white border rounded-2xl p-3 shadow-sm hover:shadow-md transition">
@@ -2929,9 +2968,13 @@ function renderClientsGrid() {
           <button onclick="openClientModal('${esc(c.id)}')" class="bg-indigo-50 text-indigo-700 hover:bg-indigo-100 px-2 py-1.5 rounded-lg text-xs font-bold"><i class="fa-solid fa-pen"></i></button>
         </div>
       </div>`;
-  }).join('') || `<div class="col-span-full text-center py-8 text-slate-400 text-sm font-bold">لا يوجد زبائن</div>`;
-
-  const totalDebt = clients.reduce((sum, c) => sum + Math.max(0, getClientRawBalance(c.id)), 0);
+  }).join('');
+  if (clients.length > visibleClients.length) {
+    const remaining = clients.length - visibleClients.length;
+    grid.innerHTML += `<div class="col-span-full text-center py-4"><button onclick="renderClientsGrid(true)" class="bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 px-5 py-2 rounded-xl text-xs font-extrabold">عرض ${Math.min(60, remaining)} زبون إضافي (${visibleClients.length} من ${clients.length})</button></div>`;
+  }
+  if (!clients.length) grid.innerHTML = `<div class="col-span-full text-center py-8 text-slate-400 text-sm font-bold">لا يوجد زبائن</div>`;
+  const totalDebt = clients.reduce((sum, c) => sum + Math.max(0, balanceOf(c.id)), 0);
   const wholesaleN = clients.filter(c => c.type === 'wholesale').length;
   const summary = $('clientSummaryCards');
   if (summary) {
