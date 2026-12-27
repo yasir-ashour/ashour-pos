@@ -4938,7 +4938,7 @@ async function savePersonDebtAdjustment() {
   if (!Array.isArray(d.history)) {
     d.history = [{ id: 'pdh_init_' + now, ts: toNum(d.ts) || now, date: d.date || date, kind: 'add', amount: toNum(d.amount), note: d.notes || 'الرصيد السابق' }];
   }
-  d.history.push({ id: 'pdh_' + now, ts: now, date, kind, amount: delta, note });
+  d.history.push({ id: 'pdh_' + now, ts: now, date, kind, amount: delta, note, ...(kind === 'pay' ? { cashMovement: true, cashDirection: d.type === 'take' ? 'in' : 'out' } : {}) });
   d.amount = kind === 'pay' ? Math.max(0, roundMoney(toNum(d.amount) - delta)) : roundMoney(toNum(d.amount) + delta);
   d.notes = note;
   touchItem(d);
@@ -5729,6 +5729,13 @@ function _calcDailyCloseData(dayStr) {
   const compPaysToday = (state.companyPayments||[]).filter(cp => !cp.isDeleted && dayKey(cp.ts||0) === today);
   const expToday = (state.dailyCloses||[]).filter(x => x && !x.isDeleted && x.type === 'expense' && dayKey(x.ts||0) === today);
   const cashRetToday = (state.returns||[]).filter(r => !r.isDeleted && r.refundType === 'cash' && dayKey(r.ts||0) === today);
+  // Count only explicitly tagged new personal-debt settlements; never rewrite historical drawer closes.
+  const personalDebtCashMoves = (state.personDebts || []).filter(d => d && !d.isDeleted).flatMap(d =>
+    (Array.isArray(d.history) ? d.history : []).filter(h => h && h.cashMovement === true && h.kind === 'pay' && dayKey(h.ts || 0) === today)
+      .map(h => ({ amount: toNum(h.amount), direction: h.cashDirection || (d.type === 'take' ? 'in' : 'out') }))
+  );
+  const personalDebtCashIn = roundMoney(sumList(personalDebtCashMoves.filter(h => h.direction === 'in'), h => h.amount));
+  const personalDebtCashOut = roundMoney(sumList(personalDebtCashMoves.filter(h => h.direction === 'out'), h => h.amount));
 
   const cashPays = pays.filter(p => isCashPaymentMethod(p.method));
   const nonCashPaysArr = pays.filter(p => !isCashPaymentMethod(p.method));
@@ -5741,20 +5748,20 @@ function _calcDailyCloseData(dayStr) {
   const nonCashSales = roundMoney(sumList(nonCashInvs, i => i.paid) + sumList(dSales.filter(s => !isCashPaymentMethod(s.paymentMethod)), s => s.paid));
   const cashInPays = roundMoney(sumList(cashPays, p => p.amount));
   const nonCashPays = roundMoney(sumList(nonCashPaysArr, p => p.amount));
-  const cashIn = roundMoney(cashInSales + cashInPays);
+  const cashIn = roundMoney(cashInSales + cashInPays + personalDebtCashIn);
 
   const cashOutPurchases = roundMoney(sumList(purToday.filter(p => isCashPaymentMethod(p.paymentMethod)), p => p.paid));
   const cashOutCompany = roundMoney(sumList(cashCompPays, cp => cp.amount));
   const nonCashCompany = roundMoney(sumList(nonCashCompPaysArr, cp => cp.amount));
   const cashOutExpenses = roundMoney(sumList(expToday, e => e.amount));
   const cashOutReturns = roundMoney(sumList(cashRetToday, r => r.amount != null ? r.amount : r.total));
-  const cashOut = roundMoney(cashOutPurchases + cashOutCompany + cashOutExpenses + cashOutReturns);
+  const cashOut = roundMoney(cashOutPurchases + cashOutCompany + cashOutExpenses + cashOutReturns + personalDebtCashOut);
 
   const expectedCash = roundMoney(openingCash + cashIn - cashOut);
   return {
     today, openingCash, cashInSales, cashInPays, cashIn,
     cashOutPurchases, cashOutCompany, cashOutExpenses, cashOutReturns, cashOut,
-    nonCashSales, nonCashPays, nonCashCompany, expectedCash
+    nonCashSales, nonCashPays, nonCashCompany, personalDebtCashIn, personalDebtCashOut, expectedCash
   };
 }
 
