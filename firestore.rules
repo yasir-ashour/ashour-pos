@@ -17,13 +17,13 @@ service cloud.firestore {
 
     // يمنع المتصفح من تغيير حالة الأرشفة أو الإلغاء؛ Cloud Functions فقط تستخدم Admin SDK.
     function archiveStateUnchanged() {
-      return request.resource.data.isDeleted == resource.data.isDeleted
-        && request.resource.data.status == resource.data.status;
+      return (request.resource.data.get('isDeleted', false) != true || resource.data.get('isDeleted', false) == true)
+        && (request.resource.data.get('status', '') != 'cancelled' || resource.data.get('status', '') == 'cancelled');
     }
 
     function createAsActiveRecord() {
-      return (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted != true)
-        && (!('status' in request.resource.data) || request.resource.data.status != 'cancelled');
+      return request.resource.data.get('isDeleted', false) != true
+        && request.resource.data.get('status', '') != 'cancelled';
     }
 
     match /users/{uid}/security/{docId} {
