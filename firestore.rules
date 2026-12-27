@@ -12,7 +12,8 @@ service cloud.firestore {
     function ownerHasWipeLock(uid) {
       return isOwner(uid)
         && exists(/databases/$(database)/documents/users/$(uid)/store/settings)
-        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true;
+        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeLock == true
+        && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeAuthorized == true;
     }
 
     // يمنع المتصفح من تغيير حالة الأرشفة أو الإلغاء؛ Cloud Functions فقط تستخدم Admin SDK.
@@ -40,9 +41,12 @@ service cloud.firestore {
 
     match /users/{uid}/store/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && request.resource.data.get('wipeLock', false) != true;
+      allow create: if isOwner(uid)
+        && request.resource.data.get('wipeLock', false) != true
+        && request.resource.data.get('wipeAuthorized', false) != true;
       allow update: if isOwner(uid)
-        && (request.resource.data.get('wipeLock', false) != true || resource.data.get('wipeLock', false) == true);
+        && (request.resource.data.get('wipeLock', false) != true || resource.data.get('wipeLock', false) == true)
+        && (request.resource.data.get('wipeAuthorized', false) != true || resource.data.get('wipeAuthorized', false) == true);
       allow delete: if isOwner(uid) && docId != 'settings' && ownerHasWipeLock(uid);
     }
 
