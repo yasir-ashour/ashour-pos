@@ -1810,6 +1810,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
       ? oldInv.cashAdjustments.slice()
       : [];
     const cashAdjustmentDelta = oldInv ? roundMoney(paidRecorded - toNum(oldInv.paid)) : 0;
+    let cashAdjustmentAudit = null;
     if (oldInv && Math.abs(cashAdjustmentDelta) >= 0.01) {
       cashAdjustments.push({
         id: 'cash_adj_' + invId + '_' + cashEditTs,
@@ -1819,7 +1820,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
         sourceInvoiceId: String(oldInv.id),
         reason: 'invoice_edit'
       });
-      logAudit('تسوية نقدية لتعديل فاتورة', oldInv.id + ' ← ' + invId + ': ' + (cashAdjustmentDelta > 0 ? '+' : '') + fmtCur(cashAdjustmentDelta));
+      cashAdjustmentAudit = oldInv.id + ' ← ' + invId + ': ' + (cashAdjustmentDelta > 0 ? '+' : '') + fmtCur(cashAdjustmentDelta);
     }
     const inv = {
       id: invId, ts: Date.now(), date: nowStr(),
@@ -1850,6 +1851,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
       }
     }
     let excessPayment = null;
+    let excessPaymentAudit = null;
     if (debtPayFromExcess > 0) {
       const excessPaymentUid = window.crypto && typeof window.crypto.randomUUID === 'function'
         ? window.crypto.randomUUID()
@@ -1875,7 +1877,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
         _localTs: Date.now()
       };
       state.payments.push(excessPayment);
-      logAudit('تسديد دين من فائض فاتورة', `${client.name} سدد ${fmtCur(debtPayFromExcess)} من فائض ${invId}`);
+      excessPaymentAudit = `${client.name} سدد ${fmtCur(debtPayFromExcess)} من فائض ${invId}`;
     }
 
     let retChanges = [];
@@ -1963,6 +1965,8 @@ async function _checkoutPOSInner(shouldPrint = true) {
 
     logAudit('بيع فاتورة', `فاتورة ${inv.id} للزبون ${client.name} بمبلغ ${fmtCur(total)} — متبقٍ ${fmtCur(remaining)}`);
     if (oldInv) logAudit('تعديل فاتورة', `${oldInv.id} ← ${inv.id}`);
+    if (cashAdjustmentAudit) logAudit('تسوية نقدية لتعديل فاتورة', cashAdjustmentAudit);
+    if (excessPaymentAudit) logAudit('تسديد دين من فائض فاتورة', excessPaymentAudit);
 
     const ok = await saveToStorage();
     if (!ok) {
