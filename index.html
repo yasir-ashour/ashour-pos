@@ -528,6 +528,29 @@ tailwind.config = {
       font-size: 18px !important;
       line-height: 1.2 !important;
     }
+    /* ضبط نهائي آمن للطباعة الحرارية: يمنع قص الأطراف على ورق 58/80mm */
+    #printableReceipt { width:var(--rw,70mm)!important; max-width:var(--rw,70mm)!important; margin:0 auto!important; padding:0 .5mm!important; overflow:visible!important; box-sizing:border-box!important; }
+    #printableReceipt, #printableReceipt * { box-sizing:border-box!important; min-width:0!important; max-width:100%!important; overflow-wrap:anywhere!important; }
+    #printableReceipt, #printableReceipt * { font-size:11px!important; line-height:1.22!important; }
+    #printableReceipt #recStoreName { font-size:16px!important; }
+    #printableReceipt #recTotal { font-size:15px!important; }
+    #printableReceipt img { height:23mm!important; max-height:23mm!important; max-width:72%!important; width:auto!important; object-fit:contain!important; }
+    #printableReceipt table { width:100%!important; max-width:100%!important; margin:2px 0!important; table-layout:fixed!important; border-collapse:collapse!important; }
+    #printableReceipt th, #printableReceipt td { font-size:10.5px!important; line-height:1.18!important; padding:1.5px .5px!important; border-width:1px!important; white-space:normal!important; overflow-wrap:anywhere!important; word-break:normal!important; }
+    #printableReceipt th:nth-child(1) { width:40%!important; }
+    #printableReceipt th:nth-child(2) { width:12%!important; }
+    #printableReceipt th:nth-child(3) { width:22%!important; }
+    #printableReceipt th:nth-child(4) { width:26%!important; }
+    #printableReceipt .receipt-details-grid .receipt-meta-row > span:first-child { font-size:10px!important; }
+    #printableReceipt .receipt-details-grid .receipt-meta-row > span:last-child { font-size:11px!important; }
+    #printableReceipt .receipt-print-emphasis > span:first-child { font-size:11px!important; }
+    #printableReceipt .receipt-print-emphasis > span:last-child { font-size:15px!important; }
+    body.printing-payment-receipt #printablePaymentReceipt { width:66mm!important; max-width:66mm!important; margin:0 auto!important; padding:1.5mm 2mm!important; font-size:11px!important; line-height:1.25!important; overflow-wrap:anywhere!important; }
+    body.printing-payment-receipt #printablePaymentReceipt * { box-sizing:border-box!important; max-width:100%!important; }
+    body.printing-payment-receipt #printablePaymentReceipt img { width:38mm!important; max-width:72%!important; }
+    body.printing-payment-receipt #prTitle { font-size:13px!important; }
+    body.printing-payment-receipt #prPaidBox { font-size:14px!important; padding:1.5mm 2mm!important; }
+    body.printing-payment-receipt #prRemRow { font-size:12px!important; }
   }
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: #e2e8f0; }
