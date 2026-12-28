@@ -115,6 +115,7 @@ const FireSync = {
     delete c._mirroredAt;
     delete c._isDirty;
     delete c._cloudFail;
+    delete c._cloudBlocked;
     return JSON.stringify(c);
   },
 
@@ -636,7 +637,7 @@ const FireSync = {
         }
       }
       if (maxTs > 0) this._setLastSyncTs(uid, key, maxTs);
-      if (notifyFirst) this._noteFirstCol(key);
+      if (notifyFirst || (this._firstLoadErrors && this._firstLoadErrors.has(key))) this._noteFirstCol(key);
     };
 
     try {
@@ -1540,7 +1541,12 @@ const FireSync = {
     this._retryDelay = 4000;
     clearTimeout(this._retryTimer);
     this._updateLoginUI(this.currentUser);
-    if (!this._unsubscribes.length) this.startRealtimeListener(this.currentUser.uid);
+    if (this._firstLoadErrors && this._firstLoadErrors.size) {
+      this.stopRealtimeListener();
+      this.startRealtimeListener(this.currentUser.uid);
+    } else if (!this._unsubscribes.length) {
+      this.startRealtimeListener(this.currentUser.uid);
+    }
     await this._pullDeltaCollections(this.currentUser.uid, false);
     const ok = (typeof state !== 'undefined') ? await this.saveToCloud(state) : true;
     if (typeof toast === 'function') toast(ok ? 'تمت المزامنة بنجاح' : 'تمت إعادة المحاولة، راجع حالة الاتصال', ok ? 'success' : 'info');
