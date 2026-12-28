@@ -87,7 +87,8 @@
     },
 
     _fp(clean) {
-      return (clean.updatedAt || 0) + '|' + (clean.deletedAt || 0) + '|' + JSON.stringify(clean).length + '|' + (clean.total ?? clean.amount ?? clean.price ?? '');
+      // Compare the complete canonical payload; length/amount-only fingerprints miss same-length edits.
+      return JSON.stringify(clean);
     },
 
     _mergeCollection(localArr, remoteArr, collectionName) {
