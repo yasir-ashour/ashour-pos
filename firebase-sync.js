@@ -492,22 +492,35 @@ const FireSync = {
       const lastTs = Number(syncMap[key]) || 0;
       let queryRef = colRef;
       if (lastTs > 0) {
-        // استعلام بتوقيت الخادم _serverTs فقط بدون إعادة تنزيل آخر 24 ساعة
-        queryRef = colRef.where('_serverTs', '>', new Date(lastTs));
+        // Re-read a small overlap so equal-millisecond writes are not skipped.
+        queryRef = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 5000)));
       } else if (key === 'invoices') {
         const cutoff = Date.now() - (45 * 86400000);
         queryRef = colRef.where('ts', '>=', cutoff);
-        // جلب الفواتير المفتوحة/غير المسددة الأقدم من 45 يوماً حتى لا تضيع أرصدة الديون على جهاز جديد
-        colRef.where('remaining', '>', 0).get().then((openSnap) => {
-          if (this._wiping || this._wipingRemote || typeof state === 'undefined' || !openSnap || openSnap.empty) return;
-          const incoming = [];
-          openSnap.forEach((d) => { const x = d.data(); if (x) incoming.push(x); });
-          if (incoming.length) {
-            state.invoices = this._mergeById(state.invoices || [], incoming, 'invoices');
-            this._applyTombstones();
-            if (this._loadedOnce) this._scheduleRemoteRefresh(false);
-          }
-        }).catch(() => {});
+        // Do not trust the denormalized "remaining" field for historical debt discovery:
+        // older records may have a missing or stale zero value. Page through all older invoices.
+        (async () => {
+          let cursor = null;
+          let page;
+          do {
+            let oldQuery = colRef.where('ts', '<', cutoff).orderBy('ts', 'asc').limit(400);
+            if (cursor) oldQuery = oldQuery.startAfter(cursor);
+            page = await oldQuery.get();
+            if (this._wiping || this._wipingRemote || typeof state === 'undefined') return;
+            const incoming = [];
+            page.forEach((d) => { const x = d.data(); if (x) incoming.push(x); });
+            if (incoming.length) {
+              state.invoices = this._mergeById(state.invoices || [], incoming, 'invoices');
+              this._applyTombstones();
+              if (this._loadedOnce) this._scheduleRemoteRefresh(false);
+            }
+            cursor = page.docs.length ? page.docs[page.docs.length - 1] : null;
+          } while (page.size === 400 && cursor);
+        })().catch((err) => {
+          console.error('historical invoice pull', err);
+          this._lastError = 'تعذر تحميل الفواتير القديمة؛ تحقق من الاتصال ثم أعد المزامنة.';
+          this._updateLoginUI(this.currentUser);
+        });
       }
 
       const unsub = queryRef.onSnapshot({ includeMetadataChanges: true }, (snap) => {
