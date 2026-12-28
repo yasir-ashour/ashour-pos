@@ -14,7 +14,7 @@ const upgrade = read('upgrade.js');
 const cloudFunctions = read('functions/index.js');
 const index = read('index.html');
 const sw = read('sw.js');
-
+  const versions = [...index.matchAll(/\?v=(\d+)/g)].map((m) => m[1]);
 test('index and service worker use one cache-busting version', () => {
   const versions = [...index.matchAll(/\\?v=(\\d+)/g)].map((m) => m[1]);
   assert.ok(versions.length > 0);
@@ -26,7 +26,7 @@ test('index and service worker use one cache-busting version', () => {
 test('delta queries use a safe overlap instead of strict greater-than', () => {
   assert.match(firebaseSync, /where\('_serverTs', '>=', new Date\(Math\.max\(0, lastTs - 5000\)\)\)/);
   assert.doesNotMatch(firebaseSync, /where\('_serverTs', '>', new Date\(lastTs\)\)/);
-});
+  assert.match(localSync, /_fp\(clean\)\s*\{[\s\S]*?return JSON\.stringify\(clean\);/);
 
 test('local sync fingerprint compares the complete cleaned record', () => {
   assert.match(localSync, /_fp\(clean\)\s*\{[\\s\\S]*?return JSON\.stringify\(clean\);/);
@@ -43,7 +43,7 @@ test('full cloud replacement is authorized by the server before setting wipeLock
   const lock = firebaseSync.indexOf('await this._settingsRef(uid).set({', auth);
   assert.ok(auth >= 0 && lock > auth);
   assert.match(firebaseSync.slice(lock, lock + 500), /wipeAuthorized: true/);
-  assert.match(cloudFunctions, /const mode = requestedMode === 'replace' \? 'replace' : 'clear';/);
+  assert.match(printer, /window\.addEventListener\('load',[\s\S]*?mountPanel\(\)/);
 });
 
 test('historical invoices are not filtered by the denormalized remaining field', () => {
