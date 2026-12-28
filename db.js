@@ -451,28 +451,6 @@
         }).sort((a, b) => (a.priority - b.priority) || (a.ts - b.ts));
       } catch (_) { return []; }
     },
-    // واجهة دقيقة لعمليات الحماية: تميّز بين الطابور الفارغ وفشل قراءته.
-    async getSyncQueueStatus() {
-      try {
-        const db = await openDB();
-        const rows = await new Promise((res, rej) => {
-          const tx = db.transaction(STORE_SYNC_QUEUE, 'readonly');
-          const r = tx.objectStore(STORE_SYNC_QUEUE).getAll();
-          r.onsuccess = () => res(r.result || []);
-          r.onerror = e => rej(e.target.error);
-          tx.onerror = e => rej(e.target.error || new Error('تعذرت قراءة طابور المزامنة'));
-          tx.onabort = () => rej(tx.error || new Error('أُلغيت قراءة طابور المزامنة'));
-        });
-        const queue = (rows || []).map((r) => {
-          let payload = {};
-          try { payload = JSON.parse(LZString.decompressFromUTF16(r.lz) || '{}'); } catch (_) {}
-          return { key: r.key, col: r.col, itemId: r.itemId, action: r.action, priority: r.priority, ts: r.ts, payload };
-        }).sort((a, b) => (a.priority - b.priority) || (a.ts - b.ts));
-        return { ok: true, queue };
-      } catch (error) {
-        return { ok: false, error: error && error.message ? error.message : String(error), queue: null };
-      }
-    },
     async removeSyncOps(keys) {
       if (!Array.isArray(keys) || !keys.length) return true;
       try {
