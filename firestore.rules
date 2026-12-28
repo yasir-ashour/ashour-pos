@@ -31,9 +31,10 @@ service cloud.firestore {
           || (resource.data.get('status', '') != 'cancelled' && request.resource.data.get('status', '') != 'cancelled'));
     }
 
+    // يسمح برفع سجل أُنشئ وأُرشف أو حُذف محلياً قبل أول مزامنة (مثل وضع الأوفلاين/VPN)
+    // حتى لا يتعطل طابور الرفع بخطأ permission-denied.
     function createAsActiveRecord() {
       return request.resource.data.get('isDeleted', false) is bool
-        && request.resource.data.get('isDeleted', false) != true
         && request.resource.data.get('status', '') != 'cancelled';
     }
 
@@ -94,7 +95,7 @@ service cloud.firestore {
       allow create: if isOwner(uid) && createAsActiveRecord()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
-      allow update: if isOwner(uid) && archiveStateUnchanged()
+      allow update: if isOwner(uid) && archiveStateOwnerUpdate()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
       allow delete: if ownerHasWipeLock(uid);
@@ -104,7 +105,7 @@ service cloud.firestore {
       allow read: if isOwner(uid);
       allow create: if isOwner(uid) && createAsActiveRecord()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
-      allow update: if isOwner(uid) && archiveStateUnchanged()
+      allow update: if isOwner(uid) && archiveStateOwnerUpdate()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow delete: if ownerHasWipeLock(uid);
     }
@@ -115,7 +116,7 @@ service cloud.firestore {
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
-      allow update: if isOwner(uid) && archiveStateUnchanged()
+      allow update: if isOwner(uid) && archiveStateOwnerUpdate()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
@@ -127,7 +128,7 @@ service cloud.firestore {
       allow create: if isOwner(uid) && createAsActiveRecord()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total));
-      allow update: if isOwner(uid) && archiveStateUnchanged()
+      allow update: if isOwner(uid) && archiveStateOwnerUpdate()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total));
       allow delete: if ownerHasWipeLock(uid);
@@ -139,7 +140,7 @@ service cloud.firestore {
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('actualCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.actualCash))
         && (!('expectedCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.expectedCash));
-      allow update: if isOwner(uid) && archiveStateUnchanged()
+      allow update: if isOwner(uid) && archiveStateOwnerUpdate()
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount))
         && (!('actualCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.actualCash))
         && (!('expectedCash' in request.resource.data) || validNonNegativeNumber(request.resource.data.expectedCash));
@@ -151,7 +152,7 @@ service cloud.firestore {
       allow create: if isOwner(uid) && createAsActiveRecord()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
-      allow update: if isOwner(uid) && archiveStateUnchanged()
+      allow update: if isOwner(uid) && archiveStateOwnerUpdate()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid));
       allow delete: if ownerHasWipeLock(uid);
@@ -170,7 +171,7 @@ service cloud.firestore {
       allow update: if isOwner(uid) && collection in [
         'clients', 'products', 'orders', 'personDebts', 'companies',
         'heldInvoices', 'tombstones', 'print_queue'
-      ] && (collection == 'clients' ? archiveStateOwnerUpdate() : archiveStateUnchanged())
+      ] && archiveStateOwnerUpdate()
         && (collection != 'companies' || request.resource.data.get('archivedProductIds', []) == resource.data.get('archivedProductIds', []))
         && (collection != 'companies' || companyProductListNotShrunk());
       allow delete: if isOwner(uid) && collection in [
