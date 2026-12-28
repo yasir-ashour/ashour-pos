@@ -1,13 +1,13 @@
 
-/* upgrade.js — ترقية واجهة مركز عاشور (v81)
+/* upgrade.js — ترقية واجهة مركز عاشور (v79)
    ملف مستقل يُحمَّل بعد app.js مباشرة. لا يغيّر منطق الحفظ والمزامنة الموجود،
    ويستبدل فقط الواجهات والدوال المذكورة أدناه.
    يُنفَّذ مرة واحدة فقط حتى لو وُجد أكثر من سطر تحميل في الصفحة. */
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v191';
-  const g = window, BUILD = 'v191';
+  window.__ashourUpgradeLock = 'v184';
+  const g = window, BUILD = 'v187';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -925,35 +925,33 @@ header .theme-toggle{width:46px;height:46px}
     const bal = getClientRawBalance(c.id);
     const ok = await typedConfirm('حذف الزبون «' + esc(c.name) + '»', (bal > 0 ? '<div style="background:#ffe4e6;color:#9f1239;font-weight:900;border-radius:12px;padding:8px;margin-bottom:8px">عليه دين: ' + fmtCur(bal) + '</div>' : '') + '<small>يختفي من القوائم وتبقى فواتيره وسجلاته محفوظة (أرشفة) ولا يرجع من أي جهاز.</small>');
     if (!ok) return;
-    if (typeof g.requestSecureArchive !== 'function') {
-      return Swal.fire('تعذر الحذف الآمن', 'خدمة الأرشفة الآمنة غير متاحة. لم يتم تغيير بيانات الزبون.', 'error');
-    }
-    const result = await g.requestSecureArchive('clients', c.id, {
-      auditType: 'حذف زبون',
-      auditDetails: c.name + ' — الرصيد ' + fmtCur(bal)
-    });
-    if (!result || (!result.ok && !result.queued)) return;
-    if (result.queued) return; // لا نخفي السجل قبل اعتماد الخادم.
+    c.isDeleted = true; c.deletedAt = Date.now(); c._localTs = Date.now(); c._isDirty = true;
+    logAudit('حذف زبون', c.name + ' — الرصيد ' + fmtCur(bal));
+    const saved = await saveToStorage();
+    if (!saved) { delete c.isDeleted; delete c.deletedAt; return; }
     if ($id('posClientSelect') && $id('posClientSelect').value === c.id) g.selectClientById('c1', true);
     if (state.currentLedgerClientId === c.id) { state.currentLedgerClientId = null; g.switchTab('clients'); }
-    renderAll(); toast('تمت أرشفة الزبون بأمان.');
+    renderAll(); toast('تم حذف الزبون');
   };
   g.deleteInvoice = async function (invId) {
     if (state.settings && state.settings.role === 'cashier') return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
     const inv = state.invoices.find((x) => String(x.id) === String(invId)); if (!inv || inv.isDeleted) return;
     const ok = await typedConfirm('حذف الفاتورة', '<div style="font-weight:800;line-height:1.9">فاتورة <b>' + esc(inv.id) + '</b><br>الزبون: ' + esc(inv.clientName) + '<br>المبلغ: <b>' + fmtCur(inv.total) + '</b></div><small>تُؤرشف وتبقى محفوظة في السجل والسحابة ولا تُحسب في الأرقام. وتُؤرشف مرتجعاتها المرتبطة تلقائياً.</small>');
     if (!ok) return;
-    if (typeof g.requestSecureArchive !== 'function') {
-      return Swal.fire('تعذر الأرشفة الآمنة', 'خدمة الأرشفة الآمنة غير متاحة. لم يتم تغيير الفاتورة.', 'error');
+    const returnChanges = typeof g.archiveReturnsForInvoice === 'function' ? g.archiveReturnsForInvoice(inv, 'invoice_archived') : [];
+    const excessPaymentChanges = typeof g.archiveExcessPaymentsForInvoice === 'function' ? g.archiveExcessPaymentsForInvoice(inv, 'invoice_archived') : [];
+    inv.isDeleted = true; inv.deletedAt = Date.now(); inv._localTs = Date.now(); inv._isDirty = true;
+    if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(inv.clientId);
+    logAudit('أرشفة فاتورة', inv.id + ' (' + fmtCur(inv.total) + ')');
+    const saved = await saveToStorage();
+    if (!saved) {
+      delete inv.isDeleted; delete inv.deletedAt;
+      if (typeof g.restoreArchivedReturns === 'function') g.restoreArchivedReturns(returnChanges);
+      if (typeof g.restoreArchivedExcessPayments === 'function') g.restoreArchivedExcessPayments(excessPaymentChanges);
+      if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(inv.clientId);
+      return;
     }
-    const result = await g.requestSecureArchive('invoices', inv.id, {
-      auditType: 'أرشفة فاتورة',
-      auditDetails: inv.id + ' (' + fmtCur(inv.total) + ')'
-    });
-    if (!result || (!result.ok && !result.queued)) return;
-    if (result.queued) return; // تُستكمل الأرشفة بعد عودة الاتصال والتحقق من PIN.
-    renderAll();
-    Swal.fire('تم', 'تمت أرشفة الفاتورة والدفعات والمرتجعات المرتبطة عبر الخادم.', 'success');
+    renderAll(); Swal.fire('تم', 'تم حذف الفاتورة (أُرشفت)', 'success');
   };
   const origRCG = g.renderClientsGrid;
   g.renderClientsGrid = function () {
