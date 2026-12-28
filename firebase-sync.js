@@ -490,8 +490,14 @@ const FireSync = {
       let first = true;
       const colRef = db.collection('users').doc(uid).collection(key);
       const lastTs = Number(syncMap[key]) || 0;
+      const legacySweepKey = 'ashour_legacy_server_ts_sweep_v1_' + uid + '_' + key;
+      let legacySweepDone = this._legacySweepDone && this._legacySweepDone.has(key + ':' + uid);
+      if (!legacySweepDone) {
+        try { legacySweepDone = localStorage.getItem(legacySweepKey) === '1'; } catch (_) {}
+      }
+      const needsLegacySweep = lastTs > 0 && !legacySweepDone;
       let queryRef = colRef;
-      if (lastTs > 0) {
+      if (lastTs > 0 && !needsLegacySweep) {
         // Re-read a small overlap so equal-millisecond writes are not skipped.
         queryRef = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 5000)));
       } else if (key === 'invoices') {
@@ -528,6 +534,11 @@ const FireSync = {
         const isFirst = first;
         first = false;
         if (snap.metadata && snap.metadata.fromCache && this._loadedOnce && !snap.docChanges().length) return;
+        if (needsLegacySweep && !(snap.metadata && snap.metadata.fromCache)) {
+          if (!this._legacySweepDone) this._legacySweepDone = new Set();
+          this._legacySweepDone.add(key + ':' + uid);
+          try { localStorage.setItem(legacySweepKey, '1'); } catch (_) {}
+        }
 
         if (!Array.isArray(state[key])) state[key] = [];
         let changed = false;
