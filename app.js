@@ -6224,7 +6224,7 @@ function showReceiptModal(inv) {
 }
 window.showReceiptModal = showReceiptModal;
 
-function applyPrinterWidth(w) { const r = $('printableReceipt'); if (!r) return; const width = Number(w) === 58 ? '48mm' : '76mm'; r.style.setProperty('--rw', width); r.style.width = width; r.style.maxWidth = width; r.style.marginLeft = 'auto'; r.style.marginRight = 'auto'; r.style.position = 'relative'; r.style.left = 'auto'; r.style.right = 'auto'; r.style.transform = 'none'; r.style.boxSizing = 'border-box'; r.style.fontSize = Number(w) === 58 ? '10px' : '11px'; r.setAttribute('dir', 'rtl'); }
+function applyPrinterWidth(w) { const r = $('printableReceipt'); if (!r) return; const width = Number(w) === 58 ? '45mm' : '70mm'; r.style.setProperty('--rw', width); r.style.width = width; r.style.maxWidth = width; r.style.marginLeft = 'auto'; r.style.marginRight = 'auto'; r.style.position = 'relative'; r.style.left = 'auto'; r.style.right = 'auto'; r.style.transform = 'none'; r.style.boxSizing = 'border-box'; r.style.fontSize = Number(w) === 58 ? '10px' : '11px'; r.setAttribute('dir', 'rtl'); }
 async function savePrinterWidth() { state.printerWidth = Number($('setPrinterWidth').value) || 80; applyPrinterWidth(state.printerWidth); if (window.AshourPrinter && typeof window.AshourPrinter.apply === 'function') window.AshourPrinter.apply(); await saveToStorage(); toast('تم حفظ عرض الورق'); }
 window.savePrinterWidth = savePrinterWidth;
 
