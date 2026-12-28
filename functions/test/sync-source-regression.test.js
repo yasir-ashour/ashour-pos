@@ -22,10 +22,9 @@ test('index and service worker use one cache-busting version', () => {
   assert.ok(versions.length > 0);
   assert.equal(new Set(versions).size, 1, 'all index assets must use one version');
   const version = versions[0];
-  assert.match(sw, new RegExp(`const V = '\\\\?v=${version}';`));
-  assert.match(sw, new RegExp(`ashour-pos-v${version}\\b`));
+  assert.ok(sw.includes(`const V = '?v=${version}';`));
+  assert.ok(sw.includes(`ashour-pos-v${version}`));
 });
-
 test('delta queries use a safe overlap instead of strict greater-than', () => {
   assert.match(firebaseSync, /where\('_serverTs', '>=', new Date\(Math\.max\(0, lastTs - 5000\)\)\)/);
   assert.doesNotMatch(firebaseSync, /where\('_serverTs', '>', new Date\(lastTs\)\)/);
