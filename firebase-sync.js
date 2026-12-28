@@ -1774,6 +1774,14 @@ const FireSync = {
       try {
         const epoch = Number(data.cloudEpoch) || 1;
         data.cloudEpoch = epoch;
+        // Never set wipeLock from the browser before the server verifies the archive PIN.
+        if (!window.firebase || !firebase.functions) {
+          throw new Error('خدمة الحماية السحابية غير متاحة؛ لم يبدأ الاستبدال ولم تُحذف أي بيانات.');
+        }
+        const pin = typeof window.askArchivePin === 'function' ? await window.askArchivePin() : null;
+        if (!pin) throw new Error('تم إلغاء الاستبدال؛ لم تتغير البيانات.');
+        const authorizeReplace = firebase.functions().httpsCallable('authorizeCloudWipe');
+        await authorizeReplace({ pin, epoch, mode: 'replace' });
         try {
           localStorage.setItem(recoveryKey, String(epoch));
         } catch (_) {
@@ -1784,6 +1792,7 @@ const FireSync = {
           ...this._settingsView(data),
           cloudEpoch: epoch,
           wipeLock: true,
+          wipeAuthorized: true,
           wipeMode: 'replace',
           updatedAt: Date.now()
         });
