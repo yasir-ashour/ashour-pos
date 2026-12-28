@@ -20,9 +20,10 @@ const sw = read('sw.js');
 test('index and service worker use one cache-busting version', () => {
   const versions = [...index.matchAll(/\?v=(\d+)/g)].map((m) => m[1]);
   assert.ok(versions.length > 0);
-  assert.deepEqual([...new Set(versions)], ['189']);
-  assert.match(sw, /const V = '\?v=189';/);
-  assert.match(sw, /ashour-pos-v189/);
+  assert.equal(new Set(versions).size, 1, 'all index assets must use one version');
+  const version = versions[0];
+  assert.match(sw, new RegExp(`const V = '\\\\?v=${version}';`));
+  assert.match(sw, new RegExp(`ashour-pos-v${version}\\b`));
 });
 
 test('delta queries use a safe overlap instead of strict greater-than', () => {
