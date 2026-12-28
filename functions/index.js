@@ -12,7 +12,7 @@ const MAX_PIN_ATTEMPTS = 5;
 const LOCK_MS = 10 * 60 * 1000;
 const PIN_KEY_BYTES = 64;
 const ARCHIVABLE = new Set([
-  'invoices', 'payments', 'returns', 'purchases', 'companyPayments',
+  'clients', 'invoices', 'payments', 'returns', 'purchases', 'companyPayments',
   'personDebts', 'dailyCloses', 'orders', 'directSales',
   'noInvoiceItems', 'refunds', 'heldInvoices', 'products', 'companies'
 ]);
