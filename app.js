@@ -7471,6 +7471,7 @@ function renderAll() {
   if ($('currencyToggleBtnDesktop')) $('currencyToggleBtnDesktop').textContent = curLabel;
   updateOrdersBadge();
   updateHeldInvoicesBadge();
+  if (typeof initPOSCategories === 'function') initPOSCategories();
   populatePosClients();
   updatePosPriceUI();
   renderPosProducts();
@@ -7628,6 +7629,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
   await loadFromStorage();
+  window.__ashourAppLoaded = true;
   if (window.AshourDB && typeof AshourDB.loadCart === 'function') {
     try {
       const savedCart = await AshourDB.loadCart();
