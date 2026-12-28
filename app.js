@@ -4047,8 +4047,17 @@ async function deletePayment(payId) {
   if (!pay || pay.isDeleted) return;
   const confirm = await Swal.fire({ title: 'أرشفة الدفعة؟', text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
   if (!confirm.isConfirmed) return;
-  const result = await requestSecureArchive('payments', payId, { auditType: 'أرشفة تسديد', auditDetails: `${pay.clientName} (${fmtCur(pay.amount)})` });
-  if (result && result.ok) { renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تمت الأرشفة بعد تحقق الخادم'); }
+  const now = Date.now();
+  pay.isDeleted = true; pay.deletedAt = now; pay._localTs = now; pay.updatedAt = now; pay._isDirty = true;
+  if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(pay.clientId);
+  logAudit('أرشفة تسديد', `${pay.clientName} (${fmtCur(pay.amount)})`);
+  const saved = await saveToStorage();
+  if (!saved) {
+    delete pay.isDeleted; delete pay.deletedAt;
+    if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(pay.clientId);
+    return;
+  }
+  renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تم حذف التسديدة بنجاح');
 }
 window.deletePayment = deletePayment;
 function getClientReturnableRows(clientId) {
@@ -6136,8 +6145,21 @@ async function deleteInvoice(invId) {
     cancelButtonText: 'إلغاء'
   });
   if (!confirm.isConfirmed) return;
-  const result = await requestSecureArchive('invoices', invId, { action: 'archive', auditType: 'أرشفة فاتورة', auditDetails: `${inv.id} (${fmtCur(inv.total)})` });
-  if (result && result.ok) { renderAll(); Swal.fire('تم', 'تم اعتماد أرشفة الفاتورة من الخادم', 'success'); }
+  const returnChanges = typeof archiveReturnsForInvoice === 'function' ? archiveReturnsForInvoice(inv, 'invoice_archived') : [];
+  const excessPaymentChanges = typeof archiveExcessPaymentsForInvoice === 'function' ? archiveExcessPaymentsForInvoice(inv, 'invoice_archived') : [];
+  const now = Date.now();
+  inv.isDeleted = true; inv.deletedAt = now; inv._localTs = now; inv.updatedAt = now; inv._isDirty = true;
+  if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(inv.clientId);
+  logAudit('أرشفة فاتورة', `${inv.id} (${fmtCur(inv.total)})`);
+  const saved = await saveToStorage();
+  if (!saved) {
+    delete inv.isDeleted; delete inv.deletedAt;
+    if (typeof restoreArchivedReturns === 'function') restoreArchivedReturns(returnChanges);
+    if (typeof restoreArchivedExcessPayments === 'function') restoreArchivedExcessPayments(excessPaymentChanges);
+    if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(inv.clientId);
+    return;
+  }
+  renderAll(); Swal.fire('تم', 'تم حذف الفاتورة (أُرشفت)', 'success');
 }
 window.deleteInvoice = deleteInvoice;
 
