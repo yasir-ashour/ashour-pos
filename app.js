@@ -1775,6 +1775,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
   saveBtns.forEach(b => { b.disabled = true; });
   const prevInvs = [...state.invoices];
   let archivedOld = false;
+  let oldInvoiceArchiveSnapshot = null;
 
   try {
     let convertedOrder = null, convertedOrderSnapshot = null;
@@ -1788,13 +1789,17 @@ async function _checkoutPOSInner(shouldPrint = true) {
 
     // لا نسمح بتعديل فاتورة قائمة قبل اعتماد أرشفة نسختها السابقة على الخادم.
     if (oldInv) {
-      if (!navigator.onLine) { warn('الاتصال مطلوب', 'تعديل الفاتورة يتطلب اتصالاً لاعتماد أرشفة النسخة السابقة بأمان. لم يتم حفظ أي تغيير.'); return; }
       const archiveResult = await requestSecureArchive('invoices', oldInv.id, {
         action: 'replace', replacementId: invId,
-        auditType: 'تعديل فاتورة', auditDetails: `${oldInv.id} ← ${invId}`
+        auditType: 'تعديل فاتورة', auditDetails: `${oldInv.id} ← `${invId}`
       });
       if (!archiveResult || !archiveResult.ok) return;
-      oldInv.isDeleted = true; oldInv.deletedAt = Date.now(); oldInv.replacedBy = invId;
+      oldInvoiceArchiveSnapshot = {};
+      ['isDeleted', 'deletedAt', 'deletedReason', 'replacedBy', '_localTs', '_isDirty'].forEach(k => {
+        oldInvoiceArchiveSnapshot[k] = oldInv[k];
+      });
+      oldInv.isDeleted = true; oldInv.deletedAt = Date.now();
+      oldInv.deletedReason = 'invoice_edited'; oldInv.replacedBy = invId;
       oldInv._localTs = Date.now(); oldInv._isDirty = true;
       archivedOld = true;
     }
@@ -1907,40 +1912,18 @@ async function _checkoutPOSInner(shouldPrint = true) {
         s.inv.settled = s.settled;
         s.inv.debtClosed = s.debtClosed;
       });
-      let serverOriginalRestored = false;
-      if (archivedOld && navigator.onLine && window.firebase && firebase.functions && firebase.auth().currentUser) {
-        try {
-          const restoreOriginal = firebase.functions().httpsCallable('restoreFailedInvoiceEdit');
-          await restoreOriginal({ invoiceId: String(oldInv.id), replacementId: String(inv.id) });
-          serverOriginalRestored = true;
-        } catch (restoreError) {
-          console.error('restoreFailedInvoiceEdit', restoreError);
-          const code = String(restoreError && restoreError.code || '');
-          if (/unavailable|deadline-exceeded|network-request-failed/.test(code) || !navigator.onLine) {
-            queuePendingInvoiceEditRestore(oldInv.id, inv.id);
-            warn('تم تعليق الاستعادة', 'حُفظ طلب استعادة الفاتورة الأصلية محلياً، وسيُعاد تنفيذه عند عودة الاتصال.');
-          } else {
-            warn('تنبيه مهم', 'تعذر استعادة الفاتورة الأصلية تلقائياً بعد فشل الحفظ. بقيت مؤرشفة على الخادم، راجع الأرشيف قبل إعادة المحاولة.', 'warning');
-          }
-        }
-      } else if (archivedOld) {
-        queuePendingInvoiceEditRestore(oldInv.id, inv.id);
-        warn('تم تعليق الاستعادة', 'حُفظ طلب استعادة الفاتورة الأصلية محلياً، وسيُعاد تنفيذه عند عودة الاتصال.');
-      }
-      if (serverOriginalRestored) {
-        const restoreLinked = (arr) => (arr || []).forEach(item => {
-          if (!item || String(item.invoiceId) !== String(oldInv.id) || item.deletedReason !== 'invoice_edited') return;
-          delete item.isDeleted; delete item.deletedAt; delete item.deletedReason;
-          item._localTs = Date.now(); item._isDirty = true;
+      if (archivedOld && oldInvoiceArchiveSnapshot) {
+        ['isDeleted', 'deletedAt', 'deletedReason', 'replacedBy', '_localTs', '_isDirty'].forEach(k => {
+          if (oldInvoiceArchiveSnapshot[k] === undefined) delete oldInv[k];
+          else oldInv[k] = oldInvoiceArchiveSnapshot[k];
         });
-        restoreLinked(state.returns);
-        restoreLinked(state.payments);
       }
+      if (typeof restoreArchivedReturns === 'function') restoreArchivedReturns(retChanges);
+      if (typeof restoreArchivedExcessPayments === 'function') restoreArchivedExcessPayments(excessPaymentChanges);
       if (excessPayment) {
         if (typeof shiftAllocations === 'function') shiftAllocations(excessPayment.allocations, -1);
         state.payments.pop();
       }
-      if (archivedOld && serverOriginalRestored) { delete oldInv.isDeleted; delete oldInv.deletedAt; delete oldInv.deletedReason; delete oldInv.replacedBy; }
       if (convertedOrder && convertedOrderSnapshot) {
         Object.keys(convertedOrderSnapshot).forEach(k => {
           if (convertedOrderSnapshot[k] === undefined) delete convertedOrder[k];
@@ -2189,6 +2172,19 @@ async function executePendingArchive(op, pin) {
 
 async function requestSecureArchive(collection, docId, options = {}) {
   const op = { collection, docId: String(docId), action: options.action || 'archive', replacementId: options.replacementId || null, productId: options.productId || null, productIndex: options.productIndex == null ? null : options.productIndex, auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
+  if (op.action === 'replace') {
+    const confirmation = await Swal.fire({
+      icon: 'question',
+      title: 'تأكيد تعديل الفاتورة',
+      text: 'سيتم حفظ التعديلات كفاتورة جديدة مع الاحتفاظ بالنسخة الأصلية في الأرشيف. هل تريد المتابعة؟',
+      showCancelButton: true,
+      confirmButtonText: 'نعم، تعديل الفاتورة',
+      cancelButtonText: 'إلغاء',
+      confirmButtonColor: '#0F5C4E',
+      cancelButtonColor: '#64748b'
+    });
+    return confirmation.isConfirmed ? { ok: true, local: true } : { ok: false, cancelled: true };
+  }
   if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
     if (op.action === 'replace') {
       warn('الاتصال مطلوب', 'لا يمكن أرشفة الفاتورة الأصلية للتعديل دون اتصال. لم يتم حفظ أي تغيير.');
@@ -2202,16 +2198,6 @@ async function requestSecureArchive(collection, docId, options = {}) {
     return { ok: true, result: await executePendingArchive(op, pin) };
   } catch (e) {
     const code = String(e && e.code || '');
-    if (op.action === 'replace') {
-      const definitelyRejected = /functions\/(permission-denied|invalid-argument|failed-precondition|not-found|resource-exhausted|unauthenticated)/.test(code);
-      if (!definitelyRejected) {
-        queuePendingInvoiceEditRestore(op.docId, op.replacementId);
-        warn('تعذر إكمال تعديل الفاتورة', 'حُفظ طلب استعادة النسخة الأصلية محلياً احتياطياً. سيُتحقق منه عند عودة الاتصال حتى لا تختفي الفاتورة.');
-      } else {
-        warn('تعذر تعديل الفاتورة', (e && e.message) || 'رفض الخادم تعديل الفاتورة.');
-      }
-      return { ok: false, offline: !navigator.onLine };
-    }
     if (!navigator.onLine || /unavailable|deadline-exceeded|network-request-failed/.test(code)) return enqueuePendingArchive(op);
     console.error('requestSecureArchive', e);
     const msg = code === 'functions/failed-precondition' ? 'يجب تعيين رمز PIN جديد من إعدادات المتجر أولاً.' : ((e && e.message) || 'رفض الخادم عملية الأرشفة.');
