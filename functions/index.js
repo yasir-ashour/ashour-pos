@@ -12,9 +12,9 @@ const MAX_PIN_ATTEMPTS = 5;
 const LOCK_MS = 10 * 60 * 1000;
 const PIN_KEY_BYTES = 64;
 const ARCHIVABLE = new Set([
-  'clients', 'invoices', 'payments', 'returns', 'purchases', 'companyPayments',
+  'invoices', 'payments', 'returns', 'purchases', 'companyPayments',
   'personDebts', 'dailyCloses', 'orders', 'directSales',
-  'noInvoiceItems', 'refunds', 'heldInvoices', 'products', 'companies'
+  'noInvoiceItems', 'refunds', 'heldInvoices', 'products', 'companies', 'clients'
 ]);
 
 function requireUid(request) {
@@ -285,8 +285,6 @@ exports.authorizeCloudWipe = onCall({ region: REGION, timeoutSeconds: 30 }, asyn
   const uid = requireUid(request);
   const pin = cleanPin(request.data && request.data.pin);
   const epoch = Math.max(1, Number(request.data && request.data.epoch) || 1);
-  const requestedMode = String(request.data && request.data.mode || 'clear');
-  const mode = requestedMode === 'replace' ? 'replace' : 'clear';
   const securityRef = pinRef(uid);
   const settingsRef = db.doc(`users/${uid}/store/settings`);
   const result = await db.runTransaction(async (tx) => {
@@ -305,7 +303,7 @@ exports.authorizeCloudWipe = onCall({ region: REGION, timeoutSeconds: 30 }, asyn
     tx.set(settingsRef, {
       wipeLock: true,
       wipeAuthorized: true,
-      wipeMode: mode,
+      wipeMode: 'clear',
       cloudEpoch: epoch,
       updatedAt: now
     }, { merge: true });
@@ -314,7 +312,7 @@ exports.authorizeCloudWipe = onCall({ region: REGION, timeoutSeconds: 30 }, asyn
   if (result.error === 'pin-not-configured') throw new HttpsError('failed-precondition', 'يجب تعيين رمز PIN قبل تصفير السحابة.');
   if (result.error === 'locked') throw new HttpsError('resource-exhausted', 'تم إيقاف محاولات PIN مؤقتاً. حاول لاحقاً.');
   if (result.error === 'invalid-pin') throw new HttpsError('permission-denied', 'رمز PIN غير صحيح.');
-  return { ok: true, epoch, mode };
+  return { ok: true, epoch };
 });
 
 function normalizeArabicServer(value) {
