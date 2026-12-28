@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v184';
-  const g = window, BUILD = 'v187';
+  window.__ashourUpgradeLock = 'v195';
+  const g = window, BUILD = 'v195';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -925,7 +925,8 @@ header .theme-toggle{width:46px;height:46px}
     const bal = getClientRawBalance(c.id);
     const ok = await typedConfirm('حذف الزبون «' + esc(c.name) + '»', (bal > 0 ? '<div style="background:#ffe4e6;color:#9f1239;font-weight:900;border-radius:12px;padding:8px;margin-bottom:8px">عليه دين: ' + fmtCur(bal) + '</div>' : '') + '<small>يختفي من القوائم وتبقى فواتيره وسجلاته محفوظة (أرشفة) ولا يرجع من أي جهاز.</small>');
     if (!ok) return;
-    c.isDeleted = true; c.deletedAt = Date.now(); c._localTs = Date.now(); c._isDirty = true;
+    const now = Date.now();
+    c.isDeleted = true; c.deletedAt = now; c._localTs = now; c.updatedAt = now; c._isDirty = true;
     logAudit('حذف زبون', c.name + ' — الرصيد ' + fmtCur(bal));
     const saved = await saveToStorage();
     if (!saved) { delete c.isDeleted; delete c.deletedAt; return; }
