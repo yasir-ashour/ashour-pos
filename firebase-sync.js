@@ -186,6 +186,33 @@ const FireSync = {
     } catch (_) {}
   },
 
+  _isLocalCollectionEmpty(key) {
+    if (typeof state === 'undefined' || !Array.isArray(state[key])) return true;
+    const arr = state[key];
+    if (key === 'clients') {
+      return arr.filter((c) => c && !c.isDeleted && String(c.id) !== 'c1').length === 0;
+    }
+    if (key === 'products') {
+      return arr.filter((p) => p && !p.isDeleted).length <= 1;
+    }
+    return arr.length === 0;
+  },
+
+  _markLegacySweepPending(legacySweepKey, memKey) {
+    if (!this._pendingLegacySweeps) this._pendingLegacySweeps = [];
+    this._pendingLegacySweeps.push({ lsKey: legacySweepKey, memKey });
+  },
+
+  _flushLegacySweeps() {
+    if (!this._pendingLegacySweeps || !this._pendingLegacySweeps.length) return;
+    if (!this._legacySweepDone) this._legacySweepDone = new Set();
+    const list = this._pendingLegacySweeps.splice(0);
+    list.forEach(({ lsKey, memKey }) => {
+      this._legacySweepDone.add(memKey);
+      try { localStorage.setItem(lsKey, '1'); } catch (_) {}
+    });
+  },
+
   _rememberCloudDoc(col, docData) {
     if (!col || !docData || docData.id == null) return;
     const clean = this._cleanForCloud(docData);
@@ -497,17 +524,22 @@ const FireSync = {
       if (!legacySweepDone) {
         try { legacySweepDone = localStorage.getItem(legacySweepKey) === '1'; } catch (_) {}
       }
+      const localEmpty = this._isLocalCollectionEmpty(key);
       const needsLegacySweep = lastTs > 0 && !legacySweepDone;
+      const isDeltaQuery = lastTs > 0 && !needsLegacySweep && !localEmpty;
+      let isQueryBounded = isDeltaQuery;
+      let historicalPullPromise = null;
       let queryRef = colRef;
-      if (lastTs > 0 && !needsLegacySweep) {
+      if (isDeltaQuery) {
         // Re-read a small overlap so equal-millisecond writes are not skipped.
         queryRef = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 5000)));
       } else if (key === 'invoices') {
         const cutoff = Date.now() - (45 * 86400000);
         queryRef = colRef.where('ts', '>=', cutoff);
+        isQueryBounded = true;
         // Do not trust the denormalized "remaining" field for historical debt discovery:
         // older records may have a missing or stale zero value. Page through all older invoices.
-        (async () => {
+        historicalPullPromise = (async () => {
           let cursor = null;
           let page;
           do {
@@ -538,9 +570,7 @@ const FireSync = {
         if (isFirst) first = false;
         if (snap.metadata && snap.metadata.fromCache && this._loadedOnce && !snap.docChanges().length) return;
         if (needsLegacySweep && !(snap.metadata && snap.metadata.fromCache)) {
-          if (!this._legacySweepDone) this._legacySweepDone = new Set();
-          this._legacySweepDone.add(key + ':' + uid);
-          try { localStorage.setItem(legacySweepKey, '1'); } catch (_) {}
+          this._markLegacySweepPending(legacySweepKey, key + ':' + uid);
         }
 
         if (!Array.isArray(state[key])) state[key] = [];
@@ -556,9 +586,13 @@ const FireSync = {
           const arr = state[key];
           const idx = arr.findIndex((x) => String(x.id) === String(data.id));
           if (change.type === 'removed') {
-            if (idx > -1) { arr.splice(idx, 1); changed = true; }
-            this._cloudDocMap.delete(key + ':' + data.id);
-            if (typeof _cloudFp !== 'undefined' && _cloudFp) { try { _cloudFp.delete(key + ':' + data.id); } catch (_) {} }
+            // لا نحذف السجل من الذاكرة لمجرد خروجه من نافذة الاستعلام الزمني؛ الحذف الحقيقي يتم عبر isDeleted/tombstones
+            if (!isQueryBounded && idx > -1 && !arr[idx]._isDirty) {
+              arr.splice(idx, 1);
+              changed = true;
+              this._cloudDocMap.delete(key + ':' + data.id);
+              if (typeof _cloudFp !== 'undefined' && _cloudFp) { try { _cloudFp.delete(key + ':' + data.id); } catch (_) {} }
+            }
           } else if (this._isTombstoned(key, data.id)) {
             if (idx > -1) { arr.splice(idx, 1); changed = true; }
           } else if (idx > -1) {
@@ -574,7 +608,13 @@ const FireSync = {
         if (!snap.metadata.fromCache && maxTs > 0) {
           this._setLastSyncTs(uid, key, maxTs);
         }
-        if (isFirst) this._noteFirstCol(key);
+        if (isFirst) {
+          if (historicalPullPromise) {
+            historicalPullPromise.finally(() => this._noteFirstCol(key));
+          } else {
+            this._noteFirstCol(key);
+          }
+        }
         if (changed && (!isFirst || this._loadedOnce)) {
           if (key === 'tombstones') this._applyTombstones();
           if (['clients', 'invoices', 'payments', 'returns', 'directSales', 'tombstones'].includes(key) &&
@@ -628,20 +668,19 @@ const FireSync = {
       }
       // Existing installations may have a cursor while older documents have no _serverTs.
       // Sweep each affected collection once, then return to the bounded delta query.
+      const localEmpty = this._isLocalCollectionEmpty(key);
       const needsLegacySweep = lastTs > 0 && !legacySweepDone;
       let q = colRef;
-      if (lastTs > 0 && !needsLegacySweep) {
+      if (lastTs > 0 && !needsLegacySweep && !localEmpty) {
         q = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 5000)));
-      } else if (!needsLegacySweep && this._dateBoundedCols.includes(key)) {
+      } else if (!needsLegacySweep && !localEmpty && this._dateBoundedCols.includes(key)) {
         const cutoff = Date.now() - (60 * 86400000);
         q = colRef.where('ts', '>=', cutoff);
       }
       // Require a server result so cached data cannot advance the cursor or mark this collection loaded.
       const snap = await q.get({ source: 'server' });
       if (needsLegacySweep) {
-        if (!this._legacySweepDone) this._legacySweepDone = new Set();
-        this._legacySweepDone.add(key + ':' + uid);
-        try { localStorage.setItem(legacySweepKey, '1'); } catch (_) {}
+        this._markLegacySweepPending(legacySweepKey, key + ':' + uid);
       }
       if (!Array.isArray(state[key])) state[key] = [];
       let maxTs = lastTs;
@@ -785,7 +824,11 @@ const FireSync = {
     if (typeof window.recalculateAllClientAllocationsLocal === 'function') {
       try { window.recalculateAllClientAllocationsLocal(); } catch (e) { console.error('recalculate initial receivables', e); }
     }
-    if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state).catch(() => {});
+    if (window.AshourDB && typeof AshourDB.save === 'function') {
+      AshourDB.save(state).then((res) => {
+        if (!res || res.ok !== false) this._flushLegacySweeps();
+      }).catch(() => {});
+    }
     if (typeof ensureCookieProducts === 'function') { try { ensureCookieProducts(); } catch (_) {} }
     if (typeof refreshCategoryWidgets === 'function') refreshCategoryWidgets();
     if (typeof initPOSCategories === 'function') initPOSCategories();
@@ -1829,5 +1872,8 @@ window.handleGoogleLoginClick = function () {
 };
 
 window.addEventListener('DOMContentLoaded', () => {
-  setTimeout(() => FireSync.init(), 500);
+  // الانتظار حتى تنتهي loadFromStorage() في app.js لمنع الكتابة فوق البيانات المسحوبة من السحابة
+  setTimeout(() => {
+    if (!window.__ashourAppLoaded && !FireSync._initialized) FireSync.init();
+  }, 5000);
 });
