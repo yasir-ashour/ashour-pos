@@ -14,22 +14,22 @@ const upgrade = read('upgrade.js');
 const cloudFunctions = read('functions/index.js');
 const index = read('index.html');
 const sw = read('sw.js');
-  const versions = [...index.matchAll(/\?v=(\d+)/g)].map((m) => m[1]);
+
 test('index and service worker use one cache-busting version', () => {
-  const versions = [...index.matchAll(/\\?v=(\\d+)/g)].map((m) => m[1]);
+  const versions = [...index.matchAll(/\?v=(\d+)/g)].map((m) => m[1]);
   assert.ok(versions.length > 0);
   assert.deepEqual([...new Set(versions)], ['188']);
-  assert.match(sw, /const V = '\\?v=188';/);
+  assert.match(sw, /const V = '\?v=188';/);
   assert.match(sw, /ashour-pos-v188/);
 });
 
 test('delta queries use a safe overlap instead of strict greater-than', () => {
   assert.match(firebaseSync, /where\('_serverTs', '>=', new Date\(Math\.max\(0, lastTs - 5000\)\)\)/);
   assert.doesNotMatch(firebaseSync, /where\('_serverTs', '>', new Date\(lastTs\)\)/);
-  assert.match(localSync, /_fp\(clean\)\s*\{[\s\S]*?return JSON\.stringify\(clean\);/);
+});
 
 test('local sync fingerprint compares the complete cleaned record', () => {
-  assert.match(localSync, /_fp\(clean\)\s*\{[\\s\\S]*?return JSON\.stringify\(clean\);/);
+  assert.match(localSync, /_fp\(clean\)\s*\{[\s\S]*?return JSON\.stringify\(clean\);/);
 });
 
 test('blocked cloud records are not automatically retried or counted as pending', () => {
@@ -39,11 +39,11 @@ test('blocked cloud records are not automatically retried or counted as pending'
 });
 
 test('full cloud replacement is authorized by the server before setting wipeLock', () => {
-  const auth = firebaseSync.indexOf('await authorizeReplace({ pin, epoch, mode: \'replace\' })');
+  const auth = firebaseSync.indexOf('await authorizeReplace({ pin, epoch, mode: \\'replace\\' })');
   const lock = firebaseSync.indexOf('await this._settingsRef(uid).set({', auth);
   assert.ok(auth >= 0 && lock > auth);
   assert.match(firebaseSync.slice(lock, lock + 500), /wipeAuthorized: true/);
-  assert.match(printer, /window\.addEventListener\('load',[\s\S]*?mountPanel\(\)/);
+  assert.match(cloudFunctions, /const mode = requestedMode === 'replace' \? 'replace' : 'clear';/);
 });
 
 test('historical invoices are not filtered by the denormalized remaining field', () => {
@@ -52,7 +52,7 @@ test('historical invoices are not filtered by the denormalized remaining field',
 });
 
 test('printer settings panel is mounted during page load', () => {
-  assert.match(printer, /window\.addEventListener\('load',[\\s\\S]*?mountPanel\(\)/);
+  assert.match(printer, /window\.addEventListener\('load',[\s\S]*?mountPanel\(\)/);
 });
 
 test('client and invoice deletion use the PIN-protected archive callable', () => {
