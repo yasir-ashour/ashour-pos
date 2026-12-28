@@ -30,6 +30,7 @@ const FireSync = {
   _quotaBlocked: false,
   _listenUid: null,
   _firstCols: null,
+  _failedCols: new Set(),
   _settingsFirst: false,
   _tombSet: new Set(),
   _cloudDocMap: new Map(),
@@ -473,7 +474,7 @@ const FireSync = {
       let queryRef = colRef;
       if (lastTs > 0) {
         // استعلام بتوقيت الخادم _serverTs فقط بدون إعادة تنزيل آخر 24 ساعة
-        queryRef = colRef.where('_serverTs', '>', new Date(lastTs));
+        queryRef = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 2000)));
       } else if (key === 'invoices') {
         const cutoff = Date.now() - (45 * 86400000);
         queryRef = colRef.where('ts', '>=', cutoff);
@@ -485,9 +486,18 @@ const FireSync = {
           if (incoming.length) {
             state.invoices = this._mergeById(state.invoices || [], incoming, 'invoices');
             this._applyTombstones();
+            if (typeof window.recalculateAllClientAllocationsLocal === 'function') {
+              try { window.recalculateAllClientAllocationsLocal(); } catch (_) {}
+            }
             if (this._loadedOnce) this._scheduleRemoteRefresh(false);
           }
-        }).catch(() => {});
+        }).catch((err) => {
+          console.error('open invoices fetch', err);
+          if (!this._failedCols) this._failedCols = new Set();
+          this._failedCols.add('invoices:open');
+          this._lastError = 'تعذر جلب بعض الفواتير المفتوحة القديمة: ' + ((err && (err.message || err.code)) || '');
+          this._updateLoginUI(this.currentUser);
+        });
       }
 
       const unsub = queryRef.onSnapshot({ includeMetadataChanges: true }, (snap) => {
@@ -527,6 +537,7 @@ const FireSync = {
         if (!snap.metadata.fromCache && maxTs > 0) {
           this._setLastSyncTs(uid, key, maxTs);
         }
+        if (!snap.metadata.fromCache && this._failedCols) this._failedCols.delete(key);
         if (isFirst) this._noteFirstCol(key);
         if (changed && (!isFirst || this._loadedOnce)) {
           if (key === 'tombstones') this._applyTombstones();
@@ -538,9 +549,10 @@ const FireSync = {
         }
       }, (err) => {
         console.error('listen ' + key, err);
+        if (!this._failedCols) this._failedCols = new Set();
+        this._failedCols.add(key);
         if (this._stopForQuota(err)) return;
-        this._lastError = (err && (err.message || err.code)) || 'تعذر الاستماع';
-        this._noteFirstCol(key);
+        this._lastError = 'تعذر الاستماع للمجموعة (' + key + '): ' + ((err && (err.message || err.code)) || 'خطأ اتصال');
         this._updateLoginUI(this.currentUser);
       });
       this._unsubscribes.push(unsub);
@@ -574,7 +586,7 @@ const FireSync = {
       const lastTs = Number(syncMap[key]) || 0;
       let q = colRef;
       if (lastTs > 0) {
-        q = colRef.where('_serverTs', '>', new Date(lastTs));
+        q = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 2000)));
       } else if (this._dateBoundedCols.includes(key)) {
         const cutoff = Date.now() - (60 * 86400000);
         q = colRef.where('ts', '>=', cutoff);
@@ -618,10 +630,15 @@ const FireSync = {
     };
 
     try {
-      await Promise.all(deltaCols.map((k) => fetchCol(k).catch((err) => {
+      await Promise.all(deltaCols.map((k) => fetchCol(k).then(() => {
+        if (this._failedCols) this._failedCols.delete(k);
+      }).catch((err) => {
         console.error('delta pull ' + k, err);
+        if (!this._failedCols) this._failedCols = new Set();
+        this._failedCols.add(k);
+        this._lastError = 'تعذر تحميل بعض المجموعات (' + Array.from(this._failedCols).join(', ') + '). اضغط إعادة المحاولة.';
         this._stopForQuota(err);
-        if (notifyFirst) this._noteFirstCol(k);
+        this._updateLoginUI(this.currentUser);
       })));
       if (tombChanged) this._applyTombstones();
       if (anyChanged && typeof window.recalculateAllClientAllocationsLocal === 'function') {
@@ -834,6 +851,7 @@ const FireSync = {
       printerWidth: Number(s.printerWidth) === 58 ? 58 : 80,
       printSettings: (s.printSettings && typeof s.printSettings === 'object') ? s.printSettings : null,
       darkMode: !!s.darkMode,
+      role: (s.settings && s.settings.role === 'cashier') ? 'cashier' : 'admin',
       invoiceCounter: Number(s.invoiceCounter) || 1000,
       cloudEpoch: Number(s.cloudEpoch) || 0,
       // PIN hashes are never synchronized in public store settings.
@@ -853,6 +871,7 @@ const FireSync = {
       printerWidth: Number(r.printerWidth) === 58 ? 58 : 80,
       printSettings: (r.printSettings && typeof r.printSettings === 'object') ? r.printSettings : null,
       darkMode: !!r.darkMode,
+      role: r.role === 'cashier' ? 'cashier' : 'admin',
       invoiceCounter: Number(r.invoiceCounter) || 0,
       cloudEpoch: Number(r.cloudEpoch) || 0,
       // PIN hashes are stored only in the server-protected security subcollection.
@@ -991,6 +1010,7 @@ const FireSync = {
     if (Number(remote.printerWidth) === 58 || Number(remote.printerWidth) === 80) state.printerWidth = Number(remote.printerWidth);
     if (remote.printSettings && typeof remote.printSettings === 'object') state.printSettings = remote.printSettings;
     if (typeof remote.darkMode === 'boolean') state.darkMode = remote.darkMode;
+    if (remote.role === 'cashier' || remote.role === 'admin') state.settings = { ...(state.settings || {}), role: remote.role };
     if (Number(remote.invoiceCounter) > 0) state.invoiceCounter = Math.max(Number(state.invoiceCounter) || 0, Number(remote.invoiceCounter));
     if (remoteEpoch) state.cloudEpoch = Math.max(Number(state.cloudEpoch) || 0, remoteEpoch);
     state.settingsUpdatedAt = remoteTs || state.settingsUpdatedAt || 0;
@@ -1264,6 +1284,7 @@ const FireSync = {
       (Array.isArray(data[col]) ? data[col] : []).forEach((item) => {
         if (!item || item.id == null) return;
         if (col !== 'tombstones' && this._isTombstoned(col, item.id)) return;
+        if (Number(item._cloudFail) >= 3) return;
         if (item._mirroredAt && !item._isDirty && Number(item._mirroredAt) >= this._touched(item)) return;
         ops.push(AshourDB.enqueueSync({
           key: col + ':' + String(item.id),
@@ -1319,6 +1340,7 @@ const FireSync = {
       (Array.isArray(data[col]) ? data[col] : []).forEach((item) => {
         if (!item || item.id == null) return;
         if (col !== 'tombstones' && this._isTombstoned(col, item.id)) return;
+        if (Number(item._cloudFail) >= 3) return;
         if (item._mirroredAt && !item._isDirty && Number(item._mirroredAt) >= this._touched(item)) return;
         const k = col + ':' + String(item.id);
         seenKeys.add(k);
@@ -1436,10 +1458,10 @@ const FireSync = {
       ]);
     } catch (e) {
       if (activeEntries.length === 1) {
-        activeEntries[0].item._cloudFail = (Number(activeEntries[0].item._cloudFail) || 0) + 1;
-        // إبقاء _isDirty حتى يُرفع لاحقاً أو يُعاد عبر زر إعادة المحاولة
-        console.error('تخطّي وثيقة لم تُرفع', activeEntries[0].col, activeEntries[0].item && activeEntries[0].item.id, e);
-        this._lastError = 'تعذر رفع بعض السجلات: ' + ((e && (e.message || e.code)) || '');
+        const failCount = (Number(activeEntries[0].item._cloudFail) || 0) + 1;
+        activeEntries[0].item._cloudFail = failCount;
+        console.error('تخطّي وثيقة لم تُرفع', activeEntries[0].col, activeEntries[0].item && activeEntries[0].item.id, '(attempt ' + failCount + ')', e);
+        this._lastError = 'تعذر رفع ' + activeEntries[0].col + '/' + (activeEntries[0].item && activeEntries[0].item.id) + (failCount >= 3 ? ' (توقفت المحاولات التلقائية — راجع الصلاحيات)' : ': ' + ((e && (e.message || e.code)) || ''));
         return;
       }
       const mid = Math.ceil(activeEntries.length / 2);
@@ -1491,6 +1513,7 @@ const FireSync = {
     }
     this._quotaBlocked = false;
     this._lastError = '';
+    if (this._failedCols) this._failedCols.clear();
     this._retryDelay = 4000;
     clearTimeout(this._retryTimer);
     this._updateLoginUI(this.currentUser);
@@ -1520,7 +1543,8 @@ const FireSync = {
     const headerStatus = document.getElementById('syncStatus');
     const retryBtn = document.getElementById('settingsRetrySyncBtn');
     const errDetailEl = document.getElementById('settingsSyncErrorDetail');
-    const err = this._lastError ? String(this._lastError).slice(0, 180) : '';
+    const failedList = this._failedCols && this._failedCols.size ? Array.from(this._failedCols).join('، ') : '';
+    const err = failedList ? ('مجموعات لم تكتمل مزامنتها: ' + failedList) : (this._lastError ? String(this._lastError).slice(0, 180) : '');
     const pendingCount = this._pendingUploadCount();
     const syncAge = this._syncStartedAt ? Date.now() - this._syncStartedAt : 0;
     const spinning = this._isSyncing && syncAge < 20000;
@@ -1728,13 +1752,20 @@ const FireSync = {
           throw new Error('تعذر حفظ علامة الاستعادة المحلية؛ أوقف الاستبدال لحماية البيانات.');
         }
 
+        if (window.firebase && firebase.functions && typeof window.askArchivePin === 'function') {
+          const pin = await window.askArchivePin();
+          if (!pin) throw new Error('تم إلغاء الاستعادة؛ لم تتغير بيانات السحابة.');
+          const authorizeWipe = firebase.functions().httpsCallable('authorizeCloudWipe');
+          await authorizeWipe({ pin, epoch });
+        }
         await this._settingsRef(uid).set({
           ...this._settingsView(data),
           cloudEpoch: epoch,
           wipeLock: true,
+          wipeAuthorized: true,
           wipeMode: 'replace',
           updatedAt: Date.now()
-        });
+        }, { merge: true });
         lockSet = true;
         resumeListener = false;
 
@@ -1746,9 +1777,8 @@ const FireSync = {
           ? await AshourDB.getSyncQueue()
           : [];
         // ادمج العمليات المحلية المعلقة قبل تفريغ الطابور حتى لا تضيع أثناء الاستبدال.
-        if (window.AshourDB && typeof AshourDB.getSyncQueue === 'function') {
-          const queued = await AshourDB.getSyncQueue();
-          (Array.isArray(queued) ? queued : []).forEach((op) => {
+        if (Array.isArray(queuedOps) && queuedOps.length) {
+          queuedOps.forEach((op) => {
             if (!op || !this._syncCollections.includes(op.col) || !op.payload || op.payload.id == null) return;
             const key = op.col;
             const merged = this._mergeById(data[key] || [], [op.payload], key);
@@ -1819,6 +1849,7 @@ const FireSync = {
           updatedAt: Date.now()
         };
         delete cleanSettings.wipeLock;
+        delete cleanSettings.wipeAuthorized;
         delete cleanSettings.wipeMode;
         await this._settingsRef(uid).set(cleanSettings);
         try { localStorage.removeItem(recoveryKey); } catch (_) {}
