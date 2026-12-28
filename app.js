@@ -1787,11 +1787,11 @@ async function _checkoutPOSInner(shouldPrint = true) {
     const priceModeLabel = getActivePriceType() === 'wholesale' ? 'جملة' : 'تجزئة';
     const invId = nextInvoiceNumber();
 
-    // لا نسمح بتعديل فاتورة قائمة قبل اعتماد أرشفة نسختها السابقة على الخادم.
+    // نطلب تأكيد المستخدم ثم ننفذ الأرشفة محلياً ونرفعها عبر مزامنة Firestore.
     if (oldInv) {
       const archiveResult = await requestSecureArchive('invoices', oldInv.id, {
         action: 'replace', replacementId: invId,
-        auditType: 'تعديل فاتورة', auditDetails: `${oldInv.id} ← `${invId}`
+        auditType: 'تعديل فاتورة', auditDetails: `${oldInv.id} ← ${invId}`
       });
       if (!archiveResult || !archiveResult.ok) return;
       oldInvoiceArchiveSnapshot = {};
@@ -2186,10 +2186,6 @@ async function requestSecureArchive(collection, docId, options = {}) {
     return confirmation.isConfirmed ? { ok: true, local: true } : { ok: false, cancelled: true };
   }
   if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
-    if (op.action === 'replace') {
-      warn('الاتصال مطلوب', 'لا يمكن أرشفة الفاتورة الأصلية للتعديل دون اتصال. لم يتم حفظ أي تغيير.');
-      return { ok: false, offline: true };
-    }
     return enqueuePendingArchive(op);
   }
   const pin = await askArchivePin();
