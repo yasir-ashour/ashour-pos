@@ -40,12 +40,12 @@
     const s = settings(), sale = s.templates.sale, pay = s.templates.payment;
     let style = $('ashourPrinterDynamicStyle');
     if (!style) { style = document.createElement('style'); style.id = 'ashourPrinterDynamicStyle'; document.head.appendChild(style); }
-    const saleWidth = Number(state.printerWidth) === 58 ? '45mm' : '70mm';
+    const saleWidth = Number(state.printerWidth) === 58 ? '49mm' : '67mm';
     const payWidth = Number(state.printerWidth) === 58 ? '45mm' : '66mm';
     const payZoom = Math.max(.8, Math.min(1.7, Number(pay.fontSize || 13) / 13));
     style.textContent =
       '@media print {@page{size:' + (Number(state.printerWidth) === 58 ? '58mm' : '80mm') + ' auto;margin:0}' +
-      '#printableReceipt{zoom:1!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;margin:0!important;position:relative!important;left:50%!important;right:auto!important;transform:translateX(-50%)!important;box-sizing:border-box!important;}' +
+      '#printableReceipt{zoom:1!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;margin:0 auto!important;position:static!important;left:auto!important;right:auto!important;transform:none!important;box-sizing:border-box!important;}' +
       '#printableReceipt img{display:' + (sale.showLogo ? 'block' : 'none') + '!important;}' +
       '#printablePaymentReceipt{zoom:' + payZoom + '!important;width:' + payWidth + '!important;max-width:' + payWidth + '!important;margin-left:auto!important;margin-right:auto!important;position:static!important;left:auto!important;right:auto!important;transform:none!important;box-sizing:border-box!important;}' +
       '#printablePaymentReceipt img{display:' + (pay.showLogo ? 'block' : 'none') + '!important;}' +
