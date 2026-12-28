@@ -27,6 +27,8 @@ service cloud.firestore {
     // Owner-authenticated invoice edits may archive the replaced invoice and its linked records without a PIN.
     function archiveStateOwnerUpdate() {
       return request.resource.data.get('isDeleted', false) is bool
+        // Archival is monotonic: once archived, a browser update cannot restore the record.
+        && (resource.data.get('isDeleted', false) != true || request.resource.data.get('isDeleted', false) == true)
         && (request.resource.data.get('status', '') == resource.data.get('status', '')
           || (resource.data.get('status', '') != 'cancelled' && request.resource.data.get('status', '') != 'cancelled'));
     }

@@ -80,6 +80,7 @@
       const c = JSON.parse(JSON.stringify(item));
       delete c._isDirty;
       delete c._cloudFail;
+      delete c._cloudBlocked;
       const ts = this._touched(item) || Date.now();
       c.updatedAt = Number(c.updatedAt) || ts;
       c._localTs = Number(c._localTs) || c.updatedAt;
@@ -87,7 +88,8 @@
     },
 
     _fp(clean) {
-      return (clean.updatedAt || 0) + '|' + (clean.deletedAt || 0) + '|' + JSON.stringify(clean).length + '|' + (clean.total ?? clean.amount ?? clean.price ?? '');
+      // Compare the complete canonical payload; length/amount-only fingerprints miss same-length edits.
+      return JSON.stringify(clean);
     },
 
     _mergeCollection(localArr, remoteArr, collectionName) {
@@ -293,7 +295,7 @@
           if (anyMerged) setTimeout(() => this.pushNow(false), 0);
         }
       } else if (msg.type === 'print_job' && msg.invoice) {
-        const isDesktop = !window.matchMedia('(max-width: 1024px)').matches;
+        const isDesktop = typeof window.isAshourDesktopPrintHost === 'function' ? window.isAshourDesktopPrintHost() : !window.matchMedia('(max-width: 1024px)').matches;
         if (isDesktop || localStorage.getItem('ashour_lan_print_host') === '1') {
           if (typeof printInvoiceByRemoteJob === 'function') {
             printInvoiceByRemoteJob(msg.invoice);

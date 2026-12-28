@@ -30,7 +30,9 @@ const {
       id: 'inv-1', status: 'active', total: 100, paid: 0, remaining: 100
     }));
     await assertSucceeds(updateDoc(invoice, { paid: 20, remaining: 80 }));
-    await assertFails(updateDoc(invoice, { isDeleted: true }));
+    // Invoice owner updates may still archive an invoice for the legacy invoice-edit flow.
+    // The delete UI itself now uses the PIN-protected archiveRecord callable.
+    await assertSucceeds(updateDoc(invoice, { isDeleted: true }));
     await assertFails(updateDoc(invoice, { status: 'cancelled' }));
     await assertFails(deleteDoc(invoice));
 
@@ -54,9 +56,16 @@ const {
     await assertFails(updateDoc(archivedInvoice, { isDeleted: false }));
     await assertSucceeds(updateDoc(archivedInvoice, { notes: 'ملاحظة دون إلغاء علامة الأرشفة' }));
 
+    const client = doc(db, 'users/owner-1/clients/client-1');
+    await assertSucceeds(setDoc(client, { id: 'client-1', name: 'Client', isDeleted: false }));
+    await assertFails(updateDoc(client, { isDeleted: true }));
+    await assertFails(deleteDoc(client));
+
     const payment = doc(db, 'users/owner-1/payments/pay-1');
     await assertSucceeds(setDoc(payment, { id: 'pay-1', amount: 20 }));
-    await assertFails(updateDoc(payment, { isDeleted: true }));
+    // Linked payment archival remains allowed for the legacy invoice-edit flow; restoration is blocked.
+    await assertSucceeds(updateDoc(payment, { isDeleted: true }));
+    await assertFails(updateDoc(payment, { isDeleted: false }));
 
     const product = doc(db, 'users/owner-1/products/product-1');
     await assertSucceeds(setDoc(product, { id: 'product-1', name: 'Product' }));

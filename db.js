@@ -306,12 +306,18 @@
       try {
         const raw = localStorage.getItem(LS_KEY);
         if (raw) {
-          s.localStorage = 'متاح ✓';
+          s.localStorage = 'متاح ✓ (نسخة احتياطية)';
           s.localStorageSize = new Blob([raw]).size;
+        } else if (s.indexedDB === 'متاح ✓') {
+          // The full state is intentionally kept in IndexedDB; legacy localStorage copies are evicted after save.
+          s.localStorage = 'غير مستخدم حالياً (البيانات الأساسية في IndexedDB)';
         }
       } catch (_) {}
       try {
-        if (localStorage.getItem(LS_CLIENTS_KEY)) s.clientsInstant = 'متاح ✓ (لحظي)';
+        const legacyClients = localStorage.getItem(LS_CLIENTS_KEY);
+        s.clientsInstant = legacyClients
+          ? 'متاح ✓ (نسخة قديمة)'
+          : (s.indexedDB === 'متاح ✓' ? 'مدمج ضمن تخزين IndexedDB الأساسي' : 'غير متاح');
       } catch (_) {}
       if (navigator.storage && navigator.storage.estimate) {
         try {
