@@ -2082,36 +2082,23 @@ async function loadOrderToPOS(orderId) {
 window.loadOrderToPOS = loadOrderToPOS;
 
 /* ---------- Local archive PIN and Spark-compatible archive flow ---------- */
-/* Local archive PIN: per-device, PBKDF2-SHA256. Not cloud-enforced security. */
-function archivePinStorageKey() {
-  const uid = window.firebaseAuth && window.firebaseAuth.currentUser ? window.firebaseAuth.currentUser.uid : 'local';
-  return 'ashour_archive_pin_v1_' + String(uid);
-}
-function getLocalArchivePin() {
-  try { return JSON.parse(localStorage.getItem(archivePinStorageKey()) || 'null'); } catch (_) { return null; }
-}
-function archiveHex(bytes) { return Array.from(new Uint8Array(bytes)).map(x => x.toString(16).padStart(2, '0')).join(''); }
-function archiveUnhex(hex) { return new Uint8Array(String(hex).match(/.{2}/g).map(x => parseInt(x,16))); }
-async function archivePinDigest(pin, salt) {
-  if (!window.crypto || !window.crypto.subtle) throw new Error('المتصفح لا يدعم التشفير الآمن.');
-  const key = await window.crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
-  return archiveHex(await window.crypto.subtle.deriveBits({name:'PBKDF2',salt:archiveUnhex(salt),iterations:210000,hash:'SHA-256'},key,256));
-}
-async function saveLocalArchivePin(pin) {
-  const saltBytes = new Uint8Array(16); window.crypto.getRandomValues(saltBytes);
-  const salt = archiveHex(saltBytes);
-  const record = {algorithm:'PBKDF2-SHA256',salt,hash:await archivePinDigest(pin,salt),attempts:0,lockedUntil:0};
-  localStorage.setItem(archivePinStorageKey(),JSON.stringify(record));
-}
-async function checkLocalArchivePin(pin) {
-  const r = getLocalArchivePin();
-  if (!r || r.algorithm !== 'PBKDF2-SHA256') return false;
-  if (Number(r.lockedUntil)>Date.now()) throw new Error('تم إيقاف المحاولات مؤقتاً. حاول لاحقاً.');
-  const ok = await archivePinDigest(pin,r.salt) === r.hash;
-  r.attempts = ok ? 0 : (Number(r.attempts)||0)+1;
-  if (r.attempts>=5) { r.attempts=0; r.lockedUntil=Date.now()+30000; }
-  localStorage.setItem(archivePinStorageKey(),JSON.stringify(r));
-  return ok;
+/* Deletion confirmation: require the exact Arabic word, with no PIN. */
+async function confirmArchiveDeletion() {
+  const r = await Swal.fire({
+    title: 'تأكيد الحذف',
+    text: 'للمتابعة اكتب كلمة حذف',
+    input: 'text',
+    inputPlaceholder: 'اكتب حذف',
+    inputAttributes: { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' },
+    showCancelButton: true,
+    confirmButtonText: 'تأكيد الحذف',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#d33',
+    inputValidator: value => String(value || '').trim() === 'حذف'
+      ? null
+      : 'يجب كتابة كلمة حذف بشكل صحيح'
+  });
+  return !!r.isConfirmed;
 }
 
 function ensurePendingArchiveQueue() {
@@ -2162,15 +2149,7 @@ function applyServerArchiveResult(op, result) {
   }
 }
 
-async function askArchivePin() {
-  const r = await Swal.fire({title:'تأكيد الأرشفة برمز PIN',input:'password',inputPlaceholder:'أدخل رمز الحماية المكوّن من 4 أرقام',inputAttributes:{maxlength:4,inputmode:'numeric',autocomplete:'current-password'},showCancelButton:true,confirmButtonText:'تحقق وأرشف',cancelButtonText:'إلغاء',confirmButtonColor:'#0F5C4E',inputValidator:value=>!/^\d{4}$/.test(String(value||''))?'أدخل أربعة أرقام صحيحة':null});
-  if (!r.isConfirmed) return null;
-  try {
-    if (!(await checkLocalArchivePin(String(r.value)))) { await warn('رمز PIN غير صحيح','الرمز المحلي غير صحيح. بعد خمس محاولات خاطئة يتوقف الإدخال 30 ثانية.','error'); return null; }
-    return String(r.value);
-  } catch(e) { await warn('تعذر التحقق',e.message||'تعذر التحقق من الرمز.','error'); return null; }
-}
-window.askArchivePin = askArchivePin;
+window.confirmArchiveDeletion = confirmArchiveDeletion;
 
 async function enqueuePendingArchive(op) {
   const queue = ensurePendingArchiveQueue();
@@ -2178,7 +2157,7 @@ async function enqueuePendingArchive(op) {
     queue.push({ ...op, id: 'pending_archive_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), requestedAt: Date.now() });
     await saveToStorage({ touchTime: false });
   }
-  toast('انقطع الإنترنت: حُفظ طلب الأرشفة محلياً، وسيُطلب رمز PIN عند عودة الاتصال.');
+  toast('انقطع الإنترنت: حُفظ طلب الحذف محلياً وسيُنفّذ بعد عودة الاتصال.');
   return { queued: true };
 }
 
@@ -2290,7 +2269,7 @@ async function releaseInvoiceArchiveLock(db, uid, invoiceId, lockToken) {
   }
 }
 
-async function executePendingArchive(op, pin) {
+async function executePendingArchive(op) {
   const allowed = ['invoices','payments','returns','purchases','companyPayments','personDebts','dailyCloses','orders','directSales','noInvoiceItems','refunds','heldInvoices','products','companies'];
   if (!op || !allowed.includes(op.collection) || !op.docId || String(op.docId).length > 180 || String(op.docId).includes('/')) {
     throw new Error('طلب الأرشفة غير صالح.');
@@ -2484,7 +2463,7 @@ async function executePendingArchive(op, pin) {
     } else {
       if (target.isDeleted !== true) {
         batch.update(targetRef, {
-          isDeleted: true, deletedAt: now, deletedReason: 'pin_authorized_archive',
+          isDeleted: true, deletedAt: now, deletedReason: 'user_confirmed_delete',
           updatedAt: now, _localTs: now, _serverTs: FieldValue.serverTimestamp()
         });
         localPatch = {
@@ -2517,28 +2496,48 @@ async function executePendingArchive(op, pin) {
   }
 }
 async function requestSecureArchive(collection, docId, options = {}) {
-  const op={collection,docId:String(docId),action:options.action||'archive',replacementId:options.replacementId||null,productId:options.productId||null,productIndex:options.productIndex==null?null:options.productIndex,auditType:options.auditType||'أرشفة سجل',auditDetails:options.auditDetails||''};
-  const pin=await askArchivePin(); if(!pin) return {cancelled:true};
-  try { return {ok:true,result:await executePendingArchive(op,pin)}; }
-  catch(e) { console.error('local archive',e); await warn('تعذر الأرشفة',e.message||'تعذر تنفيذ الأرشفة.','error'); return {ok:false,error:e}; }
+  const op = {
+    collection,
+    docId: String(docId),
+    action: options.action || 'archive',
+    replacementId: options.replacementId || null,
+    productId: options.productId || null,
+    productIndex: options.productIndex == null ? null : options.productIndex,
+    auditType: options.auditType || 'أرشفة سجل',
+    auditDetails: options.auditDetails || ''
+  };
+  if (!(await confirmArchiveDeletion())) return { cancelled: true };
+  try {
+    return { ok: true, result: await executePendingArchive(op) };
+  } catch (e) {
+    console.error('archive', e);
+    await warn('تعذر الأرشفة', e.message || 'تعذر تنفيذ الأرشفة.', 'error');
+    return { ok: false, error: e };
+  }
 }
 
 async function requestSecureArchiveBatch(collection, ids, options = {}) {
-  const unique=[...new Set((ids||[]).map(String))]; if(!unique.length) return {ok:true};
-  const pin=await askArchivePin(); if(!pin) return {cancelled:true};
-  const completed=[];
-  try { for(const id of unique) { await executePendingArchive({collection,docId:id,action:'archive',auditType:options.auditType||'أرشفة سجلات',auditDetails:options.auditDetails||''},pin); completed.push(id); } return {ok:true,results:completed}; }
-  catch(e) { await warn('تعذر الأرشفة','اكتملت أرشفة '+completed.length+' من '+unique.length+' سجلات قبل التوقف: '+(e.message||''),'error'); return {ok:false,error:e,completed}; }
+  const unique = [...new Set((ids || []).map(String))];
+  if (!unique.length) return { ok: true };
+  if (!(await confirmArchiveDeletion())) return { cancelled: true };
+  const completed = [];
+  try {
+    for (const id of unique) {
+      await executePendingArchive({
+        collection,
+        docId: id,
+        action: 'archive',
+        auditType: options.auditType || 'أرشفة سجلات',
+        auditDetails: options.auditDetails || ''
+      });
+      completed.push(id);
+    }
+    return { ok: true, results: completed };
+  } catch (e) {
+    await warn('تعذر الأرشفة', 'اكتملت أرشفة ' + completed.length + ' من ' + unique.length + ' سجلات قبل التوقف: ' + (e.message || ''), 'error');
+    return { ok: false, error: e, completed };
+  }
 }
-
-async function ensureArchivePinConfigured() {
-  const record=getLocalArchivePin();
-  if(record&&record.algorithm==='PBKDF2-SHA256') return true;
-  const r=await Swal.fire({title:'تعيين رمز الأرشفة المحلي',text:'عيّن رمزاً من أربعة أرقام على هذا الجهاز. كرر التعيين على بقية الأجهزة. الرمز محلي ولا يوفر حماية سحابية قوية.',input:'password',inputPlaceholder:'رمز جديد من 4 أرقام',inputAttributes:{maxlength:4,inputmode:'numeric',autocomplete:'new-password'},confirmButtonText:'تعيين الرمز',confirmButtonColor:'#0F5C4E',allowOutsideClick:false,allowEscapeKey:false,showCancelButton:false,inputValidator:value=>!/^\d{4}$/.test(String(value||''))?'يجب إدخال أربعة أرقام':null});
-  if(!r.isConfirmed) return false;
-  await saveLocalArchivePin(String(r.value)); toast('تم تعيين رمز الأرشفة المحلي على هذا الجهاز.'); return true;
-}
-window.ensureArchivePinConfigured = ensureArchivePinConfigured;
 
 function queuePendingInvoiceEditRestore(invoiceId, replacementId) {
   if (!Array.isArray(state.pendingInvoiceEditRestores)) state.pendingInvoiceEditRestores = [];
@@ -2707,21 +2706,19 @@ let _flushingArchiveQueue = false;
 async function flushPendingArchives() {
   if (_flushingArchiveQueue) return;
   const queue = ensurePendingArchiveQueue();
-  if (!queue.length) return;
+  if (!queue.length || !navigator.onLine) return;
   _flushingArchiveQueue = true;
   try {
     while (queue.length && navigator.onLine) {
       const op = queue[0];
-      const pin = await askArchivePin();
-      if (!pin) break;
       try {
-        await executePendingArchive(op, pin);
+        await executePendingArchive(op);
         queue.shift();
         await saveToStorage({ touchTime: false });
-        toast('تم اعتماد طلب الأرشفة المعلّق على السحابة.');
+        toast('تم تنفيذ طلب الحذف المعلّق على السحابة.');
       } catch (e) {
         console.error('flushPendingArchives', e);
-        await warn('تعذر تنفيذ الطلب المعلّق', (e && e.message) || 'تحقق من رمز PIN والاتصال ثم أعد المحاولة.', 'error');
+        await warn('تعذر تنفيذ الطلب المعلّق', (e && e.message) || 'تحقق من الاتصال والمزامنة ثم أعد المحاولة.', 'error');
         break;
       }
     }
@@ -2730,11 +2727,10 @@ async function flushPendingArchives() {
   }
 }
 window.flushPendingArchives = flushPendingArchives;
-window.addEventListener('online', () => setTimeout(async () => { await ensureArchivePinConfigured(); await flushPendingInvoiceEditRestores(); await flushPendingArchives(); }, 800));
+window.addEventListener('online', () => setTimeout(async () => { await flushPendingInvoiceEditRestores(); await flushPendingArchives(); }, 800));
 if (window.firebaseAuth && typeof window.firebaseAuth.onAuthStateChanged === 'function') {
   window.firebaseAuth.onAuthStateChanged(user => {
     if (user) setTimeout(async () => {
-      await ensureArchivePinConfigured();
       await flushPendingInvoiceEditRestores();
       await flushPendingArchives();
     }, 1200);
