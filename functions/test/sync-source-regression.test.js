@@ -11,16 +11,18 @@ const firebaseSync = read('firebase-sync.js');
 const localSync = read('local-sync.js');
 const printer = read('printer-settings.js');
 const upgrade = read('upgrade.js');
-const cloudFunctions = read('functions/index.js');
+const app = read('app.js');
+const firebaseConfig = JSON.parse(read('firebase.json'));
+const deployWorkflow = read('.github/workflows/deploy-firebase-security.yml');
 const index = read('index.html');
 const sw = read('sw.js');
 
 test('index and service worker use one cache-busting version', () => {
   const versions = [...index.matchAll(/\?v=(\d+)/g)].map((m) => m[1]);
   assert.ok(versions.length > 0);
-  assert.deepEqual([...new Set(versions)], ['188']);
-  assert.match(sw, /const V = '\?v=188';/);
-  assert.match(sw, /ashour-pos-v188/);
+  assert.deepEqual([...new Set(versions)], ['189']);
+  assert.match(sw, /const V = '\?v=189';/);
+  assert.match(sw, /ashour-pos-v189/);
 });
 
 test('delta queries use a safe overlap instead of strict greater-than', () => {
@@ -38,12 +40,18 @@ test('blocked cloud records are not automatically retried or counted as pending'
   assert.match(firebaseSync, /failed\.item\._cloudFail >= 3/);
 });
 
-test('full cloud replacement is authorized by the server before setting wipeLock', () => {
-  const auth = firebaseSync.indexOf("await authorizeReplace({ pin, epoch, mode: 'replace' })");
-  const lock = firebaseSync.indexOf('await this._settingsRef(uid).set({', auth);
-  assert.ok(auth >= 0 && lock > auth);
-  assert.match(firebaseSync.slice(lock, lock + 500), /wipeAuthorized: true/);
-  assert.match(cloudFunctions, /const mode = requestedMode === 'replace' \? 'replace' : 'clear';/);
+test('archive operations use Firebase client SDK and typed delete confirmation without callable functions', () => {
+  assert.match(app, /async function confirmArchiveDeletion/);
+  assert.match(app, /inputPlaceholder:.*حذف/);
+  assert.match(app, /inputValidator:\s*value\s*=>\s*String\(value \|\| ''\)\.trim\(\) === 'حذف'/);
+  assert.doesNotMatch(app, /askArchivePin|ensureArchivePinConfigured|checkLocalArchivePin|saveLocalArchivePin|getLocalArchivePin|archivePinStorageKey|pin_authorized_archive|PBKDF2-SHA256/);
+  assert.match(app, /async function executePendingArchive/);
+  assert.match(app, /db\.runTransaction/);
+  assert.match(app, /db\.batch\(\)/);
+  assert.match(upgrade, /requestSecureArchive\('clients'/);
+  assert.match(upgrade, /requestSecureArchive\('invoices'/);
+  assert.doesNotMatch(app, /firebase\.functions|httpsCallable/);
+  assert.doesNotMatch(firebaseSync, /firebase\.functions|httpsCallable/);
 });
 
 test('historical invoices are not filtered by the denormalized remaining field', () => {
@@ -55,10 +63,10 @@ test('printer settings panel is mounted during page load', () => {
   assert.match(printer, /window\.addEventListener\('load',[\s\S]*?mountPanel\(\)/);
 });
 
-test('client and invoice deletion use the PIN-protected archive callable', () => {
-  assert.match(upgrade, /requestSecureArchive\('clients'/);
-  assert.match(upgrade, /requestSecureArchive\('invoices'/);
-  assert.match(cloudFunctions, /'clients', 'invoices'/);
+test('Firebase project is not configured to deploy Cloud Functions', () => {
+  assert.equal(firebaseConfig.functions, undefined);
+  assert.match(deployWorkflow, /Deploy Firestore Security Rules only/);
+  assert.doesNotMatch(deployWorkflow, /Deploy Cloud Functions|--only functions/);
 });
 
 
@@ -68,12 +76,10 @@ test('delta sync performs one legacy sweep for documents missing server timestam
   assert.ok(firebaseSync.includes('if (needsLegacySweep) {'));
 });
 
-test('full replacement reads the sync queue once and merges that snapshot once', () => {
-  const start = firebaseSync.indexOf('async pushFullReplace(data)');
-  const end = firebaseSync.indexOf('\n  async ', start + 10);
-  const body = firebaseSync.slice(start, end > start ? end : undefined);
-  assert.equal(body.split('getSyncQueue()').length - 1, 1);
-  assert.ok(body.includes('const queuedOps ='));
+test('destructive cloud replacement and wipe are blocked without server authorization', () => {
+  assert.match(firebaseSync, /async pushFullReplace\(data\)\s*\{\s*throw new Error/);
+  assert.match(firebaseSync, /async wipeAllCloud\(\)\s*\{\s*throw new Error/);
+  assert.doesNotMatch(firebaseSync, /firebase\.functions|httpsCallable|authorizeCloudWipe/);
 });
 
 test('desktop print detection is shared across cloud, local, and printer settings paths', () => {

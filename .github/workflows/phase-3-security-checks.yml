@@ -25,6 +25,7 @@ jobs:
       - name: Check application JavaScript syntax
         run: |
           node --check app.js
+          node --check db.js
           node --check firebase-sync.js
           node --check local-sync.js
           node --check sw.js

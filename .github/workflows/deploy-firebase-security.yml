@@ -1,18 +1,10 @@
-name: Deploy Firebase security backend
+name: Deploy Firebase Firestore Rules
 
 on:
   workflow_dispatch:
     inputs:
-      target:
-        description: 'Choose which backend layer to deploy'
-        required: true
-        default: functions
-        type: choice
-        options:
-          - functions
-          - firestore-rules
       confirm:
-        description: 'Type DEPLOY to publish the selected backend layer'
+        description: 'Type DEPLOY to publish Firestore Security Rules'
         required: true
         default: 'NO'
         type: string
@@ -31,11 +23,7 @@ jobs:
       - uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_ASHOUR_POS }}
-      - name: Install Firebase Functions dependencies
+      - name: Install Firebase CLI
         run: npm install --prefix functions --no-audit --no-fund
-      - name: Deploy Cloud Functions
-        if: ${{ github.event.inputs.target == 'functions' }}
-        run: ./functions/node_modules/.bin/firebase deploy --only functions --project ashour-pos --non-interactive
-      - name: Deploy Firestore Rules
-        if: ${{ github.event.inputs.target == 'firestore-rules' }}
+      - name: Deploy Firestore Security Rules only
         run: ./functions/node_modules/.bin/firebase deploy --only firestore:rules --project ashour-pos --non-interactive
