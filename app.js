@@ -305,7 +305,7 @@ async function loadFromStorage() {
   if (!state.pinChangedByUser) { state.pinHash = null; state.pinSalt = null; state.pinAttempts = 0; state.pinLockUntil = 0; }
   if (!Array.isArray(state.pendingArchiveOps)) state.pendingArchiveOps = [];
   if (!state.pinLength) state.pinLength = 4;
-  if (!state.pinHash && $('pinOverlay')) $('pinOverlay').classList.add('hidden');
+  if ((TEMP_DISABLE_LOCAL_PIN_LOGIN || !state.pinHash) && $('pinOverlay')) $('pinOverlay').classList.add('hidden');
   if (result && result.readFailed) {
     Swal.fire({ icon: 'error', title: 'تعذرت قراءة البيانات', text: 'تم إيقاف الحفظ لحماية بياناتك. أعد تحميل الصفحة، وإذا تكرر ذلك استعد نسخة احتياطية.', confirmButtonColor: '#d33' });
   } else {
@@ -403,6 +403,10 @@ async function hashPin(pin, salt) {
 }
 
 /* ---------- PIN ---------- */
+// مؤقتاً: تعطيل شاشة قفل PIN دون حذف الرمز المخزن أو تعديل بيانات المستخدم.
+// لإعادة الحماية لاحقاً غيّر القيمة إلى false.
+const TEMP_DISABLE_LOCAL_PIN_LOGIN = true;
+/* ---------- PIN ---------- */
 let enteredPin = '';
 function pressPin(n) {
   if (enteredPin.length >= 4) return;
@@ -435,6 +439,7 @@ function showPinErrorTemporary(msg) {
 }
 
 async function submitPin() {
+  if (TEMP_DISABLE_LOCAL_PIN_LOGIN) { if ($('pinOverlay')) $('pinOverlay').classList.add('hidden'); return; }
   const errEl = $('pinError'); if (!errEl) return;
   errEl.classList.add('hidden');
   if (state.pinLockUntil && Date.now() < state.pinLockUntil) {
@@ -469,11 +474,12 @@ async function submitPin() {
 }
 window.submitPin = submitPin;
 
-function lockApp() { if (!state.pinHash || !state.pinChangedByUser) return; $('pinOverlay').classList.remove('hidden'); clearPin(); $('pinError').classList.add('hidden'); }
+function lockApp() { if (TEMP_DISABLE_LOCAL_PIN_LOGIN) { if ($('pinOverlay')) $('pinOverlay').classList.add('hidden'); clearTimeout(autoLockTimer); return; } if (!state.pinHash || !state.pinChangedByUser) return; $('pinOverlay').classList.remove('hidden'); clearPin(); $('pinError').classList.add('hidden'); }
 window.lockApp = lockApp;
 
 let autoLockTimer = null, lastActivity = 0;
 function resetAutoLock() {
+  if (TEMP_DISABLE_LOCAL_PIN_LOGIN) { clearTimeout(autoLockTimer); if ($('pinOverlay')) $('pinOverlay').classList.add('hidden'); return; }
   if (!state.pinHash || !state.pinChangedByUser) { clearTimeout(autoLockTimer); return; }
   const now = Date.now();
   if (now - lastActivity < 1500) return;

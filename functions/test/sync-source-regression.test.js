@@ -20,11 +20,11 @@ const sw = read('sw.js');
 test('index and service worker use one cache-busting version', () => {
   const versions = [...index.matchAll(/\?v=(\d+)/g)].map((m) => m[1]);
   assert.ok(versions.length > 0);
-  assert.deepEqual([...new Set(versions)], ['189']);
-  assert.match(sw, /const V = '\?v=189';/);
-  assert.match(sw, /ashour-pos-v189/);
+  assert.equal(new Set(versions).size, 1, 'all index assets must use one version');
+  const version = versions[0];
+  assert.ok(sw.includes(`const V = '?v=${version}';`));
+  assert.ok(sw.includes(`ashour-pos-v${version}`));
 });
-
 test('delta queries use a safe overlap instead of strict greater-than', () => {
   assert.match(firebaseSync, /where\('_serverTs', '>=', new Date\(Math\.max\(0, lastTs - 5000\)\)\)/);
   assert.doesNotMatch(firebaseSync, /where\('_serverTs', '>', new Date\(lastTs\)\)/);
