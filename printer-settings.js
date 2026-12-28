@@ -279,6 +279,7 @@
   };
   window.addEventListener('load', function () {
     setTimeout(function () {
+      mountPanel();
       applyExistingProfiles();
       const originalSale = window.showReceiptModal;
       if (typeof originalSale === 'function' && !originalSale.__ashourPrinterWrapped) {
