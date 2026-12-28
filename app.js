@@ -3131,22 +3131,9 @@ async function deleteProduct(id) {
   const pIndex = state.products.findIndex(p => p.id === id);
   if (pIndex === -1) return;
 
-  const confirm = await Swal.fire({
-    title: 'تأكيد الأرشفة',
-    text: 'سيتم أرشفة المنتج ولن يظهر في الكاشير ولا في جدول المنتجات. ويبقى محفوظاً في السحابة.',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#d97706',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'أرشفة',
-    cancelButtonText: 'إلغاء'
-  });
-  if (!confirm.isConfirmed) return;
-
   const deletedProduct = state.products[pIndex];
   const secureResult = await requestSecureArchive('products', id, { auditType: 'أرشفة منتج', auditDetails: deletedProduct ? deletedProduct.name : id });
   if (!secureResult || !secureResult.ok) return;
-  const prevCart = [...(state.cart || [])];
   state.cart = state.cart.filter(i => i.productId !== id);
   if (typeof renderAll === 'function') renderAll();
   Swal.fire('تم', 'تمت أرشفة المنتج بعد تحقق الخادم', 'success');
@@ -4409,10 +4396,8 @@ window.recordDebtPayment = recordDebtPayment;
 async function deletePayment(payId) {
   const pay = (state.payments || []).find(p => String(p.id) === String(payId));
   if (!pay || pay.isDeleted) return;
-  const confirm = await Swal.fire({ title: 'أرشفة الدفعة؟', text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
-  if (!confirm.isConfirmed) return;
   const result = await requestSecureArchive('payments', payId, { auditType: 'أرشفة تسديد', auditDetails: `${pay.clientName} (${fmtCur(pay.amount)})` });
-  if (result && result.ok) { renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تمت الأرشفة بعد تحقق الخادم'); }
+  if (result && result.ok) { renderClientLedger(pay.clientId); renderClientsGrid(); populatePosClients(); renderInvoicesTable(); toast('تمت الأرشفة'); }
 }
 window.deletePayment = deletePayment;
 function getClientReturnableRows(clientId) {
@@ -5220,21 +5205,13 @@ async function deleteCompanyProduct(idx) {
   if (!c || !c.products?.[idx]) return;
   const product = c.products[idx];
   const productId = String(product.id || stableCompanyProductId(c.id, idx, product.name));
-  const r = await Swal.fire({
-    title: 'أرشفة منتج الشركة؟',
-    text: `هل تريد أرشفة «${product.name || 'هذا المنتج'}»؟ لن يُحذف من السجل.`,
-    icon: 'warning', showCancelButton: true,
-    confirmButtonColor: '#dc2626', cancelButtonColor: '#64748b',
-    confirmButtonText: 'نعم، أرشفة', cancelButtonText: 'إلغاء'
-  });
-  if (!r.isConfirmed) return;
   const result = await requestSecureArchive('companies', c.id, {
     action: 'archive-company-product', productId, productIndex: idx,
     auditType: 'أرشفة منتج شركة', auditDetails: `${c.name || c.companyName || c.id}: ${product.name || productId}`
   });
   if (result && result.ok) {
     renderCompanyProducts(c); renderCompaniesGrid();
-    toast('تم اعتماد أرشفة منتج الشركة من الخادم');
+    toast('تمت أرشفة منتج الشركة');
   }
 }
 window.deleteCompanyProduct = deleteCompanyProduct;
@@ -5561,17 +5538,6 @@ window.reprintCompanyPaymentReceipt = reprintCompanyPaymentReceipt;
 async function deleteCompanyPayment(cpId) {
   const cp = (state.companyPayments || []).find(x => String(x.id) === String(cpId) && !x.isDeleted);
   if (!cp) return;
-  const r = await Swal.fire({
-    title: 'حذف الدفعة؟',
-    text: `تأكيد أرشفة دفعة بقيمة ${fmtCur(cp.amount)}؟ سيُعاد احتساب رصيد الشركة تلقائياً.`,
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc2626',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'نعم، حذف',
-    cancelButtonText: 'إلغاء'
-  });
-  if (!r.isConfirmed) return;
   const result = await requestSecureArchive('companyPayments', cpId, { auditType: 'أرشفة دفعة شركة', auditDetails: `${cp.companyName}: ${fmtCur(cp.amount)}` });
   if (result && result.ok) { openCompanyDetail(cp.companyId); renderCompaniesGrid(); toast('تمت أرشفة الدفعة بعد تحقق الخادم'); }
 }
@@ -5581,19 +5547,8 @@ async function deleteCompanyPurchaseDebt(purId) {
   const pur = (state.purchases || []).find(x => String(x.id) === String(purId) && !x.isDeleted);
   if (!pur) return;
   const label = pur.isManualDebt ? 'الدين' : 'فاتورة الشراء';
-  const r = await Swal.fire({
-    title: `حذف ${label}؟`,
-    text: `تأكيد أرشفة ${label} بقيمة ${fmtCur(pur.total != null ? pur.total : pur.remaining)}؟ سيُعاد احتساب رصيد الشركة تلقائياً (إن وُجدت دفعات مسددة لهذه الشركة فتأكد من مراجعة رصيدها بعد الحذف).`,
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc2626',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'نعم، حذف',
-    cancelButtonText: 'إلغاء'
-  });
-  if (!r.isConfirmed) return;
   const result = await requestSecureArchive('purchases', purId, { auditType: 'أرشفة دين/مشتريات شركة', auditDetails: `${pur.companyName}: ${fmtCur(pur.total != null ? pur.total : pur.remaining)}` });
-  if (result && result.ok) { openCompanyDetail(pur.companyId); renderCompaniesGrid(); toast(`تم اعتماد أرشفة ${label} من الخادم`); }
+  if (result && result.ok) { openCompanyDetail(pur.companyId); renderCompaniesGrid(); toast(`تمت أرشفة ${label}`); }
 }
 window.deleteCompanyPurchaseDebt = deleteCompanyPurchaseDebt;
 
@@ -6485,19 +6440,8 @@ async function deleteInvoice(invId) {
   }
   const inv = state.invoices.find(x => x.id === invId);
   if (!inv || inv.isDeleted) return;
-  const confirm = await Swal.fire({
-    title: 'أرشفة الفاتورة؟',
-    text: 'ستختفي من السجلات ولن تُحسب في الديون. وتبقى محفوظة في السحابة.',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#d97706',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'أرشفة',
-    cancelButtonText: 'إلغاء'
-  });
-  if (!confirm.isConfirmed) return;
   const result = await requestSecureArchive('invoices', invId, { action: 'archive', auditType: 'أرشفة فاتورة', auditDetails: `${inv.id} (${fmtCur(inv.total)})` });
-  if (result && result.ok) { renderAll(); Swal.fire('تم', 'تم اعتماد أرشفة الفاتورة من الخادم', 'success'); }
+  if (result && result.ok) { renderAll(); toast('تمت أرشفة الفاتورة'); }
 }
 window.deleteInvoice = deleteInvoice;
 
