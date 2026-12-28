@@ -1309,7 +1309,7 @@ function renderCart(animateLast = false) {
           <button onclick="updateCartQty('${esc(info.key)}', 1)" class="qty-btn w-8 h-8 bg-slate-200 hover:bg-ashour hover:text-white rounded-lg text-lg leading-none font-bold">+</button>
         </div>
         <div class="text-left font-bold text-xs text-ashour min-w-[80px] cart-line-total">${fmtCur(calcLineTotal(info.unitPrice, item.qty))}</div>
-        <button type="button" class="cart-remove-btn" onclick="confirmRemoveCartItem('${esc(info.key)}')"" aria-label="حذف ${esc(info.name)} من الفاتورة" title="حذف الصنف"><i class="fa-solid fa-trash-can"></i></button>
+        <button type="button" class="cart-remove-btn" onclick="confirmRemoveCartItem('${esc(info.key)}')" aria-label="حذف ${esc(info.name)} من الفاتورة" title="حذف الصنف"><i class="fa-solid fa-trash-can"></i></button>
       </div>`;
     }).join('');
   }
@@ -1841,7 +1841,6 @@ async function _checkoutPOSInner(shouldPrint = true) {
       debtClosed: remaining <= 0,
       profit: roundMoney(total - cost), status: 'active',
       exchangeRate: getRate(), exchangeRateUsd: sypToUsd(total),
-      priceMode: currentPriceMode,
       clientBalanceSnapshot: balanceSnapshotBefore,
       originalCashTs: oldInv ? (oldInv.originalCashTs || oldInv.ts || Date.now()) : Date.now(),
       cashPaidAtOriginal,
@@ -4223,6 +4222,10 @@ async function processClientItemReturn(clientId, invoiceId, productId, unitPrice
   if (retChoice.isDismissed) return;
 
   const refundType = retChoice.isDenied ? 'cash' : 'credit';
+  const debtApplied = refundType === 'cash' ? Math.min(amount, invOutstanding(invoice)) : 0;
+  // عند إرجاع كاش على فاتورة غير مسددة بالكامل: يُلغى الجزء غير المدفوع من الدين
+  // ويُخرج من الصندوق فقط المبلغ الذي دُفع فعلاً نقداً (amount - debtApplied).
+  const cashOut = refundType === 'cash' ? roundMoney(Math.max(0, amount - debtApplied)) : 0;
   const ts = Date.now();
   const retObj = {
     id: 'ret_' + ts + '_' + Math.random().toString(36).slice(2, 7),
@@ -4231,8 +4234,8 @@ async function processClientItemReturn(clientId, invoiceId, productId, unitPrice
     qty, unitPrice: toNum(unitPrice), unitCost: toNum(unitCost),
     amount, total: amount, profit: roundMoney(amount - calcLineTotal(unitCost, qty)),
     refundType,
-    // Cash is paid out in full, while only the outstanding invoice debt is reduced.
-    debtApplied: refundType === 'cash' ? Math.min(amount, invOutstanding(invoice)) : 0,
+    debtApplied,
+    cashOut,
     exchangeRate: getRate(), _isDirty: true, _localTs: ts
   };
 
@@ -5988,9 +5991,6 @@ function reprintInvoice(invId) { const inv = state.invoices.find(x => String(x.i
 window.reprintInvoice = reprintInvoice;
 
 async function returnInvoiceToCart(invoiceId) {
-  if (state.settings && state.settings.role === 'cashier') {
-    return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
-  }
   if (state.displayCurrency === 'USD') {
     return warn('بدّل العملة', 'حوّل عرض العملة إلى الليرة السورية قبل تعديل الفاتورة.', 'warning');
   }
@@ -6032,13 +6032,37 @@ async function returnInvoiceToCart(invoiceId) {
   state.posPriceOverride = null;
   state.loadedOrderId = null;
 
+  // طرح الكميات المُرتجعة مسبقاً (غير المحذوفة) لهذه الفاتورة كي لا يُعاد تحميل الزبون ثمن بضاعة أرجعها.
+  const returnedPool = (state.returns || [])
+    .filter(ret => ret && !ret.isDeleted && String(ret.invoiceId) === String(inv.id))
+    .map(ret => ({
+      productId: String(ret.productId || ''),
+      price: toNum(ret.unitPrice != null ? ret.unitPrice : ret.netUnitPrice),
+      left: Math.max(0, toNum(ret.qty))
+    }));
+  let deductedReturnedQty = 0;
+
   // الأسعار داخل الأصناف محفوظة بالفعل بالقيمة المعتمدة وقت البيع.
   (inv.items || []).forEach((it, idx) => {
+    let netQty = Math.max(0, toNum(it.qty));
+    if (!it.isQuickOnly && netQty > 0) {
+      const itemPrice = toNum(it.price);
+      for (const r of returnedPool) {
+        if (r.left <= 0 || netQty <= 0) continue;
+        if (r.productId !== String(it.productId)) continue;
+        if (Math.abs(r.price - itemPrice) >= 0.001) continue;
+        const take = Math.min(netQty, r.left);
+        netQty = roundMoney(Math.max(0, netQty - take));
+        r.left = roundMoney(Math.max(0, r.left - take));
+        deductedReturnedQty = roundMoney(deductedReturnedQty + take);
+      }
+    }
+    if (netQty <= 0) return;
     if (it.isQuickOnly) {
       state.cart.push({
         isQuickOnly: true,
         quickId: 'q_' + Date.now() + '_' + idx + Math.random().toString(36).slice(2, 5),
-        name: it.name, price: toNum(it.price), cost: toNum(it.cost), qty: toNum(it.qty)
+        name: it.name, price: toNum(it.price), cost: toNum(it.cost), qty: netQty
       });
       return;
     }
@@ -6046,9 +6070,12 @@ async function returnInvoiceToCart(invoiceId) {
     const existing = state.cart.find(c => !c.isQuickOnly &&
       String(c.productId) === String(it.productId) &&
       Math.abs(toNum(c.customPrice) - itemPrice) < 0.001);
-    if (existing) existing.qty = roundMoney(toNum(existing.qty) + toNum(it.qty));
-    else state.cart.push({ productId: it.productId, qty: toNum(it.qty), customPrice: itemPrice });
+    if (existing) existing.qty = roundMoney(toNum(existing.qty) + netQty);
+    else state.cart.push({ productId: it.productId, qty: netQty, customPrice: itemPrice });
   });
+  if (deductedReturnedQty > 0 && typeof toast === 'function') {
+    toast('تم خصم ' + fmt(deductedReturnedQty) + ' قطعة مُرتجعة سابقاً من أصناف الفاتورة');
+  }
 
   // manualDiscount هو الخصم النقدي الذي يُطرح من مجموع الأسعار المخزنة.
   // في السجلات الأقدم قد يكون الحقل غائباً بينما discount يتضمن خصم السعر؛
@@ -6129,9 +6156,6 @@ window.archiveReturnsForInvoice = archiveReturnsForInvoice;
 window.restoreArchivedReturns = restoreArchivedReturns;
 
 async function deleteInvoice(invId) {
-  if (state.settings && state.settings.role === 'cashier') {
-    return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
-  }
   const inv = state.invoices.find(x => x.id === invId);
   if (!inv || inv.isDeleted) return;
   const confirm = await Swal.fire({
@@ -6164,9 +6188,6 @@ async function deleteInvoice(invId) {
 window.deleteInvoice = deleteInvoice;
 
 async function cancelInvoice(invId) {
-  if (state.settings && state.settings.role === 'cashier') {
-    return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
-  }
   const invoice = state.invoices.find(x => x.id === invId); if (!invoice || invoice.status === 'cancelled') return;
   const r = await Swal.fire({ title: `إلغاء ${invoice.id}؟`, text: 'ستُعلَّم الفاتورة كملغاة ولن تُحسب في الديون.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
   if (!r.isConfirmed) return;
@@ -6823,7 +6844,7 @@ function _calcDailyCloseData(dayStr) {
   const cashOutCompany = roundMoney(sumList(cashCompPays, cp => cp.amount));
   const nonCashCompany = roundMoney(sumList(nonCashCompPaysArr, cp => cp.amount));
   const cashOutExpenses = roundMoney(sumList(expToday, e => e.amount));
-  const cashOutReturns = roundMoney(sumList(cashRetToday, r => r.amount != null ? r.amount : r.total));
+  const cashOutReturns = roundMoney(sumList(cashRetToday, r => r.cashOut != null ? toNum(r.cashOut) : Math.max(0, toNum(r.amount != null ? r.amount : r.total) - toNum(r.debtApplied))));
   const cashOut = roundMoney(cashOutPurchases + cashOutCompany + cashOutExpenses + cashOutReturns + personalDebtCashOut + cashAdjustmentsOut);
 
   const expectedCash = roundMoney(openingCash + cashIn - cashOut);
@@ -7445,9 +7466,6 @@ async function deletePrintJob(docId) {
 
 // ==================== تصفير عدادات التقارير (آمن — لا يحذف الديون أو الفواتير) ====================
 async function resetReportsCounters() {
-  if (state.settings && state.settings.role === 'cashier') {
-    return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
-  }
   const r = await Swal.fire({
     icon: 'warning',
     title: 'تصفير الأرباح وإجمالي المبيعات؟',
