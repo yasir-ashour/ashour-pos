@@ -7427,6 +7427,15 @@ function importDataBackup(ev) {
       });
       if (!r.isConfirmed && !r.isDenied) return;
       const isFullReplace = !!r.isDenied;
+      if (isFullReplace) {
+        await Swal.fire({
+          icon: 'warning',
+          title: 'الاستبدال الكامل متوقف للحماية',
+          text: 'في وضع Firebase-only لا نسمح بمسح أو استبدال بيانات السحابة من جهاز العميل. لم يتم تغيير النسخة المحلية أو السحابية. يمكنك اختيار الدمج الآمن بدلاً من ذلك.',
+          confirmButtonText: 'حسناً'
+        });
+        return;
+      }
       Swal.fire({ title: 'جاري الاستعادة...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
       const prevPinHash = state.pinHash, prevPinSalt = state.pinSalt, prevPinLen = state.pinLength, prevPinChanged = state.pinChangedByUser;
