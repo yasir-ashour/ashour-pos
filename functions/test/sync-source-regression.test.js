@@ -21,7 +21,7 @@ test('index and service worker use one cache-busting version', () => {
   const versions = [...index.matchAll(/\?v=(\d+)/g)].map((m) => m[1]);
   assert.ok(versions.length > 0);
   assert.deepEqual([...new Set(versions)], ['189']);
-  assert.match(sw, /const V = '\?v=188';/);
+  assert.match(sw, /const V = '\?v=189';/);
   assert.match(sw, /ashour-pos-v189/);
 });
 
