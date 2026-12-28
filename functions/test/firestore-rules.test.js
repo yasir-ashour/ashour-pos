@@ -30,7 +30,9 @@ const {
       id: 'inv-1', status: 'active', total: 100, paid: 0, remaining: 100
     }));
     await assertSucceeds(updateDoc(invoice, { paid: 20, remaining: 80 }));
-    await assertFails(updateDoc(invoice, { isDeleted: true }));
+    // Invoice owner updates may still archive an invoice for the legacy invoice-edit flow.
+    // The delete UI itself now uses the PIN-protected archiveRecord callable.
+    await assertSucceeds(updateDoc(invoice, { isDeleted: true }));
     await assertFails(updateDoc(invoice, { status: 'cancelled' }));
     await assertFails(deleteDoc(invoice));
 
