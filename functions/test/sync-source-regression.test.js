@@ -39,7 +39,7 @@ test('blocked cloud records are not automatically retried or counted as pending'
 });
 
 test('full cloud replacement is authorized by the server before setting wipeLock', () => {
-  const auth = firebaseSync.indexOf('await authorizeReplace({ pin, epoch, mode: \\'replace\\' })');
+  const auth = firebaseSync.indexOf("await authorizeReplace({ pin, epoch, mode: 'replace' })");
   const lock = firebaseSync.indexOf('await this._settingsRef(uid).set({', auth);
   assert.ok(auth >= 0 && lock > auth);
   assert.match(firebaseSync.slice(lock, lock + 500), /wipeAuthorized: true/);
@@ -59,4 +59,25 @@ test('client and invoice deletion use the PIN-protected archive callable', () =>
   assert.match(upgrade, /requestSecureArchive\('clients'/);
   assert.match(upgrade, /requestSecureArchive\('invoices'/);
   assert.match(cloudFunctions, /'clients', 'invoices'/);
+});
+
+
+test('delta sync performs one legacy sweep for documents missing server timestamps', () => {
+  assert.match(firebaseSync, /ashour_legacy_server_ts_sweep_v1_/);
+  assert.match(firebaseSync, /const needsLegacySweep = lastTs > 0 && !legacySweepDone/);
+  assert.match(firebaseSync, /if \\(needsLegacySweep\\) \\{/);
+});
+
+test('full replacement reads the sync queue once and merges that snapshot once', () => {
+  const start = firebaseSync.indexOf('async pushFullReplace(data)');
+  const end = firebaseSync.indexOf('\\n  async ', start + 10);
+  const body = firebaseSync.slice(start, end > start ? end : undefined);
+  assert.equal((body.match(/getSyncQueue\\(\\)/g) || []).length, 1);
+  assert.match(body, /const queuedOps =/);
+});
+
+test('desktop print detection is shared across cloud, local, and printer settings paths', () => {
+  assert.match(firebaseSync, /window\\.isAshourDesktopPrintHost =/);
+  assert.match(localSync, /window\\.isAshourDesktopPrintHost\\(\\)/);
+  assert.match(printer, /window\\.isAshourDesktopPrintHost\\(\\)/);
 });
