@@ -586,7 +586,6 @@ const FireSync = {
           const arr = state[key];
           const idx = arr.findIndex((x) => String(x.id) === String(data.id));
           if (change.type === 'removed') {
-            // لا نحذف السجل من الذاكرة لمجرد خروجه من نافذة الاستعلام الزمني؛ الحذف الحقيقي يتم عبر isDeleted/tombstones
             if (!isQueryBounded && idx > -1 && !arr[idx]._isDirty) {
               arr.splice(idx, 1);
               changed = true;
@@ -609,11 +608,8 @@ const FireSync = {
           this._setLastSyncTs(uid, key, maxTs);
         }
         if (isFirst) {
-          if (historicalPullPromise) {
-            historicalPullPromise.finally(() => this._noteFirstCol(key));
-          } else {
-            this._noteFirstCol(key);
-          }
+          if (historicalPullPromise) historicalPullPromise.finally(() => this._noteFirstCol(key));
+          else this._noteFirstCol(key);
         }
         if (changed && (!isFirst || this._loadedOnce)) {
           if (key === 'tombstones') this._applyTombstones();
@@ -1872,7 +1868,6 @@ window.handleGoogleLoginClick = function () {
 };
 
 window.addEventListener('DOMContentLoaded', () => {
-  // الانتظار حتى تنتهي loadFromStorage() في app.js لمنع الكتابة فوق البيانات المسحوبة من السحابة
   setTimeout(() => {
     if (!window.__ashourAppLoaded && !FireSync._initialized) FireSync.init();
   }, 5000);
