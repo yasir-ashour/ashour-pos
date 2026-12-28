@@ -80,6 +80,7 @@
       const c = JSON.parse(JSON.stringify(item));
       delete c._isDirty;
       delete c._cloudFail;
+      delete c._cloudBlocked;
       const ts = this._touched(item) || Date.now();
       c.updatedAt = Number(c.updatedAt) || ts;
       c._localTs = Number(c._localTs) || c.updatedAt;
