@@ -936,6 +936,8 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       <button onclick="submitPin()" class="h-12 bg-ashour text-white hover:bg-ashour-dark rounded-xl font-bold text-sm">دخول</button>
     </div>
     <p id="pinError" class="text-xs text-rose-600 hidden font-bold">رمز PIN غير صحيح</p>
+    <button type="button" onclick="recoverLocalPin()" class="mt-4 w-full rounded-xl border border-ashour/30 bg-ashour/5 px-4 py-3 text-sm font-bold text-ashour hover:bg-ashour/10">استعادة الدخول عبر حساب Google</button>
+    <p class="mt-2 text-[11px] leading-5 text-slate-500">يتطلب التحقق من حساب Google المرتبط بالمزامنة. لا يحذف بياناتك.</p>
   </div>
 </div>
 
@@ -2428,20 +2430,20 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=189"></script>
-<script src="firebase-sync.js?v=189"></script>
-<script src="db.js?v=189"></script>
-<script src="app.js?v=189"></script>
-<script src="updates.js?v=189"></script>
-<script src="upgrade.js?v=189"></script>
-<script src="local-sync.js?v=189"></script>
-<script src="printer-settings.js?v=189"></script>
-<script src="dashboard.js?v=189"></script>
+<script src="auth-login.js?v=190"></script>
+<script src="firebase-sync.js?v=190"></script>
+<script src="db.js?v=190"></script>
+<script src="app.js?v=190"></script>
+<script src="updates.js?v=190"></script>
+<script src="upgrade.js?v=190"></script>
+<script src="local-sync.js?v=190"></script>
+<script src="printer-settings.js?v=190"></script>
+<script src="dashboard.js?v=190"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=189', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=190', { updateViaCache: 'none' }).catch(() => {});
     });
   }
   window.addEventListener('load', () => {
