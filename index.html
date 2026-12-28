@@ -911,7 +911,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </div>
 
 <!-- PIN -->
-<div id="pinOverlay" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
+<div id="pinOverlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
   <div class="bg-white rounded-2xl p-6 w-full max-w-sm shadow-2xl text-center border border-ashour/20 modal-anim">
     <div class="w-16 h-16 bg-ashour/10 text-ashour rounded-2xl flex items-center justify-center mx-auto mb-3 border border-ashour/30">
       <i class="fa-solid fa-shield-halved text-2xl text-ashour"></i>
@@ -936,8 +936,6 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       <button onclick="submitPin()" class="h-12 bg-ashour text-white hover:bg-ashour-dark rounded-xl font-bold text-sm">دخول</button>
     </div>
     <p id="pinError" class="text-xs text-rose-600 hidden font-bold">رمز PIN غير صحيح</p>
-    <button type="button" onclick="recoverLocalPin()" class="mt-4 w-full rounded-xl border border-ashour/30 bg-ashour/5 px-4 py-3 text-sm font-bold text-ashour hover:bg-ashour/10">استعادة الدخول عبر حساب Google</button>
-    <p class="mt-2 text-[11px] leading-5 text-slate-500">يتطلب التحقق من حساب Google المرتبط بالمزامنة. لا يحذف بياناتك.</p>
   </div>
 </div>
 
@@ -1624,6 +1622,16 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
         </label>
         <p class="text-xs text-slate-500">عند الإخفاء، لن يظهر الرقم الضريبي ولا السجل التجاري في الفاتورة.</p>
         <button onclick="saveTaxSettings()" class="bg-ashour text-white text-sm px-4 py-2 rounded-xl font-bold hover:bg-ashour-dark">حفظ إعدادات الضريبة</button>
+      </div>
+
+      <div class="space-y-2 pb-4 border-b border-slate-100">
+        <h3 class="font-bold text-sm text-slate-800">رمز الحماية للأرشفة</h3>
+        <p class="text-xs text-slate-500">يُتحقق من الرمز على الخادم. عند الإعداد لأول مرة لا تحتاج إلى الرمز الحالي، ولا يوجد رمز افتراضي.</p>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-sm font-bold">
+          <input type="password" id="oldPinInput" maxlength="6" placeholder="الرمز الحالي (اتركه فارغاً عند الإعداد الأول)" class="bg-slate-50 border rounded-xl px-3 py-2">
+          <input type="password" id="newPinInput" maxlength="6" placeholder="الرمز الجديد" class="bg-slate-50 border rounded-xl px-3 py-2">
+          <button onclick="changePinCode()" class="bg-ashour text-white px-4 py-2 rounded-xl hover:bg-ashour-dark">حفظ</button>
+        </div>
       </div>
 
       <div id="backupSectionBox" class="space-y-2 pb-4 border-b border-slate-100">
@@ -2430,20 +2438,20 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=193"></script>
-<script src="firebase-sync.js?v=193"></script>
-<script src="db.js?v=193"></script>
-<script src="app.js?v=193"></script>
-<script src="updates.js?v=193"></script>
-<script src="upgrade.js?v=193"></script>
-<script src="local-sync.js?v=193"></script>
-<script src="printer-settings.js?v=193"></script>
-<script src="dashboard.js?v=193"></script>
+<script src="auth-login.js?v=194"></script>
+<script src="firebase-sync.js?v=194"></script>
+<script src="db.js?v=194"></script>
+<script src="app.js?v=194"></script>
+<script src="updates.js?v=194"></script>
+<script src="upgrade.js?v=194"></script>
+<script src="local-sync.js?v=194"></script>
+<script src="printer-settings.js?v=194"></script>
+<script src="dashboard.js?v=194"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=193', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=194', { updateViaCache: 'none' }).catch(() => {});
     });
   }
   window.addEventListener('load', () => {
