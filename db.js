@@ -304,9 +304,9 @@
         s.indexedDB = 'غير مدعوم';
       }
       try {
-        const raw = localStorage.getItem(LS_KEY);
+        const raw = localStorage.getItem(LS_KEY + '_meta') || localStorage.getItem(LS_KEY);
         if (raw) {
-          s.localStorage = 'متاح ✓';
+          s.localStorage = 'متاح ✓ (بيانات وصفية + IndexedDB أساسي)';
           s.localStorageSize = new Blob([raw]).size;
         }
       } catch (_) {}
