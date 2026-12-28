@@ -41,6 +41,8 @@ jobs:
           }
           process.stdout.write(`Parsed ${scripts.length} inline script(s).\n`);
           NODE
+      - name: Test sync and cache regressions
+        run: node --test functions/test/sync-source-regression.test.js
       - name: Test customer financial allocation regressions
         run: npm run test:finance --prefix functions
       - name: Test Firestore security rules in emulator
