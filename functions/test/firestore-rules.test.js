@@ -54,6 +54,11 @@ const {
     await assertFails(updateDoc(archivedInvoice, { isDeleted: false }));
     await assertSucceeds(updateDoc(archivedInvoice, { notes: 'ملاحظة دون إلغاء علامة الأرشفة' }));
 
+    const client = doc(db, 'users/owner-1/clients/client-1');
+    await assertSucceeds(setDoc(client, { id: 'client-1', name: 'Client', isDeleted: false }));
+    await assertFails(updateDoc(client, { isDeleted: true }));
+    await assertFails(deleteDoc(client));
+
     const payment = doc(db, 'users/owner-1/payments/pay-1');
     await assertSucceeds(setDoc(payment, { id: 'pay-1', amount: 20 }));
     await assertFails(updateDoc(payment, { isDeleted: true }));
