@@ -6220,7 +6220,7 @@ function showReceiptModal(inv) {
 }
 window.showReceiptModal = showReceiptModal;
 
-function applyPrinterWidth(w) { const r = $('printableReceipt'); if (!r) return; const width = Number(w) === 58 ? '49mm' : '67mm'; r.style.setProperty('--rw', width); r.style.width = width; r.style.maxWidth = width; r.style.margin = '0'; r.style.position = 'relative'; r.style.left = '50%'; r.style.right = 'auto'; r.style.transform = 'translateX(-50%)'; r.style.boxSizing = 'border-box'; r.style.fontSize = Number(w) === 58 ? '10px' : '11px'; r.setAttribute('dir', 'rtl'); }
+function applyPrinterWidth(w) { const r = $('printableReceipt'); if (!r) return; r.style.maxWidth = Number(w) === 58 ? '49mm' : '67mm'; r.style.fontSize = Number(w) === 58 ? '10px' : '11px'; r.setAttribute('dir', 'rtl'); }
 async function savePrinterWidth() { state.printerWidth = Number($('setPrinterWidth').value) || 80; applyPrinterWidth(state.printerWidth); if (window.AshourPrinter && typeof window.AshourPrinter.apply === 'function') window.AshourPrinter.apply(); await saveToStorage(); toast('تم حفظ عرض الورق'); }
 window.savePrinterWidth = savePrinterWidth;
 
