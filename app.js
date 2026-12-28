@@ -986,7 +986,9 @@ function renderPosProducts(){
  filtered.sort((a,b)=>{const ao=a.posOrder!==undefined&&Number.isFinite(Number(a.posOrder))?Number(a.posOrder):state.products.indexOf(a)*1000,bo=b.posOrder!==undefined&&Number.isFinite(Number(b.posOrder))?Number(b.posOrder):state.products.indexOf(b)*1000;return ao-bo;});
  if(!filtered.length){$('posProductsGrid').innerHTML='<div class="col-span-full text-center py-10 text-slate-400 text-sm font-bold">لا توجد منتجات</div>';return;}
  const shown=showAllPosProducts?filtered:filtered.slice(0,15);
- $('posProductsGrid').innerHTML=shown.map(p=>{const res=resolveProductPricing(p,client,state.posPriceOverride),price=res.price,pid=esc(p.id),border=res.isCustom?'border-purple-300 ring-1 ring-purple-200':'border-slate-200';return `<div data-pos-product-id="${pid}" onclick="posCardClick('${pid}',this)" oncontextmenu="return posCardContextMenu(event)" onpointerdown="posCardPointerDown(event,'${pid}',this)" onpointermove="posCardPointerMove(event)" onpointerup="posCardPointerUp(event)" onpointercancel="posCardPointerUp(event)" ontouchstart="posCardTouchStart(event,'',this)" ontouchmove="posCardTouchMove(event)" ontouchend="posCardTouchEnd(event)" ontouchcancel="posCardTouchEnd(event)" aria-label="اضغط مطولاً واسحب لتغيير ترتيب المنتج" class="pos-card-touch bg-white border ${border} hover:border-ashour cursor-grab active:cursor-grabbing transition-colors flex flex-col justify-between rounded-xl p-2 shadow-sm relative group select-none"><div class="pos-card-grip" aria-hidden="true"><i class="fa-solid fa-grip-dots-vertical"></i></div><div><div class="flex items-center justify-between gap-1"><span class="text-[10px] text-ashour font-bold bg-ashour/10 px-1.5 py-0.5 rounded w-fit num-tabular">${esc(p.sku||'-')}</span></div><h4 class="font-extrabold text-[15px] sm:text-base md:text-[17px] text-slate-900 line-clamp-2 leading-snug tracking-tight mt-1.5 min-h-[2.45em]">${esc(p.name)}</h4></div><div class="mt-1.5 flex items-end justify-between border-t border-slate-100 pt-1 num-tabular"><span class="text-xs ${price>0?(res.isCustom?'text-purple-700 font-bold':'text-ashour font-bold'):'text-rose-500 font-bold text-[10px]'}">${price>0?fmtCur(price):'حدد السعر'}</span><div class="w-6 h-6 bg-ashour/10 text-ashour rounded-md flex items-center justify-center group-hover:bg-ashour group-hover:text-white transition-colors"><i class="fa-solid fa-plus text-[10px]"></i></div></div></div>`;}).join('');
+ const cartQtyById=new Map();
+ (state.cart||[]).forEach(it=>{if(!it||it.isQuickOnly)return;const k=String(it.productId);cartQtyById.set(k,roundMoney((cartQtyById.get(k)||0)+toNum(it.qty)));});
+ $('posProductsGrid').innerHTML=shown.map(p=>{const res=resolveProductPricing(p,client,state.posPriceOverride),price=res.price,pid=esc(p.id),qtyInCart=cartQtyById.get(String(p.id))||0,inCart=qtyInCart>0;const border=inCart?'border-[#0F5C4E] ring-2 ring-[#0F5C4E]/20 bg-emerald-50/35':(res.isCustom?'border-purple-300 ring-1 ring-purple-200 bg-white':'border-slate-200/90 bg-white');return `<div data-pos-product-id="${pid}" onclick="posCardClick('${pid}',this)" oncontextmenu="return posCardContextMenu(event)" onpointerdown="posCardPointerDown(event,'${pid}',this)" onpointermove="posCardPointerMove(event)" onpointerup="posCardPointerUp(event)" onpointercancel="posCardPointerUp(event)" ontouchstart="posCardTouchStart(event,'${pid}',this)" ontouchmove="posCardTouchMove(event)" ontouchend="posCardTouchEnd(event)" ontouchcancel="posCardTouchEnd(event)" aria-label="اضغط لإضافة ${esc(p.name)} أو اضغط مطولاً للترتيب" class="pos-card-touch pos-compact-card ${border} border hover:border-[#0F5C4E] cursor-pointer transition-all flex flex-col justify-between rounded-2xl p-2 shadow-sm relative group select-none"><span data-pos-qty-badge class="pos-qty-badge ${inCart?'':'hidden'}">×${fmt(qtyInCart)}</span><div class="min-w-0"><div class="flex items-center justify-between gap-1"><span class="text-[10px] text-[#0F5C4E] font-extrabold bg-[#0F5C4E]/10 px-1.5 py-0.5 rounded-md w-fit num-tabular leading-none">${esc(p.sku||'-')}</span>${res.isCustom?'<span class="text-[9px] text-purple-700 font-bold bg-purple-100 px-1 py-0.5 rounded">خاص</span>':''}</div><h4 class="pos-card-title font-extrabold text-slate-900 line-clamp-2 leading-tight mt-1">${esc(p.name)}</h4></div><div class="mt-1.5 pt-1 border-t border-slate-100/90 flex items-center justify-between gap-1 num-tabular"><span class="pos-card-price ${price>0?(res.isCustom?'text-purple-700':'text-[#0F5C4E]'):'text-rose-600'} font-extrabold leading-none">${price>0?fmtCur(price):'حدد السعر'}</span><span class="pos-card-plus ${inCart?'bg-[#0F5C4E] text-white':'bg-[#0F5C4E]/10 text-[#0F5C4E] group-hover:bg-[#0F5C4E] group-hover:text-white'} rounded-lg flex items-center justify-center transition-colors shrink-0"><i class="fa-solid fa-plus"></i></span></div></div>`;}).join('');
  const grid=document.getElementById('posProductsGrid');if(grid&&filtered.length>15)grid.insertAdjacentHTML('beforeend',`<div class="col-span-full text-center mt-2 pb-4"><button type="button" onclick="toggleShowAllPosProducts()" class="bg-ashour hover:bg-ashour-dark text-white font-bold py-2 px-6 rounded-xl shadow-md transition">${showAllPosProducts?'إظهار أقل <i class="fa-solid fa-chevron-up"></i>':'إظهار المزيد <i class="fa-solid fa-chevron-down"></i>'}</button></div>`);
 }
 
@@ -2169,6 +2171,49 @@ async function executePendingArchive(op, pin) {
   return result;
 }
 
+function _mutateLocalArchiveItem(op, now) {
+  const list = state[op.collection];
+  if (!Array.isArray(list)) return null;
+  const item = list.find(x => x && String(x.id) === String(op.docId));
+  if (!item) return null;
+  const snap = {
+    item,
+    isDeleted: item.isDeleted,
+    deletedAt: item.deletedAt,
+    status: item.status,
+    _localTs: item._localTs,
+    updatedAt: item.updatedAt,
+    _isDirty: item._isDirty,
+    archivedProductIds: Array.isArray(item.archivedProductIds) ? [...item.archivedProductIds] : item.archivedProductIds
+  };
+  if (op.action === 'cancel') {
+    item.status = 'cancelled';
+  } else if (op.action === 'archive-company-product') {
+    const pid = String(op.productId || '');
+    if (!Array.isArray(item.archivedProductIds)) item.archivedProductIds = [];
+    if (pid && !item.archivedProductIds.includes(pid)) item.archivedProductIds.push(pid);
+  } else {
+    item.isDeleted = true;
+    item.deletedAt = now;
+  }
+  item._localTs = now;
+  item.updatedAt = now;
+  item._isDirty = true;
+  return snap;
+}
+
+function _restoreLocalArchiveSnap(snap) {
+  if (!snap || !snap.item) return;
+  const it = snap.item;
+  if (snap.isDeleted === undefined) delete it.isDeleted; else it.isDeleted = snap.isDeleted;
+  if (snap.deletedAt === undefined) delete it.deletedAt; else it.deletedAt = snap.deletedAt;
+  if (snap.status === undefined) delete it.status; else it.status = snap.status;
+  if (snap._localTs === undefined) delete it._localTs; else it._localTs = snap._localTs;
+  if (snap.updatedAt === undefined) delete it.updatedAt; else it.updatedAt = snap.updatedAt;
+  if (snap._isDirty === undefined) delete it._isDirty; else it._isDirty = snap._isDirty;
+  if (snap.archivedProductIds === undefined) delete it.archivedProductIds; else it.archivedProductIds = snap.archivedProductIds;
+}
+
 async function requestSecureArchive(collection, docId, options = {}) {
   const op = { collection, docId: String(docId), action: options.action || 'archive', replacementId: options.replacementId || null, productId: options.productId || null, productIndex: options.productIndex == null ? null : options.productIndex, auditType: options.auditType || 'أرشفة سجل', auditDetails: options.auditDetails || '' };
   if (op.action === 'replace') {
@@ -2184,44 +2229,50 @@ async function requestSecureArchive(collection, docId, options = {}) {
     });
     return confirmation.isConfirmed ? { ok: true, local: true } : { ok: false, cancelled: true };
   }
-  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
-    return enqueuePendingArchive(op);
+  const now = Date.now();
+  const snap = _mutateLocalArchiveItem(op, now);
+  if (!snap) return { ok: false };
+  if ((collection === 'invoices' || collection === 'payments' || collection === 'returns') && snap.item.clientId && typeof recalculateClientAllocations === 'function') {
+    recalculateClientAllocations(snap.item.clientId);
   }
-  const pin = await askArchivePin();
-  if (!pin) return { cancelled: true };
-  try {
-    return { ok: true, result: await executePendingArchive(op, pin) };
-  } catch (e) {
-    const code = String(e && e.code || '');
-    if (!navigator.onLine || /unavailable|deadline-exceeded|network-request-failed/.test(code)) return enqueuePendingArchive(op);
-    console.error('requestSecureArchive', e);
-    const msg = code === 'functions/failed-precondition' ? 'يجب تعيين رمز PIN جديد من إعدادات المتجر أولاً.' : ((e && e.message) || 'رفض الخادم عملية الأرشفة.');
-    await warn('تعذر الأرشفة', msg, 'error');
-    return { ok: false, error: e };
+  logAudit(op.auditType, op.auditDetails);
+  const saved = await saveToStorage();
+  if (!saved) {
+    _restoreLocalArchiveSnap(snap);
+    if ((collection === 'invoices' || collection === 'payments' || collection === 'returns') && snap.item.clientId && typeof recalculateClientAllocations === 'function') {
+      recalculateClientAllocations(snap.item.clientId);
+    }
+    return { ok: false };
   }
+  return { ok: true, local: true };
 }
 
 async function requestSecureArchiveBatch(collection, ids, options = {}) {
   const uniqueIds = [...new Set((ids || []).map(String))];
   if (!uniqueIds.length) return { ok: true };
-  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
-    for (const id of uniqueIds) await enqueuePendingArchive({ collection, docId: id, action: 'archive', auditType: options.auditType || 'أرشفة سجلات', auditDetails: options.auditDetails || '' });
-    return { queued: true };
-  }
-  const pin = await askArchivePin();
-  if (!pin) return { cancelled: true };
-  try {
-    const results = [];
-    for (const id of uniqueIds) {
-      const op = { collection, docId: id, action: 'archive', auditType: options.auditType || 'أرشفة سجلات', auditDetails: options.auditDetails || '' };
-      results.push(await executePendingArchive(op, pin));
+  const now = Date.now();
+  const snaps = [];
+  const clientIds = new Set();
+  for (const id of uniqueIds) {
+    const snap = _mutateLocalArchiveItem({ collection, docId: id, action: 'archive' }, now);
+    if (snap) {
+      snaps.push(snap);
+      if (snap.item.clientId) clientIds.add(String(snap.item.clientId));
     }
-    return { ok: true, results };
-  } catch (e) {
-    console.error('requestSecureArchiveBatch', e);
-    await warn('تعذر الأرشفة', (e && e.message) || 'رفض الخادم عملية الأرشفة.', 'error');
-    return { ok: false, error: e };
   }
+  if ((collection === 'invoices' || collection === 'payments' || collection === 'returns') && typeof recalculateClientAllocations === 'function') {
+    clientIds.forEach(cid => recalculateClientAllocations(cid));
+  }
+  logAudit(options.auditType || 'أرشفة سجلات', options.auditDetails || '');
+  const saved = await saveToStorage();
+  if (!saved) {
+    snaps.forEach(_restoreLocalArchiveSnap);
+    if ((collection === 'invoices' || collection === 'payments' || collection === 'returns') && typeof recalculateClientAllocations === 'function') {
+      clientIds.forEach(cid => recalculateClientAllocations(cid));
+    }
+    return { ok: false };
+  }
+  return { ok: true, local: true };
 }
 
 async function ensureArchivePinConfigured() {
@@ -2784,7 +2835,7 @@ async function deleteProduct(id) {
   const prevCart = [...(state.cart || [])];
   state.cart = state.cart.filter(i => i.productId !== id);
   if (typeof renderAll === 'function') renderAll();
-  Swal.fire('تم', 'تمت أرشفة المنتج بعد تحقق الخادم', 'success');
+  Swal.fire('تم', 'تمت أرشفة المنتج وحفظ التغيير', 'success');
 }
 window.deleteProduct = deleteProduct;
 
@@ -3065,7 +3116,7 @@ async function deleteHeldInvoice(idx) {
   const h = (state.heldInvoices || [])[idx];
   if (!h || h.isDeleted || h.restoredAt) return;
   const result = await requestSecureArchive('heldInvoices', h.id, { auditType: 'أرشفة فاتورة معلقة', auditDetails: String(h.id) });
-  if (result && result.ok) { updateHeldInvoicesBadge(); openHeldInvoicesModal(); toast('تمت أرشفة الفاتورة المعلقة بعد تحقق الخادم'); }
+  if (result && result.ok) { updateHeldInvoicesBadge(); openHeldInvoicesModal(); toast('تمت أرشفة الفاتورة المعلقة'); }
 }
 window.deleteHeldInvoice = deleteHeldInvoice;
 
@@ -4882,7 +4933,7 @@ async function deleteCompanyProduct(idx) {
   });
   if (result && result.ok) {
     renderCompanyProducts(c); renderCompaniesGrid();
-    toast('تم اعتماد أرشفة منتج الشركة من الخادم');
+    toast('تمت أرشفة منتج الشركة');
   }
 }
 window.deleteCompanyProduct = deleteCompanyProduct;
@@ -5221,7 +5272,7 @@ async function deleteCompanyPayment(cpId) {
   });
   if (!r.isConfirmed) return;
   const result = await requestSecureArchive('companyPayments', cpId, { auditType: 'أرشفة دفعة شركة', auditDetails: `${cp.companyName}: ${fmtCur(cp.amount)}` });
-  if (result && result.ok) { openCompanyDetail(cp.companyId); renderCompaniesGrid(); toast('تمت أرشفة الدفعة بعد تحقق الخادم'); }
+  if (result && result.ok) { openCompanyDetail(cp.companyId); renderCompaniesGrid(); toast('تمت أرشفة الدفعة'); }
 }
 window.deleteCompanyPayment = deleteCompanyPayment;
 
@@ -5241,7 +5292,7 @@ async function deleteCompanyPurchaseDebt(purId) {
   });
   if (!r.isConfirmed) return;
   const result = await requestSecureArchive('purchases', purId, { auditType: 'أرشفة دين/مشتريات شركة', auditDetails: `${pur.companyName}: ${fmtCur(pur.total != null ? pur.total : pur.remaining)}` });
-  if (result && result.ok) { openCompanyDetail(pur.companyId); renderCompaniesGrid(); toast(`تم اعتماد أرشفة ${label} من الخادم`); }
+  if (result && result.ok) { openCompanyDetail(pur.companyId); renderCompaniesGrid(); toast(`تمت أرشفة ${label}`); }
 }
 window.deleteCompanyPurchaseDebt = deleteCompanyPurchaseDebt;
 
@@ -6192,7 +6243,7 @@ async function cancelInvoice(invId) {
   const r = await Swal.fire({ title: `إلغاء ${invoice.id}؟`, text: 'ستُعلَّم الفاتورة كملغاة ولن تُحسب في الديون.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
   if (!r.isConfirmed) return;
   const result = await requestSecureArchive('invoices', invId, { action: 'cancel', auditType: 'إلغاء فاتورة', auditDetails: `${invoice.id} (${fmtCur(invoice.total)})` });
-  if (result && result.ok) { renderAll(); playSound('success'); toast('تم اعتماد إلغاء الفاتورة من الخادم'); }
+  if (result && result.ok) { renderAll(); playSound('success'); toast('تم إلغاء الفاتورة وحفظ التغيير'); }
 }
 window.cancelInvoice = cancelInvoice;
 
@@ -6752,7 +6803,7 @@ async function deleteExpense(id) {
   const r = await confirmArchive('حذف هذا المصروف؟');
   if (!r.isConfirmed) return;
   const result = await requestSecureArchive('dailyCloses', id, { auditType: 'أرشفة مصروف', auditDetails: `${e.title || e.description || 'مصروف'} — ${fmtCur(e.amount)}` });
-  if (result && result.ok) { renderReports(); toast('تم اعتماد أرشفة المصروف من الخادم'); }
+  if (result && result.ok) { renderReports(); toast('تمت أرشفة المصروف'); }
 }
 window.deleteExpense = deleteExpense;
 
