@@ -20,9 +20,9 @@ const sw = read('sw.js');
 test('index and service worker use one cache-busting version', () => {
   const versions = [...index.matchAll(/\?v=(\d+)/g)].map((m) => m[1]);
   assert.ok(versions.length > 0);
-  assert.deepEqual([...new Set(versions)], ['188']);
+  assert.deepEqual([...new Set(versions)], ['189']);
   assert.match(sw, /const V = '\?v=188';/);
-  assert.match(sw, /ashour-pos-v188/);
+  assert.match(sw, /ashour-pos-v189/);
 });
 
 test('delta queries use a safe overlap instead of strict greater-than', () => {
@@ -40,8 +40,11 @@ test('blocked cloud records are not automatically retried or counted as pending'
   assert.match(firebaseSync, /failed\.item\._cloudFail >= 3/);
 });
 
-test('archive operations use Firebase client SDK and local PIN without callable functions', () => {
-  assert.match(app, /PBKDF2-SHA256/);
+test('archive operations use Firebase client SDK and typed delete confirmation without callable functions', () => {
+  assert.match(app, /async function confirmArchiveDeletion/);
+  assert.match(app, /inputPlaceholder:.*حذف/);
+  assert.match(app, /String\(v \|\| ''\)\.trim\(\) !== 'حذف'/);
+  assert.doesNotMatch(app, /askArchivePin|ensureArchivePinConfigured|checkLocalArchivePin|saveLocalArchivePin|getLocalArchivePin|archivePinStorageKey|pin_authorized_archive|PBKDF2-SHA256/);
   assert.match(app, /async function executePendingArchive/);
   assert.match(app, /db\.runTransaction/);
   assert.match(app, /db\.batch\(\)/);
