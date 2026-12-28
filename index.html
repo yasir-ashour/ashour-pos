@@ -529,12 +529,12 @@ tailwind.config = {
       line-height: 1.2 !important;
     }
     /* ضبط نهائي آمن للطباعة الحرارية: يمنع قص الأطراف على ورق 58/80mm */
-    #printableReceipt { width:var(--rw,70mm)!important; max-width:var(--rw,70mm)!important; margin:0 auto!important; padding:0 .5mm!important; overflow:visible!important; box-sizing:border-box!important; }
+    #printableReceipt { width:var(--rw,70mm)!important; max-width:var(--rw,70mm)!important; margin-left:auto!important; margin-right:auto!important; position:relative!important; left:-3mm!important; right:auto!important; transform:none!important; padding:0 .5mm!important; overflow:visible!important; box-sizing:border-box!important; }
     #printableReceipt, #printableReceipt * { box-sizing:border-box!important; min-width:0!important; max-width:100%!important; overflow-wrap:anywhere!important; }
     #printableReceipt, #printableReceipt * { font-size:11px!important; line-height:1.22!important; }
     #printableReceipt #recStoreName { font-size:16px!important; }
     #printableReceipt #recTotal { font-size:15px!important; }
-    #printableReceipt img { height:23mm!important; max-height:23mm!important; max-width:72%!important; width:auto!important; object-fit:contain!important; }
+    #printableReceipt img { height:29mm!important; max-height:29mm!important; max-width:82%!important; width:auto!important; object-fit:contain!important; margin:0 auto 1mm!important; display:block!important; }
     #printableReceipt table { width:100%!important; max-width:100%!important; margin:2px 0!important; table-layout:fixed!important; border-collapse:collapse!important; }
     #printableReceipt th, #printableReceipt td { font-size:10.5px!important; line-height:1.18!important; padding:1.5px .5px!important; border-width:1px!important; white-space:normal!important; overflow-wrap:anywhere!important; word-break:normal!important; }
     #printableReceipt th:nth-child(1) { width:40%!important; }
@@ -2441,17 +2441,17 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 <script src="auth-login.js?v=173"></script>
 <script src="firebase-sync.js?v=178"></script>
 <script src="db.js?v=173"></script>
-<script src="app.js?v=179"></script>
+<script src="app.js?v=180"></script>
 <script src="updates.js?v=173"></script>
-<script src="upgrade.js?v=179"></script>
+<script src="upgrade.js?v=180"></script>
 <script src="local-sync.js?v=174"></script>
-<script src="printer-settings.js?v=179"></script>
+<script src="printer-settings.js?v=180"></script>
 <script src="dashboard.js?v=173"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=179', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=180', { updateViaCache: 'none' }).catch(() => {});
     });
   }
   window.addEventListener('load', () => {
