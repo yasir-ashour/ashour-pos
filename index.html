@@ -529,7 +529,7 @@ tailwind.config = {
       line-height: 1.2 !important;
     }
     /* ضبط نهائي آمن للطباعة الحرارية: يمنع قص الأطراف على ورق 58/80mm */
-    #printableReceipt { display:block!important; width:var(--rw,67mm)!important; max-width:var(--rw,67mm)!important; margin:0 auto 0 var(--ox,0mm)!important; position:static!important; left:auto!important; right:auto!important; transform:none!important; padding:0 .5mm!important; overflow:visible!important; box-sizing:border-box!important; }
+    #printableReceipt { display:block!important; width:var(--rw,67mm)!important; max-width:var(--rw,67mm)!important; margin:0!important; position:relative!important; left:50%!important; right:auto!important; transform:translateX(-50%)!important; padding:0 .5mm!important; overflow:visible!important; box-sizing:border-box!important; }
     #printableReceipt, #printableReceipt * { box-sizing:border-box!important; min-width:0!important; max-width:100%!important; overflow-wrap:anywhere!important; }
     #printableReceipt, #printableReceipt * { font-size:11px!important; line-height:1.22!important; }
     #printableReceipt #recStoreName { font-size:16px!important; }
