@@ -1714,24 +1714,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
   </div>
 </div>
 
-<!-- منتج سريع -->
-<div id="quickProductModal" onclick="if(event.target===this)closeModal('quickProductModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
-  <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4 modal-anim">
-    <h3 class="text-lg font-bold text-indigo-700"><i class="fa-solid fa-bolt"></i> منتج سريع</h3>
-    <div class="space-y-3 text-sm font-bold num-tabular">
-      <div><label class="block mb-1">اسم المنتج:</label><input type="text" id="qpName" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
-      <div class="grid grid-cols-2 gap-2">
-        <div><label class="block mb-1">السعر:</label><input type="number" step="any" id="qpPrice" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
-        <div><label class="block mb-1">الكمية:</label><input type="number" id="qpQty" value="1" min="1" class="w-full bg-slate-50 border rounded-xl p-2.5"></div>
-      </div>
-      <div><label class="block mb-1 text-slate-500 text-xs">باركود (اختياري):</label><input type="text" id="qpBarcode" class="w-full bg-slate-50 border rounded-xl p-2 text-xs"></div>
-    </div>
-    <div class="flex gap-2 pt-2">
-      <button onclick="saveQuickProduct()" class="flex-1 bg-indigo-600 text-white py-2.5 rounded-xl font-bold text-sm">إضافة للفاتورة</button>
-      <button onclick="closeModal('quickProductModal')" class="bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl font-bold text-sm">إلغاء</button>
-    </div>
-  </div>
-</div>
+<!-- تم دمج نافذة المنتج السريع داخل openQuickProductModal في app.js -->
 
 <!-- منتج -->
 <div id="productModal" onclick="if(event.target===this)closeModal('productModal')" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
@@ -2438,20 +2421,20 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=194"></script>
-<script src="firebase-sync.js?v=194"></script>
-<script src="db.js?v=194"></script>
-<script src="app.js?v=194"></script>
-<script src="updates.js?v=194"></script>
-<script src="upgrade.js?v=194"></script>
-<script src="local-sync.js?v=194"></script>
-<script src="printer-settings.js?v=194"></script>
-<script src="dashboard.js?v=194"></script>
+<script src="auth-login.js?v=195"></script>
+<script src="firebase-sync.js?v=195"></script>
+<script src="db.js?v=195"></script>
+<script src="app.js?v=195"></script>
+<script src="updates.js?v=195"></script>
+<script src="upgrade.js?v=195"></script>
+<script src="local-sync.js?v=195"></script>
+<script src="printer-settings.js?v=195"></script>
+<script src="dashboard.js?v=195"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=194', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=187', { updateViaCache: 'none' }).catch(() => {});
     });
   }
   window.addEventListener('load', () => {
