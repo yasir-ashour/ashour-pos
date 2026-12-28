@@ -342,6 +342,53 @@ async function applyCloudPinReset() {
   if ($('pinOverlay')) $('pinOverlay').classList.add('hidden');
 }
 window.applyCloudPinReset = applyCloudPinReset;
+
+// استعادة PIN المحلي بعد إعادة التحقق من حساب Google المرتبط بالمزامنة.
+async function recoverLocalPin() {
+  const auth = window.firebaseAuth;
+  const provider = window.googleProvider;
+  if (!navigator.onLine) {
+    if (typeof Swal !== 'undefined') await Swal.fire('لا يوجد اتصال', 'استعادة الدخول تتطلب اتصالاً بالإنترنت.', 'info');
+    return;
+  }
+  if (!auth || !provider) {
+    if (typeof Swal !== 'undefined') await Swal.fire('تعذر الاستعادة', 'خدمة تسجيل الدخول غير جاهزة. أعد تحميل الموقع وحاول مجدداً.', 'error');
+    return;
+  }
+  try {
+    let user = auth.currentUser;
+    if (user && typeof user.reauthenticateWithPopup === 'function') {
+      provider.setCustomParameters({ prompt: 'select_account' });
+      await user.reauthenticateWithPopup(provider);
+    } else if (typeof window.firebaseSignIn === 'function') {
+      await window.firebaseSignIn(provider);
+    } else {
+      throw new Error('سجّل الدخول إلى حساب Google المرتبط بالمزامنة أولاً.');
+    }
+    if (!auth.currentUser) throw new Error('لم يكتمل التحقق من حساب Google.');
+    state.pinSalt = null;
+    state.pinHash = null;
+    state.pinLength = 4;
+    state.pinChangedByUser = false;
+    state.pinAttempts = 0;
+    state.pinLockUntil = 0;
+    await saveToStorage({ touchTime: false });
+    clearPin();
+    if ($('pinOverlay')) $('pinOverlay').classList.add('hidden');
+    resetAutoLock();
+    if (typeof Swal !== 'undefined') await Swal.fire('تمت استعادة الدخول', 'تم إلغاء رمز PIN المحلي بعد التحقق من حساب Google. بيانات نقاط البيع لم تُحذف.', 'success');
+  } catch (error) {
+    console.error('PIN recovery failed:', error);
+    const msg = error && error.code === 'auth/popup-blocked'
+      ? 'المتصفح منع نافذة Google. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.'
+      : (error && error.code === 'auth/popup-closed-by-user' ? 'أُلغيت عملية التحقق.' : ((error && error.message) || 'تعذر التحقق من حساب Google. لم يتم تغيير الرمز.'));
+    if (typeof Swal !== 'undefined') await Swal.fire('تعذر استعادة الدخول', msg, 'error');
+  } finally {
+    try { provider.setCustomParameters({}); } catch (_) {}
+  }
+}
+window.recoverLocalPin = recoverLocalPin;
+
 async function hashPin(pin, salt) {
   const txt = String(salt || '') + String(pin);
   try {
