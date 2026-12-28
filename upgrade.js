@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v197';
-  const g = window, BUILD = 'v197';
+  window.__ashourUpgradeLock = 'v198';
+  const g = window, BUILD = 'v198';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -1064,4 +1064,79 @@ header .theme-toggle{width:46px;height:46px}
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   g.AshourUpgrade = { build: BUILD };
+})();
+
+/* ====================== v198: inputmode تلقائي + مزامنة شارة الكمية على بطاقات المنتجات ====================== */
+(function () {
+  function applyInputModes(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('input[type="number"]:not([inputmode])').forEach(function (el) {
+      el.setAttribute('inputmode', 'decimal');
+    });
+    root.querySelectorAll('input[type="tel"]:not([inputmode])').forEach(function (el) {
+      el.setAttribute('inputmode', 'tel');
+    });
+  }
+  function syncPosCardBadges() {
+    if (typeof state === 'undefined' || !state || !Array.isArray(state.cart)) return;
+    var map = {};
+    state.cart.forEach(function (it) {
+      if (!it || it.isQuickOnly) return;
+      var k = String(it.productId);
+      map[k] = (map[k] || 0) + (Number(it.qty) || 0);
+    });
+    document.querySelectorAll('#posProductsGrid [data-pos-product-id]').forEach(function (card) {
+      var pid = String(card.getAttribute('data-pos-product-id') || '');
+      var qty = map[pid] || 0;
+      var badge = card.querySelector('[data-pos-qty-badge]');
+      var plus = card.querySelector('.pos-card-plus');
+      if (qty > 0) {
+        if (badge) {
+          badge.textContent = '×' + (typeof fmt === 'function' ? fmt(qty) : qty);
+          badge.classList.remove('hidden');
+        }
+        card.classList.add('border-[#0F5C4E]', 'ring-2', 'ring-[#0F5C4E]/20', 'bg-emerald-50/35');
+        card.classList.remove('border-slate-200/90', 'bg-white');
+        if (plus) {
+          plus.classList.add('bg-[#0F5C4E]', 'text-white');
+          plus.classList.remove('bg-[#0F5C4E]/10', 'text-[#0F5C4E]');
+        }
+      } else {
+        if (badge) badge.classList.add('hidden');
+        card.classList.remove('border-[#0F5C4E]', 'ring-2', 'ring-[#0F5C4E]/20', 'bg-emerald-50/35');
+        card.classList.add('border-slate-200/90', 'bg-white');
+        if (plus) {
+          plus.classList.remove('bg-[#0F5C4E]', 'text-white');
+          plus.classList.add('bg-[#0F5C4E]/10', 'text-[#0F5C4E]');
+        }
+      }
+    });
+  }
+  function bootV198() {
+    applyInputModes(document);
+    try {
+      var mo = new MutationObserver(function (muts) {
+        for (var i = 0; i < muts.length; i++) {
+          var added = muts[i].addedNodes;
+          for (var j = 0; j < added.length; j++) {
+            if (added[j] && added[j].nodeType === 1) applyInputModes(added[j]);
+          }
+        }
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+    } catch (_) {}
+    if (typeof window.renderCart === 'function' && !window.renderCart.__v198Wrapped) {
+      var origRenderCart = window.renderCart;
+      var wrapped = function () {
+        var r = origRenderCart.apply(this, arguments);
+        try { syncPosCardBadges(); } catch (_) {}
+        return r;
+      };
+      wrapped.__v198Wrapped = true;
+      window.renderCart = wrapped;
+    }
+    syncPosCardBadges();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootV198);
+  else bootV198();
 })();
