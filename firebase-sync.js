@@ -531,8 +531,9 @@ const FireSync = {
 
       const unsub = queryRef.onSnapshot({ includeMetadataChanges: true }, (snap) => {
         if (this._wiping || this._wipingRemote || typeof state === 'undefined') return;
-        const isFirst = first;
-        first = false;
+        // A cache-only snapshot is useful for rendering, but must not count as a completed cloud load.
+        const isFirst = first && !(snap.metadata && snap.metadata.fromCache);
+        if (isFirst) first = false;
         if (snap.metadata && snap.metadata.fromCache && this._loadedOnce && !snap.docChanges().length) return;
         if (needsLegacySweep && !(snap.metadata && snap.metadata.fromCache)) {
           if (!this._legacySweepDone) this._legacySweepDone = new Set();
@@ -633,7 +634,8 @@ const FireSync = {
         const cutoff = Date.now() - (60 * 86400000);
         q = colRef.where('ts', '>=', cutoff);
       }
-      const snap = await q.get();
+      // Require a server result so cached data cannot advance the cursor or mark this collection loaded.
+      const snap = await q.get({ source: 'server' });
       if (needsLegacySweep) {
         if (!this._legacySweepDone) this._legacySweepDone = new Set();
         this._legacySweepDone.add(key + ':' + uid);
