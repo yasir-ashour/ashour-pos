@@ -477,8 +477,10 @@ const FireSync = {
 
     clearTimeout(this._firstTimer);
     this._firstTimer = setTimeout(() => {
-      if (this._firstLoadErrors && this._firstLoadErrors.size) {
-        this._lastError = 'المزامنة الأولية غير مكتملة. توجد مجموعات لم تُحمّل بنجاح؛ استخدم إعادة المحاولة.';
+      const missing = this._syncCollections.filter((key) => !this._firstCols || !this._firstCols.has(key));
+      if ((this._firstLoadErrors && this._firstLoadErrors.size) || missing.length || !this._settingsFirst) {
+        const failed = this._firstLoadErrors ? Array.from(this._firstLoadErrors) : [];
+        this._lastError = 'المزامنة الأولية غير مكتملة. لم يكتمل تحميل: ' + [...failed, ...missing, ...(!this._settingsFirst ? ['settings'] : [])].join(', ') + '. أعد المحاولة.';
         this._updateLoginUI(this.currentUser);
         return;
       }
@@ -949,9 +951,11 @@ const FireSync = {
     }
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} }
     this._unsubscribeSettings = this._settingsRef(uid).onSnapshot({ includeMetadataChanges: true }, (doc) => {
-      if (!this._settingsFirst) {
+      if (!(doc.metadata && doc.metadata.fromCache)) {
         this._settingsFirst = true;
-        if (this._firstCols && this._firstCols.size >= this._syncCollections.length) this._finishFirstLoad();
+        if (this._firstLoadErrors) this._firstLoadErrors.delete('settings');
+        if (this._firstCols && this._firstCols.size >= this._syncCollections.length &&
+            (!this._firstLoadErrors || this._firstLoadErrors.size === 0)) this._finishFirstLoad();
       }
       if (!doc.exists || this._wiping || this._replacing || typeof state === 'undefined') return;
       if (doc.metadata && doc.metadata.fromCache && this._loadedOnce) return;
@@ -970,10 +974,10 @@ const FireSync = {
       this._applyRemoteSettings(remote, false);
     }, (err) => {
       console.error('listen settings', err);
-      if (!this._settingsFirst) {
-        this._settingsFirst = true;
-        if (this._firstCols && this._firstCols.size >= this._syncCollections.length) this._finishFirstLoad();
-      }
+      if (!this._firstLoadErrors) this._firstLoadErrors = new Set();
+      this._firstLoadErrors.add('settings');
+      this._lastError = 'تعذر تحميل إعدادات المزامنة من السحابة؛ لم تكتمل المزامنة الأولية.';
+      this._updateLoginUI(this.currentUser);
       this._stopForQuota(err);
     });
   },
