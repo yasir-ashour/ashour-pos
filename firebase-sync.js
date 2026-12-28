@@ -669,12 +669,12 @@ const FireSync = {
       await Promise.all(deltaCols.map((k) => fetchCol(k).catch((err) => {
         console.error('delta pull ' + k, err);
         this._stopForQuota(err);
-        if (notifyFirst) {
-          if (!this._firstLoadErrors) this._firstLoadErrors = new Set();
-          this._firstLoadErrors.add(k);
-          this._lastError = 'تعذر تحميل مجموعة ' + k + '؛ لم تُعتبر المزامنة الأولية مكتملة.';
-          this._updateLoginUI(this.currentUser);
-        }
+        if (!this._firstLoadErrors) this._firstLoadErrors = new Set();
+        this._firstLoadErrors.add(k);
+        this._lastError = notifyFirst
+          ? 'تعذر تحميل مجموعة ' + k + '؛ لم تُعتبر المزامنة الأولية مكتملة.'
+          : 'فشل تحديث مجموعة ' + k + '؛ بقيت البيانات المحلية محفوظة وسيعاد المحاولة.';
+        this._updateLoginUI(this.currentUser);
       })));
       if (tombChanged) this._applyTombstones();
       if (anyChanged && typeof window.recalculateAllClientAllocationsLocal === 'function') {
