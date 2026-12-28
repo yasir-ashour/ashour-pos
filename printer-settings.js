@@ -193,7 +193,7 @@
   }
   function printOnLaptop(type, data, onSuccess, onFail) {
     try {
-      if (!(typeof window.isAshourDesktopPrintHost === 'function' ? window.isAshourDesktopPrintHost() : window.matchMedia('(min-width: 1025px)').matches)) {
+      if (!window.matchMedia('(min-width: 1025px)').matches) {
         if (typeof onFail === 'function') onFail(new Error('الطباعة المركزية متاحة على اللابتوب فقط'));
         return false;
       }
@@ -279,7 +279,6 @@
   };
   window.addEventListener('load', function () {
     setTimeout(function () {
-      mountPanel();
       applyExistingProfiles();
       const originalSale = window.showReceiptModal;
       if (typeof originalSale === 'function' && !originalSale.__ashourPrinterWrapped) {
