@@ -2112,7 +2112,7 @@ function applyServerArchiveResult(op, result) {
     const item = (state[collection] || []).find(x => String(x.id) === String(id));
     if (!item) return;
     if (action === 'cancel') { item.status = 'cancelled'; item.cancelledAt = now; }
-    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = op.action === 'replace' ? 'invoice_edited' : 'pin_authorized_archive'; if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
+    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = op.action === 'replace' ? 'invoice_edited' : 'user_confirmed_delete'; if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
     item._localTs = now; item._isDirty = true;
   };
   if (op.action === 'archive-company-product') {
@@ -2378,7 +2378,7 @@ async function executePendingArchive(op) {
       } else if (invoiceTarget.isDeleted !== true) {
         targetPatch.isDeleted = true;
         targetPatch.deletedAt = now;
-        targetPatch.deletedReason = op.action === 'replace' ? 'invoice_edited' : 'pin_authorized_archive';
+        targetPatch.deletedReason = op.action === 'replace' ? 'invoice_edited' : 'user_confirmed_delete';
         targetLocalPatch.isDeleted = true;
         targetLocalPatch.deletedAt = now;
         targetLocalPatch.deletedReason = targetPatch.deletedReason;
@@ -2467,7 +2467,7 @@ async function executePendingArchive(op) {
           updatedAt: now, _localTs: now, _serverTs: FieldValue.serverTimestamp()
         });
         localPatch = {
-          isDeleted: true, deletedAt: now, deletedReason: 'pin_authorized_archive',
+          isDeleted: true, deletedAt: now, deletedReason: 'user_confirmed_delete',
           updatedAt: now, _localTs: now
         };
       }
@@ -2738,12 +2738,11 @@ if (window.firebaseAuth && typeof window.firebaseAuth.onAuthStateChanged === 'fu
 }
 setTimeout(async () => {
   if (window.firebaseAuth && window.firebaseAuth.currentUser) {
-    await ensureArchivePinConfigured();
     await flushPendingInvoiceEditRestores();
     await flushPendingArchives();
   }
 }, 2500);
-/* ---------- End server-authorized archive PIN ---------- */
+/* ---------- End Firebase-only archive flow ---------- */
 
 async function softDeleteItem(arrName, id, auditType, describe) {
   const item = (state[arrName] || []).find(x => String(x.id) === String(id));
@@ -7329,18 +7328,7 @@ async function saveExchangeRateSetting() {
   logAudit('تحديث سعر الصرف', `1$ = ${fmt(r)} ل.س.ج`);
   await saveToStorage(); renderAll(); toast('تم حفظ سعر الصرف');
 }
-async function changePinCode() {
-  const oldPin=($('oldPinInput')?.value||'').trim(), newPin=($('newPinInput')?.value||'').trim();
-  if(!/^\d{4}$/.test(newPin)) return warn('رمز غير صالح','يجب أن يتكون رمز PIN من 4 أرقام');
-  try {
-    const current=getLocalArchivePin();
-    if(current&&!(await checkLocalArchivePin(oldPin))) return warn('رمز PIN غير صحيح','أدخل الرمز المحلي الحالي بشكل صحيح.','error');
-    await saveLocalArchivePin(newPin);
-    if($('oldPinInput')) $('oldPinInput').value=''; if($('newPinInput')) $('newPinInput').value='';
-    playSound('success'); toast('تم تغيير رمز الأرشفة المحلي على هذا الجهاز.');
-  } catch(e) { warn('تعذر تغيير الرمز',e.message||'تعذر حفظ الرمز المحلي.','error'); }
-}
-
+// Archive PIN management has been removed; the application login PIN is unchanged.
 window.saveStoreSettings = saveStoreSettings;
 window.saveTaxSettings = saveTaxSettings;
 window.saveExchangeRateSetting = saveExchangeRateSetting;
