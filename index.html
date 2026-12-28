@@ -1594,15 +1594,6 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
         </div>
       </div>
 
-      <div class="space-y-2 pb-4 border-b border-slate-100 num-tabular">
-        <h3 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-print text-slate-600"></i> الطباعة</h3>
-        <div class="flex flex-wrap gap-2 items-center text-sm font-bold">
-          <label>عرض الورق:</label>
-          <select id="setPrinterWidth" class="bg-slate-50 border rounded-xl px-3 py-2 text-sm font-bold"><option value="58">58mm</option><option value="80">80mm</option></select>
-          <button onclick="savePrinterWidth()" class="bg-ashour text-white px-3 py-2 rounded-xl text-xs font-bold">حفظ</button>
-        </div>
-      </div>
-
       <div class="space-y-2 pb-4 border-b border-slate-100">
         <h3 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-palette text-indigo-600"></i> المظهر</h3>
         <button onclick="toggleDarkMode()" class="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2"><i class="fa-solid fa-circle-half-stroke"></i> تبديل الوضع الليلي</button>
@@ -2450,17 +2441,17 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 <script src="auth-login.js?v=173"></script>
 <script src="firebase-sync.js?v=178"></script>
 <script src="db.js?v=173"></script>
-<script src="app.js?v=178"></script>
+<script src="app.js?v=179"></script>
 <script src="updates.js?v=173"></script>
-<script src="upgrade.js?v=178"></script>
+<script src="upgrade.js?v=179"></script>
 <script src="local-sync.js?v=174"></script>
-<script src="printer-settings.js?v=178"></script>
+<script src="printer-settings.js?v=179"></script>
 <script src="dashboard.js?v=173"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=178', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=179', { updateViaCache: 'none' }).catch(() => {});
     });
   }
   window.addEventListener('load', () => {
