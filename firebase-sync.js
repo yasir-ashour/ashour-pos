@@ -607,15 +607,27 @@ const FireSync = {
     const fetchCol = async (key) => {
       const colRef = db.collection('users').doc(uid).collection(key);
       const lastTs = Number(syncMap[key]) || 0;
+      const legacySweepKey = 'ashour_legacy_server_ts_sweep_v1_' + uid + '_' + key;
+      let legacySweepDone = this._legacySweepDone && this._legacySweepDone.has(key + ':' + uid);
+      if (!legacySweepDone) {
+        try { legacySweepDone = localStorage.getItem(legacySweepKey) === '1'; } catch (_) {}
+      }
+      // Existing installations may have a cursor while older documents have no _serverTs.
+      // Sweep each affected collection once, then return to the bounded delta query.
+      const needsLegacySweep = lastTs > 0 && !legacySweepDone;
       let q = colRef;
-      if (lastTs > 0) {
-        // Re-read a short overlap window: server timestamps can share a millisecond and ID merges are idempotent.
+      if (lastTs > 0 && !needsLegacySweep) {
         q = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 5000)));
-      } else if (this._dateBoundedCols.includes(key)) {
+      } else if (!needsLegacySweep && this._dateBoundedCols.includes(key)) {
         const cutoff = Date.now() - (60 * 86400000);
         q = colRef.where('ts', '>=', cutoff);
       }
       const snap = await q.get();
+      if (needsLegacySweep) {
+        if (!this._legacySweepDone) this._legacySweepDone = new Set();
+        this._legacySweepDone.add(key + ':' + uid);
+        try { localStorage.setItem(legacySweepKey, '1'); } catch (_) {}
+      }
       if (!Array.isArray(state[key])) state[key] = [];
       let maxTs = lastTs;
       const incoming = [];
