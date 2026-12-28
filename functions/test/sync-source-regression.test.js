@@ -63,21 +63,21 @@ test('client and invoice deletion use the PIN-protected archive callable', () =>
 
 
 test('delta sync performs one legacy sweep for documents missing server timestamps', () => {
-  assert.match(firebaseSync, /ashour_legacy_server_ts_sweep_v1_/);
-  assert.match(firebaseSync, /const needsLegacySweep = lastTs > 0 && !legacySweepDone/);
-  assert.match(firebaseSync, /if \\(needsLegacySweep\\) \\{/);
+  assert.ok(firebaseSync.includes('ashour_legacy_server_ts_sweep_v1_'));
+  assert.ok(firebaseSync.includes('const needsLegacySweep = lastTs > 0 && !legacySweepDone'));
+  assert.ok(firebaseSync.includes('if (needsLegacySweep) {'));
 });
 
 test('full replacement reads the sync queue once and merges that snapshot once', () => {
   const start = firebaseSync.indexOf('async pushFullReplace(data)');
-  const end = firebaseSync.indexOf('\\n  async ', start + 10);
+  const end = firebaseSync.indexOf('\n  async ', start + 10);
   const body = firebaseSync.slice(start, end > start ? end : undefined);
-  assert.equal((body.match(/getSyncQueue\\(\\)/g) || []).length, 1);
-  assert.match(body, /const queuedOps =/);
+  assert.equal(body.split('getSyncQueue()').length - 1, 1);
+  assert.ok(body.includes('const queuedOps ='));
 });
 
 test('desktop print detection is shared across cloud, local, and printer settings paths', () => {
-  assert.match(firebaseSync, /window\\.isAshourDesktopPrintHost =/);
-  assert.match(localSync, /window\\.isAshourDesktopPrintHost\\(\\)/);
-  assert.match(printer, /window\\.isAshourDesktopPrintHost\\(\\)/);
+  assert.ok(firebaseSync.includes('window.isAshourDesktopPrintHost ='));
+  assert.ok(localSync.includes('window.isAshourDesktopPrintHost()'));
+  assert.ok(printer.includes('window.isAshourDesktopPrintHost()'));
 });
