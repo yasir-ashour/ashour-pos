@@ -1745,23 +1745,9 @@ const FireSync = {
         const queuedOps = (window.AshourDB && typeof AshourDB.getSyncQueue === 'function')
           ? await AshourDB.getSyncQueue()
           : [];
-        // ادمج العمليات المحلية المعلقة قبل تفريغ الطابور حتى لا تضيع أثناء الاستبدال.
-        if (window.AshourDB && typeof AshourDB.getSyncQueue === 'function') {
-          const queued = await AshourDB.getSyncQueue();
-          (Array.isArray(queued) ? queued : []).forEach((op) => {
-            if (!op || !this._syncCollections.includes(op.col) || !op.payload || op.payload.id == null) return;
-            const key = op.col;
-            const merged = this._mergeById(data[key] || [], [op.payload], key);
-            const item = merged.find((x) => String(x.id) === String(op.payload.id));
-            if (item) {
-              item._isDirty = true;
-              item._localTs = Date.now();
-              item.updatedAt = Date.now();
-              delete item._mirroredAt;
-              data[key] = merged;
-            }
-          });
-          if (typeof AshourDB.clearSyncQueue === 'function') await AshourDB.clearSyncQueue();
+        // Keep the single queue snapshot above; the preservation pass below merges it once.
+        if (window.AshourDB && typeof AshourDB.clearSyncQueue === 'function') {
+          await AshourDB.clearSyncQueue();
         }
 
         data.tombstones = [];
