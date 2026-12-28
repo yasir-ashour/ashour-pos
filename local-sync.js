@@ -294,7 +294,7 @@
           if (anyMerged) setTimeout(() => this.pushNow(false), 0);
         }
       } else if (msg.type === 'print_job' && msg.invoice) {
-        const isDesktop = !window.matchMedia('(max-width: 1024px)').matches;
+        const isDesktop = typeof window.isAshourDesktopPrintHost === 'function' ? window.isAshourDesktopPrintHost() : !window.matchMedia('(max-width: 1024px)').matches;
         if (isDesktop || localStorage.getItem('ashour_lan_print_host') === '1') {
           if (typeof printInvoiceByRemoteJob === 'function') {
             printInvoiceByRemoteJob(msg.invoice);
