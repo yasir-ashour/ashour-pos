@@ -1481,13 +1481,25 @@ const FireSync = {
         const failed = activeEntries[0];
         failed.item._cloudFail = (Number(failed.item._cloudFail) || 0) + 1;
         if (failed.item._cloudFail >= 3) {
-          failed.item._cloudBlocked = true;
-          this._lastError = 'تم إيقاف إعادة محاولة سجل مرفوض بعد 3 محاولات (' + failed.col + ' / ' + failed.item.id + '). أصلح سبب الرفض ثم اضغط إعادة المحاولة.';
+          let live = (Array.isArray(state[failed.col]) ? state[failed.col] : [])
+            .find((x) => x && String(x.id) === String(failed.item.id));
+          if (!live) {
+            if (!Array.isArray(state[failed.col])) state[failed.col] = [];
+            live = { ...failed.item };
+            state[failed.col].push(live);
+          }
+          live._cloudFail = failed.item._cloudFail;
+          live._cloudBlocked = true;
+          live._isDirty = true;
+          if (failed.queueKey && window.AshourDB && typeof AshourDB.removeSyncOps === 'function') {
+            await AshourDB.removeSyncOps([failed.queueKey]).catch(() => {});
+          }
+          this._lastError = 'تم إيقاف رفع سجل مرفوض بعد 3 محاولات (' + failed.col + ' / ' + failed.item.id + '). أصلح سبب الرفض ثم اضغط إعادة المحاولة.';
           if (typeof toast === 'function') toast(this._lastError, 'error');
         } else {
           this._lastError = 'تعذر رفع سجل (' + failed.col + ' / ' + failed.item.id + ')؛ المحاولة ' + failed.item._cloudFail + ' من 3.';
         }
-        // Keep the record dirty and queued for an explicit retry; never spin on a rejected document.
+        // Keep a single blocked record locally for inspection; do not retry it in every cycle.
         console.error('تعذر رفع وثيقة', failed.col, failed.item && failed.item.id, e);
         this._updateLoginUI(this.currentUser);
         return;
@@ -1570,7 +1582,7 @@ const FireSync = {
     if (typeof state === 'undefined' || !state) return 0;
     let n = 0;
     this._syncCollections.forEach((k) => {
-      (Array.isArray(state[k]) ? state[k] : []).forEach((it) => { if (it && it._isDirty) n += 1; });
+      (Array.isArray(state[k]) ? state[k] : []).forEach((it) => { if (it && it._isDirty && !it._cloudBlocked) n += 1; });
     });
     return n;
   },
