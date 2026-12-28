@@ -16,21 +16,99 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(uid)/store/settings).data.wipeAuthorized == true;
     }
 
-    // يمنع المتصفح من تغيير حالة الأرشفة أو الإلغاء؛ Cloud Functions فقط تستخدم Admin SDK.
+    // لا يسمح بإحياء السجل بعد الأرشفة إلا في مسار تعديل فاتورة فاشل ومحدد أدناه.
     function archiveStateUnchanged() {
       return request.resource.data.get('isDeleted', false) is bool
-        && request.resource.data.get('isDeleted', false) == resource.data.get('isDeleted', false)
+        && (
+          request.resource.data.get('isDeleted', false) == resource.data.get('isDeleted', false)
+          || request.resource.data.get('isDeleted', false) == true
+        )
         && (request.resource.data.get('status', '') == resource.data.get('status', '')
           || (resource.data.get('status', '') != 'cancelled' && request.resource.data.get('status', '') != 'cancelled'));
     }
 
-    // Owner-authenticated invoice edits may archive the replaced invoice and its linked records without a PIN.
-    function archiveStateOwnerUpdate() {
+    function invoiceEditRestoreAllowed(uid) {
+      let replacementId = resource.data.get('replacedBy', '');
+      return resource.data.get('isDeleted', false) == true
+        && resource.data.get('deletedReason', '') == 'invoice_edited'
+        && replacementId is string
+        && replacementId != ''
+        && !exists(/databases/$(database)/documents/users/$(uid)/invoices/$(replacementId))
+        && request.resource.data.get('isDeleted', false) == false
+        && !('deletedAt' in request.resource.data)
+        && !('deletedReason' in request.resource.data)
+        && !('replacedBy' in request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'isDeleted', 'deletedAt', 'deletedReason', 'replacedBy', 'restoredAt', 'updatedAt', '_localTs', '_serverTs'
+        ]);
+    }
+
+    function linkedInvoiceAllowsCreate(uid) {
+      let invoiceId = request.resource.data.get('invoiceId', '');
+      return invoiceId == '' || invoiceId == null
+        || (
+          invoiceId is string
+          && existsAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId))
+          && getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId)).data.get('isDeleted', false) != true
+          && getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId)).data.get('status', '') != 'cancelled'
+          && getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId)).data.get('archiveLockId', '') == ''
+        );
+    }
+
+    function invoiceEditRelatedRestoreAllowed(uid) {
+      let invoiceId = resource.data.get('invoiceId', '');
+      return invoiceId is string
+        && invoiceId != ''
+        && resource.data.get('isDeleted', false) == true
+        && resource.data.get('deletedReason', '') == 'invoice_edited'
+        && request.resource.data.get('isDeleted', false) == false
+        && !('deletedAt' in request.resource.data)
+        && !('deletedReason' in request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'isDeleted', 'deletedAt', 'deletedReason', 'restoredAt', 'updatedAt', '_localTs', '_serverTs'
+        ])
+        && existsAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId))
+        && getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId)).data.get('isDeleted', false) == false
+        && getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId)).data.get('deletedReason', '') != 'invoice_edited'
+        && getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(invoiceId)).data.get('archiveLockId', '') == '';
+    }
+
+    function invoiceRelatedUpdateAllowed(uid) {
+      let oldInvoiceId = resource.data.get('invoiceId', '');
+      let newInvoiceId = request.resource.data.get('invoiceId', '');
+      let parentActive = newInvoiceId is string
+        && newInvoiceId != ''
+        && existsAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(newInvoiceId))
+        && getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(newInvoiceId)).data.get('isDeleted', false) != true
+        && getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(newInvoiceId)).data.get('status', '') != 'cancelled'
+        && getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(newInvoiceId)).data.get('archiveLockId', '') == '';
+      let archiveOnly = request.resource.data.get('isDeleted', false) == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'isDeleted', 'deletedAt', 'deletedReason', 'updatedAt', '_localTs', '_serverTs'
+        ])
+        && newInvoiceId is string
+        && newInvoiceId != ''
+        && existsAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(newInvoiceId))
+        && (
+          getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(newInvoiceId)).data.get('isDeleted', false) == true
+          || getAfter(/databases/$(database)/documents/users/$(uid)/invoices/$(newInvoiceId)).data.get('status', '') == 'cancelled'
+        );
+      return (newInvoiceId != oldInvoiceId && linkedInvoiceAllowsCreate(uid))
+        || (newInvoiceId == oldInvoiceId
+          && (newInvoiceId == '' || newInvoiceId == null || parentActive || archiveOnly));
+    }
+
+    function archiveFlagMayUpdate() {
       return request.resource.data.get('isDeleted', false) is bool
-        // Archival is monotonic: once archived, a browser update cannot restore the record.
-        && (resource.data.get('isDeleted', false) != true || request.resource.data.get('isDeleted', false) == true)
-        && (request.resource.data.get('status', '') == resource.data.get('status', '')
-          || (resource.data.get('status', '') != 'cancelled' && request.resource.data.get('status', '') != 'cancelled'));
+        && (
+          request.resource.data.get('isDeleted', false) == resource.data.get('isDeleted', false)
+          || request.resource.data.get('isDeleted', false) == true
+        );
+    }
+
+    function invoiceStatusMayCancel() {
+      return request.resource.data.get('status', '') == resource.data.get('status', '')
+        || (resource.data.get('status', '') != 'cancelled' && request.resource.data.get('status', '') == 'cancelled');
     }
 
     function createAsActiveRecord() {
@@ -66,7 +144,7 @@ service cloud.firestore {
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
-      allow update: if isOwner(uid) && archiveStateOwnerUpdate()
+      allow update: if isOwner(uid) && (archiveFlagMayUpdate() || invoiceEditRestoreAllowed(uid)) && invoiceStatusMayCancel()
         && (!('total' in request.resource.data) || validNonNegativeNumber(request.resource.data.total))
         && (!('paid' in request.resource.data) || validNonNegativeNumber(request.resource.data.paid))
         && (!('remaining' in request.resource.data) || validNonNegativeNumber(request.resource.data.remaining));
@@ -75,18 +153,18 @@ service cloud.firestore {
 
     match /users/{uid}/payments/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createAsActiveRecord()
+      allow create: if isOwner(uid) && createAsActiveRecord() && linkedInvoiceAllowsCreate(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
-      allow update: if isOwner(uid) && archiveStateOwnerUpdate()
+      allow update: if isOwner(uid) && (archiveStateUnchanged() || invoiceEditRelatedRestoreAllowed(uid)) && invoiceRelatedUpdateAllowed(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow delete: if ownerHasWipeLock(uid);
     }
 
     match /users/{uid}/returns/{docId} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid) && createAsActiveRecord()
+      allow create: if isOwner(uid) && createAsActiveRecord() && linkedInvoiceAllowsCreate(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
-      allow update: if isOwner(uid) && archiveStateOwnerUpdate()
+      allow update: if isOwner(uid) && (archiveStateUnchanged() || invoiceEditRelatedRestoreAllowed(uid)) && invoiceRelatedUpdateAllowed(uid)
         && (!('amount' in request.resource.data) || validNonNegativeNumber(request.resource.data.amount));
       allow delete: if ownerHasWipeLock(uid);
     }
@@ -173,7 +251,7 @@ service cloud.firestore {
         'clients', 'products', 'orders', 'personDebts', 'companies',
         'heldInvoices', 'tombstones', 'print_queue'
       ] && archiveStateUnchanged()
-        && (collection != 'companies' || request.resource.data.get('archivedProductIds', []) == resource.data.get('archivedProductIds', []))
+        && (collection != 'companies' || request.resource.data.get('archivedProductIds', []).hasAll(resource.data.get('archivedProductIds', [])))
         && (collection != 'companies' || companyProductListNotShrunk());
       allow delete: if isOwner(uid) && collection in [
         'clients', 'products', 'orders', 'personDebts', 'companies',
