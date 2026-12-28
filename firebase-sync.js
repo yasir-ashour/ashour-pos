@@ -1,4 +1,14 @@
 // firebase-sync.js — مزامنة ذكية بين الأجهزة (المرحلة 2: Delta Sync + 4 مستمعات + طابور IndexedDB + Mutex + Delta Upload)
+window.isAshourDesktopPrintHost = window.isAshourDesktopPrintHost || function () {
+  try {
+    if (navigator.userAgentData && typeof navigator.userAgentData.mobile === 'boolean') return !navigator.userAgentData.mobile;
+    const ua = String(navigator.userAgent || '');
+    if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return false;
+    if (/Macintosh|MacIntel/i.test(String(navigator.platform || '')) && Number(navigator.maxTouchPoints) > 1) return false;
+    return !!(window.matchMedia && window.matchMedia('(pointer:fine) and (hover:hover)').matches);
+  } catch (_) { return false; }
+};
+
 const FireSync = {
   currentUser: null,
   _isSyncing: false,
@@ -93,6 +103,7 @@ const FireSync = {
     delete c._isDirty;
     delete c._mirroredAt;
     delete c._cloudFail;
+    delete c._cloudBlocked;
     const ts = this._touched(item) || Date.now();
     c.updatedAt = Number(c.updatedAt) || ts;
     c._localTs = Number(c._localTs) || c.updatedAt;
@@ -458,12 +469,20 @@ const FireSync = {
     this.stopRealtimeListener();
     this._listenUid = uid;
     this._firstCols = new Set();
+    this._firstLoadErrors = new Set();
     this._settingsFirst = false;
     const db = window.firebaseDB;
     const syncMap = this._getLastSyncMap(uid);
 
     clearTimeout(this._firstTimer);
-    this._firstTimer = setTimeout(() => this._finishFirstLoad(), 12000);
+    this._firstTimer = setTimeout(() => {
+      if (this._firstLoadErrors && this._firstLoadErrors.size) {
+        this._lastError = 'المزامنة الأولية غير مكتملة. توجد مجموعات لم تُحمّل بنجاح؛ استخدم إعادة المحاولة.';
+        this._updateLoginUI(this.currentUser);
+        return;
+      }
+      this._finishFirstLoad();
+    }, 12000);
 
     // المستمعان 1 و 2: الفواتير والزبائن (مقيدان بالزمن / آخر مزامنة + includeMetadataChanges)
     this._realtimeCols.forEach((key) => {
@@ -540,7 +559,9 @@ const FireSync = {
         console.error('listen ' + key, err);
         if (this._stopForQuota(err)) return;
         this._lastError = (err && (err.message || err.code)) || 'تعذر الاستماع';
-        this._noteFirstCol(key);
+        if (!this._firstLoadErrors) this._firstLoadErrors = new Set();
+        this._firstLoadErrors.add(key);
+        this._lastError = 'تعذر الاستماع إلى مجموعة ' + key + '؛ لم تُعتبر محمّلة.';
         this._updateLoginUI(this.currentUser);
       });
       this._unsubscribes.push(unsub);
@@ -574,7 +595,8 @@ const FireSync = {
       const lastTs = Number(syncMap[key]) || 0;
       let q = colRef;
       if (lastTs > 0) {
-        q = colRef.where('_serverTs', '>', new Date(lastTs));
+        // Re-read a short overlap window: server timestamps can share a millisecond and ID merges are idempotent.
+        q = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 5000)));
       } else if (this._dateBoundedCols.includes(key)) {
         const cutoff = Date.now() - (60 * 86400000);
         q = colRef.where('ts', '>=', cutoff);
@@ -621,7 +643,12 @@ const FireSync = {
       await Promise.all(deltaCols.map((k) => fetchCol(k).catch((err) => {
         console.error('delta pull ' + k, err);
         this._stopForQuota(err);
-        if (notifyFirst) this._noteFirstCol(k);
+        if (notifyFirst) {
+          if (!this._firstLoadErrors) this._firstLoadErrors = new Set();
+          this._firstLoadErrors.add(k);
+          this._lastError = 'تعذر تحميل مجموعة ' + k + '؛ لم تُعتبر المزامنة الأولية مكتملة.';
+          this._updateLoginUI(this.currentUser);
+        }
       })));
       if (tombChanged) this._applyTombstones();
       if (anyChanged && typeof window.recalculateAllClientAllocationsLocal === 'function') {
@@ -685,8 +712,10 @@ const FireSync = {
 
   _noteFirstCol(key) {
     if (!this._firstCols) this._firstCols = new Set();
+    if (this._firstLoadErrors) this._firstLoadErrors.delete(key);
     this._firstCols.add(key);
-    if (this._settingsFirst && this._firstCols.size >= this._syncCollections.length) this._finishFirstLoad();
+    if (this._settingsFirst && this._firstCols.size >= this._syncCollections.length &&
+        (!this._firstLoadErrors || this._firstLoadErrors.size === 0)) this._finishFirstLoad();
   },
 
   async _finishFirstLoad() {
@@ -1022,9 +1051,8 @@ const FireSync = {
 
   startPrintListener(uid) {
     if (!window.firebaseDB || !uid) return;
-    const ua = String(navigator.userAgent || '');
-    const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-    if (isMobileDevice) return;
+    if (typeof window.isAshourDesktopPrintHost === 'function' && !window.isAshourDesktopPrintHost()) return;
+    if (typeof window.isAshourDesktopPrintHost !== 'function' && /Android|iPhone|iPad|iPod|Mobile/i.test(String(navigator.userAgent || ''))) return;
 
     if (this._unsubscribePrint) {
       this._unsubscribePrint();
@@ -1262,7 +1290,7 @@ const FireSync = {
     const ops = [];
     this._syncCollections.forEach((col) => {
       (Array.isArray(data[col]) ? data[col] : []).forEach((item) => {
-        if (!item || item.id == null) return;
+        if (!item || item.id == null || item._cloudBlocked) return;
         if (col !== 'tombstones' && this._isTombstoned(col, item.id)) return;
         if (item._mirroredAt && !item._isDirty && Number(item._mirroredAt) >= this._touched(item)) return;
         ops.push(AshourDB.enqueueSync({
@@ -1336,7 +1364,7 @@ const FireSync = {
           const arr = Array.isArray(data[q.col]) ? data[q.col] : [];
           const existing = arr.find((x) => x && String(x.id) === String(q.itemId));
           const item = existing || q.payload;
-          if (item && item.id != null) {
+          if (item && item.id != null && !item._cloudBlocked) {
             seenKeys.add(q.key);
             byPriority[this._priorityOf(q.col)].push({ col: q.col, item, queueKey: q.key });
           }
@@ -1436,10 +1464,18 @@ const FireSync = {
       ]);
     } catch (e) {
       if (activeEntries.length === 1) {
-        activeEntries[0].item._cloudFail = (Number(activeEntries[0].item._cloudFail) || 0) + 1;
-        // إبقاء _isDirty حتى يُرفع لاحقاً أو يُعاد عبر زر إعادة المحاولة
-        console.error('تخطّي وثيقة لم تُرفع', activeEntries[0].col, activeEntries[0].item && activeEntries[0].item.id, e);
-        this._lastError = 'تعذر رفع بعض السجلات: ' + ((e && (e.message || e.code)) || '');
+        const failed = activeEntries[0];
+        failed.item._cloudFail = (Number(failed.item._cloudFail) || 0) + 1;
+        if (failed.item._cloudFail >= 3) {
+          failed.item._cloudBlocked = true;
+          this._lastError = 'تم إيقاف إعادة محاولة سجل مرفوض بعد 3 محاولات (' + failed.col + ' / ' + failed.item.id + '). أصلح سبب الرفض ثم اضغط إعادة المحاولة.';
+          if (typeof toast === 'function') toast(this._lastError, 'error');
+        } else {
+          this._lastError = 'تعذر رفع سجل (' + failed.col + ' / ' + failed.item.id + ')؛ المحاولة ' + failed.item._cloudFail + ' من 3.';
+        }
+        // Keep the record dirty and queued for an explicit retry; never spin on a rejected document.
+        console.error('تعذر رفع وثيقة', failed.col, failed.item && failed.item.id, e);
+        this._updateLoginUI(this.currentUser);
         return;
       }
       const mid = Math.ceil(activeEntries.length / 2);
@@ -1491,6 +1527,16 @@ const FireSync = {
     }
     this._quotaBlocked = false;
     this._lastError = '';
+    if (typeof state !== 'undefined' && state) {
+      this._syncCollections.forEach((col) => {
+        (Array.isArray(state[col]) ? state[col] : []).forEach((item) => {
+          if (!item || !item._cloudBlocked) return;
+          delete item._cloudBlocked;
+          item._cloudFail = 0;
+          item._isDirty = true;
+        });
+      });
+    }
     this._retryDelay = 4000;
     clearTimeout(this._retryTimer);
     this._updateLoginUI(this.currentUser);
