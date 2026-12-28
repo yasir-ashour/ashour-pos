@@ -43,7 +43,7 @@ test('blocked cloud records are not automatically retried or counted as pending'
 test('archive operations use Firebase client SDK and typed delete confirmation without callable functions', () => {
   assert.match(app, /async function confirmArchiveDeletion/);
   assert.match(app, /inputPlaceholder:.*حذف/);
-  assert.match(app, /String\(v \|\| ''\)\.trim\(\) !== 'حذف'/);
+  assert.match(app, /inputValidator:\s*value\s*=>\s*String\(value \|\| ''\)\.trim\(\) === 'حذف'/);
   assert.doesNotMatch(app, /askArchivePin|ensureArchivePinConfigured|checkLocalArchivePin|saveLocalArchivePin|getLocalArchivePin|archivePinStorageKey|pin_authorized_archive|PBKDF2-SHA256/);
   assert.match(app, /async function executePendingArchive/);
   assert.match(app, /db\.runTransaction/);
