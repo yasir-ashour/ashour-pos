@@ -170,7 +170,7 @@ service cloud.firestore {
       allow update: if isOwner(uid) && collection in [
         'clients', 'products', 'orders', 'personDebts', 'companies',
         'heldInvoices', 'tombstones', 'print_queue'
-      ] && archiveStateUnchanged()
+      ] && (collection == 'clients' ? archiveStateOwnerUpdate() : archiveStateUnchanged())
         && (collection != 'companies' || request.resource.data.get('archivedProductIds', []) == resource.data.get('archivedProductIds', []))
         && (collection != 'companies' || companyProductListNotShrunk());
       allow delete: if isOwner(uid) && collection in [
