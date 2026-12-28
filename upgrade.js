@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v195';
-  const g = window, BUILD = 'v195';
+  window.__ashourUpgradeLock = 'v197';
+  const g = window, BUILD = 'v197';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -883,7 +883,8 @@ header .theme-toggle{width:46px;height:46px}
       const amt = returnAmounts[i];
       const debtApplied = refundType === 'cash' ? Math.min(amt, cashDebtLeft) : amt;
       if (refundType === 'cash') cashDebtLeft = roundMoney(Math.max(0, cashDebtLeft - debtApplied));
-      return { id: 'ret_' + ts + '_' + i, batchId, ts, date: nowStr(), clientId: c.id, clientName: c.name, invoiceId: ret.invId, productId: l.productId, productName: l.name, qty: l.take, unitPrice: l.price, netUnitPrice: l.netPrice, discountRatio: l.ratio, unitCost: l.cost, amount: amt, total: amt, debtApplied, profit: roundMoney(amt - calcLineTotal(l.cost, l.take)), refundType, reason, exchangeRate: getRate(), _isDirty: true, _localTs: ts };
+      const cashOut = refundType === 'cash' ? roundMoney(Math.max(0, amt - debtApplied)) : 0;
+      return { id: 'ret_' + ts + '_' + i, batchId, ts, date: nowStr(), clientId: c.id, clientName: c.name, invoiceId: ret.invId, productId: l.productId, productName: l.name, qty: l.take, unitPrice: l.price, netUnitPrice: l.netPrice, discountRatio: l.ratio, unitCost: l.cost, amount: amt, total: amt, debtApplied, cashOut, profit: roundMoney(amt - calcLineTotal(l.cost, l.take)), refundType, reason, exchangeRate: getRate(), _isDirty: true, _localTs: ts };
     });
     added.forEach((x) => state.returns.push(x));
     if (typeof g.recalculateClientAllocations === 'function') g.recalculateClientAllocations(c.id);
@@ -935,7 +936,6 @@ header .theme-toggle{width:46px;height:46px}
     renderAll(); toast('تم حذف الزبون');
   };
   g.deleteInvoice = async function (invId) {
-    if (state.settings && state.settings.role === 'cashier') return Swal.fire('ممنوع', 'هذه العملية مخصصة للمدير فقط', 'error');
     const inv = state.invoices.find((x) => String(x.id) === String(invId)); if (!inv || inv.isDeleted) return;
     const ok = await typedConfirm('حذف الفاتورة', '<div style="font-weight:800;line-height:1.9">فاتورة <b>' + esc(inv.id) + '</b><br>الزبون: ' + esc(inv.clientName) + '<br>المبلغ: <b>' + fmtCur(inv.total) + '</b></div><small>تُؤرشف وتبقى محفوظة في السجل والسحابة ولا تُحسب في الأرقام. وتُؤرشف مرتجعاتها المرتبطة تلقائياً.</small>');
     if (!ok) return;
