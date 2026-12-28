@@ -65,6 +65,7 @@ const {
     await assertSucceeds(setDoc(payment, { id: 'pay-1', amount: 20 }));
     // Linked payment archival remains allowed for the legacy invoice-edit flow; restoration is blocked.
     await assertSucceeds(updateDoc(payment, { isDeleted: true }));
+    await assertFails(updateDoc(payment, { isDeleted: false }));
 
     const product = doc(db, 'users/owner-1/products/product-1');
     await assertSucceeds(setDoc(product, { id: 'product-1', name: 'Product' }));
