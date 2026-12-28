@@ -42,11 +42,12 @@
     if (!style) { style = document.createElement('style'); style.id = 'ashourPrinterDynamicStyle'; document.head.appendChild(style); }
     const saleWidth = Number(state.printerWidth) === 58 ? '45mm' : '70mm';
     const payWidth = Number(state.printerWidth) === 58 ? '45mm' : '66mm';
+    const payZoom = Math.max(.8, Math.min(1.7, Number(pay.fontSize || 13) / 13));
     style.textContent =
       '@media print {@page{size:' + (Number(state.printerWidth) === 58 ? '58mm' : '80mm') + ' auto;margin:0}' +
-      '#printableReceipt{zoom:1!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;margin-left:auto!important;margin-right:auto!important;position:relative!important;left:-1mm!important;right:auto!important;transform:none!important;box-sizing:border-box!important;}' +
+      '#printableReceipt{zoom:1!important;max-width:' + saleWidth + '!important;width:' + saleWidth + '!important;margin-left:auto!important;margin-right:auto!important;position:static!important;left:auto!important;right:auto!important;transform:none!important;box-sizing:border-box!important;}' +
       '#printableReceipt img{display:' + (sale.showLogo ? 'block' : 'none') + '!important;}' +
-      '#printablePaymentReceipt{zoom:' + payZoom + '!important;width:' + payWidth + '!important;max-width:' + payWidth + '!important;}' +
+      '#printablePaymentReceipt{zoom:' + payZoom + '!important;width:' + payWidth + '!important;max-width:' + payWidth + '!important;margin-left:auto!important;margin-right:auto!important;position:static!important;left:auto!important;right:auto!important;transform:none!important;box-sizing:border-box!important;}' +
       '#printablePaymentReceipt img{display:' + (pay.showLogo ? 'block' : 'none') + '!important;}' +
       '}';
     const sh = $('recCustomHeader'); if (sh) { sh.textContent = sale.header || ''; sh.classList.toggle('hidden', !sale.header); }
