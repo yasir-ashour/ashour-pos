@@ -2754,15 +2754,9 @@ async function softDeleteItem(arrName, id, auditType, describe) {
   return !!(result && result.ok);
 }
 
-function confirmArchive(title) {
-  return Swal.fire({ title, text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الأرقام.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
-}
-
 function deleteOrder(orderId) {
-  confirmArchive('أرشفة الطلب؟').then(async r => {
-    if (!r.isConfirmed) return;
-    if (await softDeleteItem('orders', orderId, 'أرشفة طلب', o => 'طلب ' + o.id)) { renderOrders(); toast('تمت الأرشفة'); }
-  });
+  softDeleteItem('orders', orderId, 'أرشفة طلب', o => 'طلب ' + o.id)
+    .then(ok => { if (ok) { renderOrders(); toast('تمت الأرشفة'); } });
 }
 window.deleteOrder = deleteOrder;
 function updateOrdersBadge() {
@@ -5993,10 +5987,8 @@ function printPurchaseReceipt(id) {
 window.printPurchaseReceipt = printPurchaseReceipt;
 
 function deletePurchase(id) {
-  confirmArchive('أرشفة فاتورة الشراء؟').then(async r => {
-    if (!r.isConfirmed) return;
-    if (await softDeleteItem('purchases', id, 'أرشفة فاتورة شراء', p => '#' + (p.code || p.id))) { renderPurchases(); renderCompaniesGrid(); renderAll(); toast('تمت الأرشفة'); }
-  });
+  softDeleteItem('purchases', id, 'أرشفة فاتورة شراء', p => '#' + (p.code || p.id))
+    .then(ok => { if (ok) { renderPurchases(); renderCompaniesGrid(); renderAll(); toast('تمت الأرشفة'); } });
 }
 window.deletePurchase = deletePurchase;
 
@@ -6286,10 +6278,8 @@ function renderPersonDebts() {
   }).join('') || `<tr><td colspan="5" class="p-6 text-center text-slate-400 text-sm">لا توجد سجلات</td></tr>`;
 }
 function deletePersonDebt(id) {
-  confirmArchive('أرشفة السجل؟').then(async r => {
-    if (!r.isConfirmed) return;
-    if (await softDeleteItem('personDebts', id, 'أرشفة دين شخصي', d => `${d.name}: ${fmtCur(d.amount)}`)) { renderPersonDebts(); toast('تمت الأرشفة'); }
-  });
+  softDeleteItem('personDebts', id, 'أرشفة دين شخصي', d => `${d.name}: ${fmtCur(d.amount)}`)
+    .then(ok => { if (ok) { renderPersonDebts(); toast('تمت الأرشفة'); } });
 }
 window.deletePersonDebt = deletePersonDebt;
 
@@ -7076,10 +7066,8 @@ window.saveExpense = saveExpense;
 async function deleteExpense(id) {
   const e = (state.dailyCloses || []).find(x => String(x.id) === String(id) && x.type === 'expense' && !x.isDeleted);
   if (!e) return;
-  const r = await confirmArchive('حذف هذا المصروف؟');
-  if (!r.isConfirmed) return;
   const result = await requestSecureArchive('dailyCloses', id, { auditType: 'أرشفة مصروف', auditDetails: `${e.title || e.description || 'مصروف'} — ${fmtCur(e.amount)}` });
-  if (result && result.ok) { renderReports(); toast('تم اعتماد أرشفة المصروف من الخادم'); }
+  if (result && result.ok) { renderReports(); toast('تمت أرشفة المصروف'); }
 }
 window.deleteExpense = deleteExpense;
 
