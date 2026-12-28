@@ -2359,21 +2359,17 @@ async function flushPendingArchives() {
   }
 }
 window.flushPendingArchives = flushPendingArchives;
-window.addEventListener('online', () => setTimeout(async () => { await ensureArchivePinConfigured(); await flushPendingInvoiceEditRestores(); await flushPendingArchives(); }, 800));
+window.addEventListener('online', () => setTimeout(async () => { await flushPendingInvoiceEditRestores(); }, 800));
 if (window.firebaseAuth && typeof window.firebaseAuth.onAuthStateChanged === 'function') {
   window.firebaseAuth.onAuthStateChanged(user => {
     if (user) setTimeout(async () => {
-      await ensureArchivePinConfigured();
       await flushPendingInvoiceEditRestores();
-      await flushPendingArchives();
     }, 1200);
   });
 }
 setTimeout(async () => {
   if (window.firebaseAuth && window.firebaseAuth.currentUser) {
-    await ensureArchivePinConfigured();
     await flushPendingInvoiceEditRestores();
-    await flushPendingArchives();
   }
 }, 2500);
 /* ---------- End server-authorized archive PIN ---------- */
