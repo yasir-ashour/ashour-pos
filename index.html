@@ -912,8 +912,8 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
   .pos-card-minus {
     position: absolute;
     top: 6px;
-    left: 6px;
-    z-index: 5;
+    left: 44px;
+    z-index: 8;
     width: 26px !important;
     height: 26px !important;
     border-radius: 8px !important;
@@ -2574,20 +2574,20 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=209"></script>
-<script src="firebase-sync.js?v=209"></script>
-<script src="db.js?v=209"></script>
-<script src="app.js?v=209"></script>
-<script src="updates.js?v=209"></script>
-<script src="upgrade.js?v=209"></script>
-<script src="local-sync.js?v=209"></script>
-<script src="printer-settings.js?v=209"></script>
-<script src="dashboard.js?v=209"></script>
+<script src="auth-login.js?v=210"></script>
+<script src="firebase-sync.js?v=210"></script>
+<script src="db.js?v=210"></script>
+<script src="app.js?v=210"></script>
+<script src="updates.js?v=210"></script>
+<script src="upgrade.js?v=210"></script>
+<script src="local-sync.js?v=210"></script>
+<script src="printer-settings.js?v=210"></script>
+<script src="dashboard.js?v=210"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=209', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=210', { updateViaCache: 'none' }).catch(() => {});
     });
   }
   (function() {
