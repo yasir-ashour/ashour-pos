@@ -990,7 +990,7 @@ function renderPosProducts(){
  const shown=showAllPosProducts?filtered:filtered.slice(0,15);
  const cartQtyById=new Map();
  (state.cart||[]).forEach(it=>{if(!it||it.isQuickOnly)return;const k=String(it.productId);cartQtyById.set(k,roundMoney((cartQtyById.get(k)||0)+toNum(it.qty)));});
- $('posProductsGrid').innerHTML=shown.map(p=>{const res=resolveProductPricing(p,client,state.posPriceOverride),price=res.price,pid=esc(p.id),qtyInCart=cartQtyById.get(String(p.id))||0,inCart=qtyInCart>0;const border=inCart?'border-[#0F5C4E] ring-2 ring-[#0F5C4E]/20 bg-emerald-50/35':(res.isCustom?'border-purple-300 ring-1 ring-purple-200 bg-white':'border-slate-200/90 bg-white');return `<div data-pos-product-id="${pid}" onclick="posCardClick('${pid}',this)" oncontextmenu="return posCardContextMenu(event)" onpointerdown="posCardPointerDown(event,'${pid}',this)" onpointermove="posCardPointerMove(event)" onpointerup="posCardPointerUp(event)" onpointercancel="posCardPointerUp(event)" ontouchstart="posCardTouchStart(event,'${pid}',this)" ontouchmove="posCardTouchMove(event)" ontouchend="posCardTouchEnd(event)" ontouchcancel="posCardTouchEnd(event)" aria-label="اضغط لإضافة ${esc(p.name)} أو اضغط مطولاً للترتيب" class="pos-card-touch pos-compact-card ${border} border hover:border-[#0F5C4E] cursor-pointer transition-all flex flex-col justify-between rounded-2xl p-2 shadow-sm relative group select-none"><span data-pos-qty-badge class="pos-qty-badge ${inCart?'':'hidden'}">×${fmt(qtyInCart)}</span><div class="min-w-0"><div class="flex items-center justify-between gap-1"><span class="text-[10px] text-[#0F5C4E] font-extrabold bg-[#0F5C4E]/10 px-1.5 py-0.5 rounded-md w-fit num-tabular leading-none">${esc(p.sku||'-')}</span>${res.isCustom?'<span class="text-[9px] text-purple-700 font-bold bg-purple-100 px-1 py-0.5 rounded">خاص</span>':''}</div><h4 class="pos-card-title font-extrabold text-slate-900 line-clamp-2 leading-tight mt-1">${esc(p.name)}</h4></div><div class="mt-1.5 pt-1 border-t border-slate-100/90 flex items-center justify-between gap-1 num-tabular"><span class="pos-card-price ${price>0?(res.isCustom?'text-purple-700':'text-[#0F5C4E]'):'text-rose-600'} font-extrabold leading-none">${price>0?fmtCur(price):'حدد السعر'}</span><span class="pos-card-plus ${inCart?'bg-[#0F5C4E] text-white':'bg-[#0F5C4E]/10 text-[#0F5C4E] group-hover:bg-[#0F5C4E] group-hover:text-white'} rounded-lg flex items-center justify-center transition-colors shrink-0"><i class="fa-solid fa-plus"></i></span></div></div>`;}).join('');
+ $('posProductsGrid').innerHTML=shown.map(p=>{const res=resolveProductPricing(p,client,state.posPriceOverride),price=res.price,pid=esc(p.id),qtyInCart=cartQtyById.get(String(p.id))||0,inCart=qtyInCart>0;const border=inCart?'border-[#0F5C4E] ring-2 ring-[#0F5C4E]/20 bg-emerald-50/35':(res.isCustom?'border-purple-300 ring-1 ring-purple-200 bg-white':'border-slate-200/90 bg-white');return `<div data-pos-product-id="${pid}" onclick="posCardClick('${pid}',this)" oncontextmenu="return posCardContextMenu(event)" onpointerdown="posCardPointerDown(event,'${pid}',this)" onpointermove="posCardPointerMove(event)" onpointerup="posCardPointerUp(event)" onpointercancel="posCardPointerUp(event)" ontouchstart="posCardTouchStart(event,'${pid}',this)" ontouchmove="posCardTouchMove(event)" ontouchend="posCardTouchEnd(event)" ontouchcancel="posCardTouchEnd(event)" aria-label="اضغط لإضافة ${esc(p.name)} أو اضغط مطولاً للترتيب" class="pos-card-touch pos-compact-card ${border} border hover:border-[#0F5C4E] cursor-pointer transition-all flex flex-col justify-between rounded-2xl p-2 shadow-sm relative group select-none"><span data-pos-qty-badge class="pos-qty-badge ${inCart?'':'hidden'}">×${fmt(qtyInCart)}</span><div class="min-w-0"><div class="flex items-center justify-between gap-1"><span class="text-[10px] text-[#0F5C4E] font-extrabold bg-[#0F5C4E]/10 px-1.5 py-0.5 rounded-md w-fit num-tabular leading-none">${esc(p.sku||'-')}</span>${res.isCustom?'<span class="text-[9px] text-purple-700 font-bold bg-purple-100 px-1 py-0.5 rounded">خاص</span>':''}</div><h4 class="pos-card-title font-extrabold text-slate-900 line-clamp-2 leading-tight mt-1">${esc(p.name)}</h4></div><div class="mt-1.5 pt-1 border-t border-slate-100/90 flex items-center justify-between gap-1 num-tabular"><span class="pos-card-price ${price>0?(res.isCustom?'text-purple-700':'text-[#0F5C4E]'):'text-rose-600'} font-extrabold leading-none">${price>0?fmtCur(price):'حدد السعر'}</span><div class="flex items-center gap-1 shrink-0">${inCart?`<button type="button" onclick="decrementProductFromCard(event,'${pid}')" onpointerdown="event.stopPropagation()" ontouchstart="event.stopPropagation()" title="إنقاص 1" aria-label="إنقاص كمية ${esc(p.name)}" class="pos-card-minus w-7 h-7 bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 rounded-lg flex items-center justify-center transition-colors shrink-0 active:scale-90"><i class="fa-solid fa-minus text-[11px]"></i></button>`:""}<span class="pos-card-plus ${inCart?'bg-[#0F5C4E] text-white':'bg-[#0F5C4E]/10 text-[#0F5C4E] group-hover:bg-[#0F5C4E] group-hover:text-white'} rounded-lg flex items-center justify-center transition-colors shrink-0"><i class="fa-solid fa-plus"></i></span></div></div></div>`;}).join('');
  const grid=document.getElementById('posProductsGrid');if(grid&&filtered.length>15)grid.insertAdjacentHTML('beforeend',`<div class="col-span-full text-center mt-2 pb-4"><button type="button" onclick="toggleShowAllPosProducts()" class="bg-ashour hover:bg-ashour-dark text-white font-bold py-2 px-6 rounded-xl shadow-md transition">${showAllPosProducts?'إظهار أقل <i class="fa-solid fa-chevron-up"></i>':'إظهار المزيد <i class="fa-solid fa-chevron-down"></i>'}</button></div>`);
 }
 
@@ -3449,6 +3449,7 @@ function resetLedgerFilters() {
   if ($('ledgerToDate')) $('ledgerToDate').value = '';
   if ($('ledgerMinAmt')) $('ledgerMinAmt').value = '';
   if ($('ledgerStatusFilter')) $('ledgerStatusFilter').value = 'all';
+  if (typeof syncStatusFilterBtn === 'function') syncStatusFilterBtn('ledgerStatusFilter', 'ledgerStatusFilterBtn');
   if (state.currentLedgerClientId) renderClientLedger(state.currentLedgerClientId);
 }
 window.resetLedgerFilters = resetLedgerFilters;
@@ -4511,27 +4512,59 @@ window.deleteReturnBatch = deleteReturnBatch;
 
 function printReturnReceipt(retIdOrBatchKey) {
   const items = getReturnGroupItems(retIdOrBatchKey);
-  if (!items.length) return;
+  if (!items.length) return warn('لا توجد بيانات', 'تعذّر العثور على تفاصيل إيصال المرتجع.', 'warning');
   const first = items[0];
   const totalAmt = sumList(items, x => (x.amount != null ? x.amount : x.total));
   const bal = first.clientId ? getClientRawBalance(first.clientId) : 0;
   const dispNum = String(getReturnBatchKey(first)).replace(/^(retb_|retinv_|ret_)/, '').slice(-8);
+  const settlementLabel = items.some(x => x.refundType === 'cash') ? 'إرجاع نقدي' : 'خصم من الحساب';
   const data = {
     id: getReturnBatchKey(first), code: dispNum, date: first.date || nowStr(),
     clientName: first.clientName || '-', invoiceId: first.invoiceId || '',
-    settlement: items.some(x => x.refundType === 'cash') ? 'إرجاع نقدي' : 'خصم من الحساب',
+    settlement: settlementLabel,
     items: items.map(x => ({ ...x })), total: totalAmt, balance: bal,
     notes: items.map(x => x.notes).filter(Boolean).join(' — ')
   };
-  if (!window.AshourPrinter) return warn('إعدادات الطابعة غير جاهزة', 'أعد تحميل النظام ثم حاول مرة أخرى.', 'warning');
-  if (isMobilePrintDevice()) {
-    window.AshourPrinter.dispatch('returns', data);
-  } else {
-    logPrintJob(data, 'out', 'printing');
-    window.AshourPrinter.printOnLaptop('returns', data,
-      () => setPrintJobStatus(data.id, 'out', 'dialog_closed'),
-      () => warn('تعذرت الطباعة', 'تحقق من نافذة الطباعة والطابعة المتصلة.', 'error'));
-  }
+  const rowsHtml = items.map(it => {
+    const lineAmt = it.amount != null ? it.amount : it.total;
+    return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px dashed #e2e8f0;gap:8px">
+      <div style="text-align:right"><div style="font-weight:800;color:#0f172a;font-size:13px">${esc(it.productName || '-')}</div><div style="font-size:11px;color:#64748b">${fmt(it.qty)} × ${fmtCur(toNum(it.qty)>0 ? toNum(lineAmt)/toNum(it.qty) : lineAmt)}</div></div>
+      <div style="font-weight:900;color:#0f5c4e;font-size:13px;white-space:nowrap">${fmtCur(lineAmt)}</div>
+    </div>`;
+  }).join('');
+  Swal.fire({
+    title: 'إيصال مرتجع',
+    html: `<div style="text-align:right;font-size:13px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:14px;padding:12px" class="num-tabular">
+      <div style="text-align:center;border-bottom:2px solid #0f5c4e;padding-bottom:8px;margin-bottom:8px">
+        <div style="font-weight:900;font-size:16px;color:#0f5c4e">${esc((state.storeInfo && state.storeInfo.name) || 'مركز عاشور')}</div>
+        <div style="font-size:11px;color:#64748b">رقم الإيصال: <b>#${esc(dispNum)}</b> • ${esc(data.date)}</div>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px"><span style="color:#64748b">الزبون:</span><b>${esc(data.clientName)}</b></div>
+      ${data.invoiceId ? `<div style="display:flex;justify-content:space-between;margin-bottom:4px"><span style="color:#64748b">الفاتورة:</span><b>${esc(data.invoiceId)}</b></div>` : ''}
+      <div style="display:flex;justify-content:space-between;margin-bottom:8px"><span style="color:#64748b">الطريقة:</span><b style="color:#b45309">${esc(settlementLabel)}</b></div>
+      <div style="border-top:1px solid #cbd5e1;padding-top:4px;margin-bottom:8px">${rowsHtml}</div>
+      <div style="display:flex;justify-content:space-between;font-size:15px;font-weight:900;color:#be123c;padding:6px 0;border-top:2px solid #0f172a"><span>إجمالي المرتجع:</span><span>${fmtCur(totalAmt)}</span></div>
+      ${first.clientId ? `<div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;color:#0f5c4e;margin-top:4px"><span>رصيد الزبون الحالي:</span><span>${fmtCur(bal)}</span></div>` : ''}
+      ${data.notes ? `<div style="font-size:11px;color:#475569;margin-top:6px;background:#fff;padding:6px 8px;border-radius:8px;border:1px solid #e2e8f0">ملاحظة: ${esc(data.notes)}</div>` : ''}
+    </div>`,
+    showCancelButton: true,
+    confirmButtonText: '<i class="fa-solid fa-print"></i> إرسال للطباعة',
+    cancelButtonText: 'إغلاق',
+    confirmButtonColor: '#0F5C4E',
+    width: 420
+  }).then((res) => {
+    if (!res.isConfirmed) return;
+    if (!window.AshourPrinter) return warn('إعدادات الطابعة غير جاهزة', 'أعد تحميل النظام ثم حاول مرة أخرى.', 'warning');
+    if (isMobilePrintDevice()) {
+      window.AshourPrinter.dispatch('returns', data);
+      toast('تم إرسال إيصال المرتجع للطابعة');
+    } else {
+      logPrintJob(data, 'out', 'printing');
+      window.AshourPrinter.printOnLaptop('returns', data,
+        () => setPrintJobStatus(data.id, 'out', 'dialog_closed'),
+        () => warn('تعذرت الطباعة', 'تحقق من نافذة الطباعة والطابعة المتصلة.', 'error'));
+    }
+  });
 }
 window.printReturnReceipt = printReturnReceipt;
 
@@ -6628,7 +6661,7 @@ window.renderWeeklyReconciliationReport = renderWeeklyReconciliationReport;
 
 function downloadBackupJSON() {
   try {
-    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v207', state }, null, 2);
+    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v208', state }, null, 2);
     const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -7621,7 +7654,8 @@ function updateClientReturnCartSummary(clientId) {
   const rows = typeof getClientReturnableRows === 'function' ? getClientReturnableRows(clientId) : [];
   let total = 0, qtySum = 0, count = 0;
   rows.forEach(r => {
-    const q = Math.min(toNum(r.availableQty), Math.max(0, _getReturnCartQty(r.key)));
+    const _rk = r.key || `${r.invoiceId}::${r.productId}::${r.unitPrice}::${r.itemIndex || 0}`;
+    const q = Math.min(toNum(r.availQty != null ? r.availQty : r.availableQty), Math.max(0, _getReturnCartQty(_rk)));
     if (q > 0) {
       const ratio = r.grossTotal > 0 ? (r.netTotal / r.grossTotal) : 1;
       total = roundMoney(total + roundMoney(calcLineTotal(r.unitPrice, q) * ratio));
@@ -7674,7 +7708,7 @@ async function submitClientReturnCart(clientId) {
   const rows = typeof getClientReturnableRows === 'function' ? getClientReturnableRows(cid) : [];
   const picked = [];
   rows.forEach(r => {
-    const q = Math.min(toNum(r.availableQty), Math.max(0, _getReturnCartQty(r.key)));
+    const q = Math.min(toNum(r.availQty != null ? r.availQty : r.availableQty), Math.max(0, _getReturnCartQty(r.key)));
     if (q > 0) {
       const ratio = r.grossTotal > 0 ? (r.netTotal / r.grossTotal) : 1;
       const amt = roundMoney(calcLineTotal(r.unitPrice, q) * ratio);
@@ -7846,7 +7880,7 @@ renderClientReturnsTab = function (clientId) {
     window._clientReturnCartClientId = cid;
   }
   const rows = typeof getClientReturnableRows === 'function'
-    ? getClientReturnableRows(cid).filter(r => toNum(r.availableQty) > 0)
+    ? getClientReturnableRows(cid).filter(r => toNum(r.availQty != null ? r.availQty : r.availableQty) > 0)
     : [];
 
   if (!rows.length) {
@@ -7869,9 +7903,9 @@ renderClientReturnsTab = function (clientId) {
             <div class="text-xs text-slate-500 font-bold">السعر: ${fmtCur(netUnit)} • المتاح: <span class="text-amber-700">${fmt(r.availableQty)}</span></div>
           </div>
           <div class="flex items-center gap-1.5">
-            <button type="button" onclick="stepClientReturnCartQty('${safeKey}', ${toNum(r.availableQty)}, -1, '${esc(cid)}')" class="w-11 h-11 rounded-xl bg-slate-100 hover:bg-slate-200 text-lg font-black flex items-center justify-center">−</button>
-            <input type="number" inputmode="decimal" min="0" max="${toNum(r.availableQty)}" step="any" data-retcart-input="${esc(r.key)}" value="${curQty > 0 ? curQty : 0}" onchange="setClientReturnCartQty('${safeKey}', ${toNum(r.availableQty)}, this.value, '${esc(cid)}')" class="w-16 h-11 text-center border border-slate-300 rounded-xl font-extrabold text-sm">
-            <button type="button" onclick="stepClientReturnCartQty('${safeKey}', ${toNum(r.availableQty)}, 1, '${esc(cid)}')" class="w-11 h-11 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-lg font-black flex items-center justify-center">+</button>
+            <button type="button" onclick="stepClientReturnCartQty('${safeKey}', ${toNum(r.availQty != null ? r.availQty : r.availableQty)}, -1, '${esc(cid)}')" class="w-11 h-11 rounded-xl bg-slate-100 hover:bg-slate-200 text-lg font-black flex items-center justify-center">−</button>
+            <input type="number" inputmode="decimal" min="0" max="${toNum(r.availQty != null ? r.availQty : r.availableQty)}" step="any" data-retcart-input="${esc(r.key)}" value="${curQty > 0 ? curQty : 0}" onchange="setClientReturnCartQty('${safeKey}', ${toNum(r.availQty != null ? r.availQty : r.availableQty)}, this.value, '${esc(cid)}')" class="w-16 h-11 text-center border border-slate-300 rounded-xl font-extrabold text-sm">
+            <button type="button" onclick="stepClientReturnCartQty('${safeKey}', ${toNum(r.availQty != null ? r.availQty : r.availableQty)}, 1, '${esc(cid)}')" class="w-11 h-11 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-lg font-black flex items-center justify-center">+</button>
           </div>
         </div>`;
       }).join('');
@@ -8263,3 +8297,342 @@ window.openQuickPayModal = openQuickPayModal;
     };
   }
 })();
+
+/* =========================================================================
+   v208 — تحسينات الهاتف والسرعة والاختيار الاحترافي
+   1) decrementProductFromCard — زر طرح الكمية (−) على بطاقة المنتج
+   2) openClientPickerModal — نافذة بحث واختيار الزبون الجميلة
+   3) openQuickPayPickerModal — تسديد سريع مباشر من شاشة الكاشير
+   4) openStatusFilterPicker & syncStatusFilterBtn — قائمة حالات أنيقة بدل أندرويد الافتراضية
+   5) openClientReturnCart — سلة مرتجع كاملة كنافذة مستقلة عند الضغط على «سلة المرتجع»
+   ========================================================================= */
+function decrementProductFromCard(ev, productId) {
+  if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+  const pid = String(productId);
+  if (!Array.isArray(state.cart) || !state.cart.length) return;
+  let idx = -1;
+  for (let i = state.cart.length - 1; i >= 0; i--) {
+    const it = state.cart[i];
+    if (it && !it.isQuickOnly && String(it.productId) === pid) { idx = i; break; }
+  }
+  if (idx === -1) return;
+  const item = state.cart[idx];
+  const nextQty = roundMoney(toNum(item.qty) - 1);
+  if (nextQty <= 0) {
+    state.cart.splice(idx, 1);
+  } else {
+    item.qty = nextQty;
+  }
+  try { if (typeof playSound === 'function') playSound('click'); } catch (_) {}
+  renderPosProducts();
+  renderCart();
+  if (typeof autoSaveCart === 'function') autoSaveCart();
+  if (typeof updatePosExtraActionButtons === 'function') updatePosExtraActionButtons();
+}
+window.decrementProductFromCard = decrementProductFromCard;
+
+function openClientPickerModal(selectedId, onSelect, opts) {
+  opts = opts || {};
+  const includeCash = opts.includeCash !== false;
+  const title = opts.title || 'بحث واختيار الزبون';
+  const curId = String(selectedId || '');
+  const list = (state.clients || []).filter(c => c && !c.isDeleted && (includeCash || String(c.id) !== 'c1'));
+  if (!list.length) return warn('لا يوجد زبائن', 'أضف زبوناً أولاً من صفحة الزبائن.', 'info');
+
+  const existing = document.getElementById('ashourClientPickerModal');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'ashourClientPickerModal';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;padding:0';
+  overlay.innerHTML = `
+    <div style="width:100%;max-width:480px;max-height:85vh;background:#fff;border-radius:22px 22px 0 0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 -12px 40px rgba(0,0,0,.22);direction:rtl">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:linear-gradient(135deg,#0f5c4e,#147a67);color:#fff">
+        <div style="font-weight:900;font-size:16px"><i class="fa-solid fa-users" style="margin-left:6px"></i>${esc(title)}</div>
+        <button type="button" id="cpCloseBtn" style="width:36px;height:36px;border-radius:10px;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:20px;font-weight:800;cursor:pointer">&times;</button>
+      </div>
+      <div style="padding:12px 14px;border-bottom:1px solid #e2e8f0;background:#f8fafc">
+        <div style="position:relative">
+          <i class="fa-solid fa-magnifying-glass" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);color:#64748b;font-size:13px"></i>
+          <input id="cpSearchInput" type="search" placeholder="ابحث باسم الزبون أو رقم الهاتف..." autocomplete="off" style="width:100%;padding:11px 36px 11px 12px;border:1.5px solid #cbd5e1;border-radius:12px;font-size:14px;font-weight:700;outline:none;background:#fff">
+        </div>
+      </div>
+      <div id="cpListBody" style="overflow-y:auto;padding:10px 12px 24px;display:flex;flex-direction:column;gap:8px;flex:1;-webkit-overflow-scrolling:touch"></div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const searchEl = overlay.querySelector('#cpSearchInput');
+  const bodyEl = overlay.querySelector('#cpListBody');
+  const close = () => { try { overlay.remove(); } catch (_) {} };
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  overlay.querySelector('#cpCloseBtn').onclick = close;
+
+  function draw(q) {
+    const norm = (typeof normalizeArabic === 'function' ? normalizeArabic(q || '') : String(q || '').toLowerCase()).trim();
+    const matches = list.filter(c => {
+      if (!norm) return true;
+      const hay = (typeof normalizeArabic === 'function'
+        ? normalizeArabic((c.name || '') + ' ' + (c.phone || ''))
+        : ((c.name || '') + ' ' + (c.phone || '')).toLowerCase());
+      return norm.split(' ').filter(Boolean).every(tok => hay.includes(tok));
+    });
+    if (!matches.length) {
+      bodyEl.innerHTML = '<div style="text-align:center;color:#94a3b8;font-weight:700;padding:28px 0">لا توجد نتائج مطابقة</div>';
+      return;
+    }
+    bodyEl.innerHTML = matches.map(c => {
+      const isActive = String(c.id) === curId;
+      const isCash = String(c.id) === 'c1';
+      const bal = isCash ? 0 : getClientRawBalance(c.id);
+      const badge = isCash ? 'نقدي' : (c.priceType === 'wholesale' ? 'جملة' : 'تجزئة');
+      const badgeBg = isCash ? '#f1f5f9' : (c.priceType === 'wholesale' ? '#ede9fe' : '#e0f2fe');
+      const badgeColor = isCash ? '#334155' : (c.priceType === 'wholesale' ? '#6d28d9' : '#0369a1');
+      return `<button type="button" data-cp-id="${esc(c.id)}" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border-radius:14px;border:1.5px solid ${isActive ? '#0f5c4e' : '#e2e8f0'};background:${isActive ? '#ecfdf5' : '#fff'};cursor:pointer;text-align:right;transition:all .12s">
+        <div style="min-width:0;flex:1">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span style="font-weight:900;font-size:14px;color:#0f172a">${esc(c.name)}</span>
+            <span style="font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;background:${badgeBg};color:${badgeColor}">${badge}</span>
+            ${isActive ? '<i class="fa-solid fa-circle-check" style="color:#0f5c4e;font-size:14px"></i>' : ''}
+          </div>
+          ${c.phone ? `<div style="font-size:11px;color:#64748b;margin-top:2px" dir="ltr">${esc(c.phone)}</div>` : ''}
+        </div>
+        ${!isCash ? `<div style="text-align:left;flex-shrink:0" class="num-tabular"><div style="font-size:10px;color:#64748b;font-weight:700">${bal > 0 ? 'دين' : (bal < 0 ? 'دائن' : 'صافي')}</div><div style="font-size:13px;font-weight:900;color:${bal > 0 ? '#be123c' : (bal < 0 ? '#0369a1' : '#0f5c4e')}">${fmtCur(Math.abs(bal))}</div></div>` : ''}
+      </button>`;
+    }).join('');
+    bodyEl.querySelectorAll('[data-cp-id]').forEach(btn => {
+      btn.onclick = () => {
+        const picked = btn.getAttribute('data-cp-id');
+        close();
+        if (typeof onSelect === 'function') onSelect(picked);
+      };
+    });
+  }
+
+  searchEl.oninput = () => draw(searchEl.value);
+  draw('');
+  setTimeout(() => { try { searchEl.focus(); } catch (_) {} }, 120);
+}
+window.openClientPickerModal = openClientPickerModal;
+
+function openQuickPayPickerModal() {
+  openClientPickerModal('', (clientId) => {
+    if (clientId && typeof openQuickPayModal === 'function') {
+      openQuickPayModal(clientId);
+    }
+  }, { includeCash: false, title: 'تسديد سريع — اختر الزبون' });
+}
+window.openQuickPayPickerModal = openQuickPayPickerModal;
+
+function syncStatusFilterBtn(selectId, btnId) {
+  const sel = $(selectId);
+  const btn = $(btnId);
+  if (!sel || !btn) return;
+  const opt = sel.options[sel.selectedIndex];
+  const label = opt ? opt.text : 'كل الحالات';
+  const span = btn.querySelector('span');
+  if (span) span.textContent = label;
+}
+window.syncStatusFilterBtn = syncStatusFilterBtn;
+
+function openStatusFilterPicker(selectId, btnId) {
+  const sel = $(selectId);
+  if (!sel) return;
+  const curVal = String(sel.value || 'all');
+  const existing = document.getElementById('ashourStatusPickerModal');
+  if (existing) existing.remove();
+
+  const icons = {
+    all: 'fa-layer-group',
+    debt: 'fa-clock',
+    partial: 'fa-circle-half-stroke',
+    paid: 'fa-circle-check',
+    cash: 'fa-circle-check',
+    cancelled: 'fa-ban'
+  };
+  const colors = {
+    all: '#0f5c4e',
+    debt: '#be123c',
+    partial: '#b45309',
+    paid: '#047857',
+    cash: '#047857',
+    cancelled: '#64748b'
+  };
+
+  const overlay = document.createElement('div');
+  overlay.id = 'ashourStatusPickerModal';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.5);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;padding:0';
+  const optsHtml = Array.from(sel.options).map(o => {
+    const val = String(o.value);
+    const active = val === curVal;
+    const ic = icons[val] || 'fa-filter';
+    const col = colors[val] || '#0f5c4e';
+    return `<button type="button" data-st-val="${esc(val)}" style="width:100%;display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-radius:14px;border:1.5px solid ${active ? col : '#e2e8f0'};background:${active ? '#f0fdf9' : '#fff'};font-size:15px;font-weight:800;color:#0f172a;cursor:pointer">
+      <span style="display:flex;align-items:center;gap:10px"><i class="fa-solid ${ic}" style="color:${col};width:20px;text-align:center"></i>${esc(o.text)}</span>
+      ${active ? `<i class="fa-solid fa-circle-check" style="color:${col};font-size:18px"></i>` : '<span style="width:18px;height:18px;border-radius:50%;border:2px solid #cbd5e1;display:inline-block"></span>'}
+    </button>`;
+  }).join('');
+
+  overlay.innerHTML = `
+    <div style="width:100%;max-width:420px;background:#fff;border-radius:22px 22px 0 0;padding:16px 14px 26px;box-shadow:0 -10px 35px rgba(0,0,0,.22);direction:rtl">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+        <span style="font-size:16px;font-weight:900;color:#0f5c4e">تصفية حسب الحالة</span>
+        <button type="button" id="stCloseBtn" style="width:34px;height:34px;border-radius:10px;border:0;background:#f1f5f9;color:#334155;font-size:18px;font-weight:800;cursor:pointer">&times;</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">${optsHtml}</div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => { try { overlay.remove(); } catch (_) {} };
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  overlay.querySelector('#stCloseBtn').onclick = close;
+  overlay.querySelectorAll('[data-st-val]').forEach(btn => {
+    btn.onclick = () => {
+      sel.value = btn.getAttribute('data-st-val');
+      syncStatusFilterBtn(selectId, btnId);
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      close();
+    };
+  });
+}
+window.openStatusFilterPicker = openStatusFilterPicker;
+
+function openClientReturnCart(clientId) {
+  const cid = String(clientId || state.currentLedgerClientId || '');
+  if (!cid || cid === 'c1') return warn('اختر زبوناً أولاً', 'سلة المرتجع متاحة للزبائن المسجلين.', 'info');
+  const client = (state.clients || []).find(c => String(c.id) === cid);
+  const rows = typeof getClientReturnableRows === 'function' ? getClientReturnableRows(cid) : [];
+  if (!rows.length) {
+    return Swal.fire({ icon: 'info', title: 'لا توجد أصناف قابلة للإرجاع', text: 'تم إرجاع كامل كميات الفواتير السابقة أو لا توجد فواتير نشطة لهذا الزبون.', confirmButtonColor: '#0F5C4E' });
+  }
+
+  const existing = document.getElementById('ashourReturnCartModal');
+  if (existing) existing.remove();
+
+  const qtyMap = new Map();
+  const byInv = new Map();
+  rows.forEach(r => {
+    const k = String(r.invoiceId || '');
+    if (!byInv.has(k)) byInv.set(k, []);
+    byInv.get(k).push(r);
+  });
+  const curBal = getClientRawBalance(cid);
+
+  const overlay = document.createElement('div');
+  overlay.id = 'ashourReturnCartModal';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10040;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;padding:0';
+  overlay.innerHTML = `
+    <div style="width:100%;max-width:540px;max-height:92vh;background:#f8fafc;border-radius:22px 22px 0 0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 -12px 42px rgba(0,0,0,.25);direction:rtl" class="num-tabular">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:linear-gradient(135deg,#b45309,#d97706);color:#fff">
+        <div>
+          <div style="font-weight:900;font-size:16px"><i class="fa-solid fa-rotate-left" style="margin-left:6px"></i>سلة المرتجع — ${esc(client ? client.name : '')}</div>
+          <div style="font-size:11px;opacity:.92">الدين الحالي: <b>${fmtCur(curBal)}</b></div>
+        </div>
+        <button type="button" id="rcmCloseBtn" style="width:36px;height:36px;border-radius:10px;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:20px;font-weight:800;cursor:pointer">&times;</button>
+      </div>
+      <div id="rcmBody" style="overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px;flex:1;-webkit-overflow-scrolling:touch"></div>
+      <div style="background:#fff;border-top:1.5px solid #cbd5e1;padding:12px 14px 18px;box-shadow:0 -4px 16px rgba(0,0,0,.06)">
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;margin-bottom:10px">
+          <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:6px"><div style="font-size:10px;color:#9a3412;font-weight:700">قيمة المرتجع</div><div id="rcmTotal" style="font-size:14px;font-weight:900;color:#c2410c">${fmtCur(0)}</div></div>
+          <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:6px"><div style="font-size:10px;color:#991b1b;font-weight:700">الدين الآن</div><div style="font-size:14px;font-weight:900;color:#be123c">${fmtCur(curBal)}</div></div>
+          <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:6px"><div style="font-size:10px;color:#065f46;font-weight:700">الدين بعد الخصم</div><div id="rcmAfter" style="font-size:14px;font-weight:900;color:#0f5c4e">${fmtCur(curBal)}</div></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <button type="button" id="rcmCreditBtn" disabled style="min-height:46px;border-radius:12px;border:0;background:#0f5c4e;color:#fff;font-weight:900;font-size:13.5px;opacity:.45;cursor:pointer"><i class="fa-solid fa-file-invoice-dollar"></i> خصم من الدين</button>
+          <button type="button" id="rcmCashBtn" disabled style="min-height:46px;border-radius:12px;border:0;background:#d97706;color:#fff;font-weight:900;font-size:13.5px;opacity:.45;cursor:pointer"><i class="fa-solid fa-money-bill-wave"></i> كاش من الصندوق</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const bodyEl = overlay.querySelector('#rcmBody');
+  const totalEl = overlay.querySelector('#rcmTotal');
+  const afterEl = overlay.querySelector('#rcmAfter');
+  const creditBtn = overlay.querySelector('#rcmCreditBtn');
+  const cashBtn = overlay.querySelector('#rcmCashBtn');
+  const close = () => { try { overlay.remove(); } catch (_) {} };
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  overlay.querySelector('#rcmCloseBtn').onclick = close;
+
+  function rowKey(r) { return r.key || (String(r.invoiceId) + '::' + String(r.productId) + '::' + String(r.unitPrice) + '::' + String(r.itemIndex || 0)); }
+  function calcSum() {
+    let s = 0;
+    rows.forEach(r => {
+      const q = toNum(qtyMap.get(rowKey(r)) || 0);
+      if (q > 0) s = roundMoney(s + q * toNum(r.effectiveUnitPrice != null ? r.effectiveUnitPrice : r.netUnitPrice));
+    });
+    return s;
+  }
+  function updateBar() {
+    const sum = calcSum();
+    totalEl.textContent = fmtCur(sum);
+    afterEl.textContent = fmtCur(roundMoney(curBal - sum));
+    const dis = !(sum > 0);
+    creditBtn.disabled = dis;
+    cashBtn.disabled = dis;
+    creditBtn.style.opacity = dis ? '.45' : '1';
+    cashBtn.style.opacity = dis ? '.45' : '1';
+  }
+
+  let htmlParts = '';
+  byInv.forEach((invRows, invId) => {
+    const dt = invRows[0]?.invoiceDate || '';
+    htmlParts += `<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">
+      <div style="background:#f1f5f9;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;color:#334155">
+        <span><i class="fa-solid fa-receipt" style="color:#0f5c4e;margin-left:5px"></i>${esc(invId)}</span>
+        <span style="color:#64748b;font-weight:600">${esc(dt)}</span>
+      </div>
+      <div style="padding:8px 10px;display:flex;flex-direction:column;gap:8px">`;
+    invRows.forEach(r => {
+      const rk = rowKey(r);
+      htmlParts += `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px dashed #e2e8f0">
+        <div style="min-width:0;flex:1">
+          <div style="font-size:13.5px;font-weight:800;color:#0f172a">${esc(r.productName)}</div>
+          <div style="font-size:11px;color:#64748b">السعر بعد الخصم: <b style="color:#0f5c4e">${fmtCur(r.effectiveUnitPrice != null ? r.effectiveUnitPrice : r.netUnitPrice)}</b> • المتاح: <b>${fmt(r.availQty)}</b></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
+          <button type="button" data-rcm-dec="${esc(rk)}" style="width:40px;height:40px;border-radius:10px;border:1px solid #fecaca;background:#fef2f2;color:#be123c;font-size:18px;font-weight:900;cursor:pointer">−</button>
+          <input type="number" inputmode="decimal" min="0" max="${r.availQty}" step="any" data-rcm-inp="${esc(rk)}" value="0" style="width:52px;height:40px;text-align:center;border:1.5px solid #cbd5e1;border-radius:10px;font-size:14px;font-weight:900">
+          <button type="button" data-rcm-inc="${esc(rk)}" data-rcm-max="${r.availQty}" style="width:40px;height:40px;border-radius:10px;border:1px solid #a7f3d0;background:#ecfdf5;color:#0f5c4e;font-size:18px;font-weight:900;cursor:pointer">+</button>
+        </div>
+      </div>`;
+    });
+    htmlParts += `</div></div>`;
+  });
+  bodyEl.innerHTML = htmlParts;
+
+  const setQty = (rk, val) => {
+    const r = rows.find(x => rowKey(x) === rk);
+    if (!r) return;
+    const clamped = Math.max(0, Math.min(toNum(r.availQty), roundMoney(toNum(val))));
+    qtyMap.set(rk, clamped);
+    const inp = bodyEl.querySelector(`[data-rcm-inp="${CSS.escape(rk)}"]`);
+    if (inp) inp.value = clamped;
+    updateBar();
+  };
+  bodyEl.querySelectorAll('[data-rcm-inc]').forEach(b => {
+    b.onclick = () => { const rk = b.getAttribute('data-rcm-inc'); setQty(rk, (qtyMap.get(rk) || 0) + 1); };
+  });
+  bodyEl.querySelectorAll('[data-rcm-dec]').forEach(b => {
+    b.onclick = () => { const rk = b.getAttribute('data-rcm-dec'); setQty(rk, (qtyMap.get(rk) || 0) - 1); };
+  });
+  bodyEl.querySelectorAll('[data-rcm-inp]').forEach(inp => {
+    inp.oninput = () => setQty(inp.getAttribute('data-rcm-inp'), inp.value);
+  });
+
+  async function submitMode(refundType) {
+    const selected = rows.map(r => ({ row: r, qty: toNum(qtyMap.get(rowKey(r)) || 0) })).filter(x => x.qty > 0);
+    if (!selected.length) return;
+    // Sync into global window._clientReturnCart so submitClientReturnCart uses exact validated accounting
+    window._clientReturnCart = {};
+    window._clientReturnCartClientId = cid;
+    selected.forEach(x => {
+      window._clientReturnCart[rowKey(x.row)] = x.qty;
+    });
+    close();
+    if (typeof submitClientReturnCart === 'function') {
+      await submitClientReturnCart(cid, refundType);
+    }
+  }
+  creditBtn.onclick = () => submitMode('credit');
+  cashBtn.onclick = () => submitMode('cash');
+}
+window.openClientReturnCart = openClientReturnCart;
