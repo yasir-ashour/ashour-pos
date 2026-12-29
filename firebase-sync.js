@@ -164,6 +164,14 @@ const FireSync = {
       return (parsed && typeof parsed === 'object') ? parsed : {};
     } catch (_) { return {}; }
   },
+  _clearLastSyncTs(uid, col) {
+    if (!uid || !col) return;
+    try {
+      const map = this._getLastSyncMap(uid);
+      delete map[col];
+      localStorage.setItem(this._syncMapKey(uid), JSON.stringify(map));
+    } catch (_) {}
+  },
   _setLastSyncTs(uid, col, ts) {
     if (!uid || !col || !(ts > 0)) return;
     try {
@@ -452,6 +460,160 @@ const FireSync = {
     return out;
   },
 
+  _kickLegacySweep(uid, key, colRef, legacyKey) {
+    if (!this._sweepInflight) this._sweepInflight = new Set();
+    if (this._sweepInflight.has(key) || !colRef) return;
+    this._sweepInflight.add(key);
+    this._sweepCollectionMissingServerTs(uid, key, colRef, legacyKey).catch((err) => {
+      console.error('legacy sweep ' + key, err);
+      this._stopForQuota(err);
+    }).finally(() => {
+      if (this._sweepInflight) this._sweepInflight.delete(key);
+    });
+  },
+
+  async _readAllDocs(colRef) {
+    const FieldPath = window.firebase && window.firebase.firestore && window.firebase.firestore.FieldPath;
+    const out = [];
+    let cursor = null;
+    let guard = 0;
+    while (guard < 80) {
+      guard += 1;
+      let q = FieldPath ? colRef.orderBy(FieldPath.documentId()).limit(400) : colRef.limit(400);
+      if (cursor) q = q.startAfter(cursor);
+      const snap = await q.get();
+      if (!snap || snap.empty) break;
+      snap.forEach((d) => {
+        const x = d.data() || {};
+        if (x.id == null) x.id = d.id;
+        out.push(x);
+      });
+      if (snap.size < 400 || !snap.docs || !snap.docs.length) break;
+      cursor = snap.docs[snap.docs.length - 1];
+    }
+    return out;
+  },
+
+  async _sweepCollectionMissingServerTs(uid, key, colRef, legacyKey) {
+    if (this._wiping || this._wipingRemote || typeof state === 'undefined') return;
+    const incoming = await this._readAllDocs(colRef);
+    if (!Array.isArray(state[key])) state[key] = [];
+    if (incoming.length) state[key] = this._mergeById(state[key], incoming, key);
+    try { localStorage.setItem(legacyKey, '1'); } catch (_) {}
+    this._afterFinancialMerge();
+  },
+
+  async _fetchOlderByTs(colRef, key, cutoff) {
+    if (typeof state === 'undefined' || !colRef) return;
+    let cursor = null;
+    let guard = 0;
+    while (guard < 50) {
+      guard += 1;
+      let oldQuery = colRef.where('ts', '<', cutoff).orderBy('ts', 'asc').limit(400);
+      if (cursor) oldQuery = oldQuery.startAfter(cursor);
+      const snap = await oldQuery.get();
+      if (!snap || snap.empty || this._wiping || this._wipingRemote) break;
+      const incoming = [];
+      snap.forEach((d) => {
+        const x = d.data() || {};
+        if (x.id == null) x.id = d.id;
+        incoming.push(x);
+      });
+      if (!Array.isArray(state[key])) state[key] = [];
+      if (incoming.length) state[key] = this._mergeById(state[key], incoming, key);
+      if (snap.size < 400 || !snap.docs || !snap.docs.length) break;
+      cursor = snap.docs[snap.docs.length - 1];
+    }
+    this._afterFinancialMerge();
+  },
+
+  _afterFinancialMerge() {
+    clearTimeout(this._financeMergeTimer);
+    this._financeMergeTimer = setTimeout(() => {
+      if (typeof state === 'undefined' || this._wiping) return;
+      this._applyTombstones();
+      const healed = this._healDuplicateClients();
+      if (typeof window.recalculateAllClientAllocationsLocal === 'function') {
+        try { window.recalculateAllClientAllocationsLocal(); } catch (e) { console.error('recalculate reconciled receivables', e); }
+      }
+      if (window.AshourDB && typeof AshourDB.save === 'function') AshourDB.save(state).catch(() => {});
+      if (this._loadedOnce) this._scheduleRemoteRefresh(false);
+      if (!this._financeNoticeShown && typeof toast === 'function') {
+        this._financeNoticeShown = true;
+        toast('تمت مطابقة الفواتير والدفعات والمرتجعات من السحابة', 'success');
+      }
+      if (healed && this.currentUser && this._loadedOnce) this.saveToCloud(state).catch(() => {});
+    }, 500);
+  },
+
+  _normClientKeyPart(value) {
+    return String(value || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+  },
+
+  _healDuplicateClients() {
+    if (typeof state === 'undefined' || !Array.isArray(state.clients)) return false;
+    const groups = new Map();
+    state.clients.forEach((c) => {
+      if (!c || c.isDeleted || String(c.id) === 'c1') return;
+      const name = this._normClientKeyPart(c.name);
+      if (name.length < 8) return;
+      const phoneDigits = String(c.phone || '').replace(/\D/g, '');
+      const debt = Number(c.openingDebt) || 0;
+      let key = '';
+      if (phoneDigits.length >= 6) key = name + '|p:' + phoneDigits;
+      else if (debt !== 0) key = name + '|od:' + String(debt);
+      else return;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(c);
+    });
+    let changed = false;
+    const now = Date.now();
+    groups.forEach((list) => {
+      if (list.length < 2) return;
+      const debt0 = Number(list[0].openingDebt) || 0;
+      if (!list.every((c) => (Number(c.openingDebt) || 0) === debt0)) return;
+      const score = (c) => {
+        const id = String(c.id);
+        const n = (arr) => (Array.isArray(arr) ? arr : []).filter((x) => x && !x.isDeleted && String(x.clientId) === id).length;
+        return n(state.invoices) * 4 + n(state.payments) * 2 + n(state.returns) + n(state.directSales);
+      };
+      list.sort((a, b) => score(b) - score(a) || String(a.id).localeCompare(String(b.id)));
+      const keep = list[0];
+      list.slice(1).forEach((dup) => {
+        if (score(dup) === 0 && score(keep) === 0 && debt0 === 0) return;
+        const from = String(dup.id);
+        ['invoices', 'payments', 'returns', 'directSales', 'orders', 'noInvoiceItems'].forEach((col) => {
+          (state[col] || []).forEach((item) => {
+            if (!item || String(item.clientId) !== from) return;
+            item.clientId = keep.id;
+            if (item.clientName) item.clientName = keep.name;
+            item._isDirty = true;
+            item._localTs = now;
+            item.updatedAt = now;
+            delete item._mirroredAt;
+            changed = true;
+          });
+        });
+        if (dup.customPrices && typeof dup.customPrices === 'object') {
+          keep.customPrices = Object.assign({}, dup.customPrices, keep.customPrices || {});
+          keep._isDirty = true;
+          keep._localTs = now;
+          keep.updatedAt = now;
+        }
+        dup.isDeleted = true;
+        dup.deletedAt = now;
+        dup.deletedReason = 'merged_duplicate_client';
+        dup.mergedInto = keep.id;
+        dup._isDirty = true;
+        dup._localTs = now;
+        dup.updatedAt = now;
+        delete dup._mirroredAt;
+        changed = true;
+      });
+    });
+    return changed;
+  },
+
   // 2.2 + 2.5 + 2.6: 4 مستمعات مقيدة فقط (invoices, clients, settings, print_queue) + Delta get() للباقي
   startRealtimeListener(uid) {
     if (!window.firebaseDB || this._wiping || !uid || this._quotaBlocked) return;
@@ -482,35 +644,35 @@ const FireSync = {
           ((key === 'payments' || key === 'returns') && activeCount === 0);
         if (needsFull) {
           lastTs = 0;
-          try { delete syncMap[key]; this._setLastSyncTs(uid, key, 0); } catch (_) {}
+          try { delete syncMap[key]; } catch (_) {}
+          this._clearLastSyncTs(uid, key);
         }
+      }
+      const legacyKey = 'ashour_legacy_server_ts_sweep_v1_' + uid + '_' + key;
+      let legacySweepDone = false;
+      try { legacySweepDone = localStorage.getItem(legacyKey) === '1'; } catch (_) {}
+      const needsLegacySweep = lastTs > 0 && !legacySweepDone;
+      const financeKey = ['invoices', 'payments', 'returns', 'directSales', 'clients'].includes(key);
+      if (needsLegacySweep) {
+        this._kickLegacySweep(uid, key, colRef, legacyKey);
+      } else if (financeKey && !legacySweepDone) {
+        this._kickLegacySweep(uid, key, colRef, legacyKey);
       }
       let queryRef = colRef;
       if (lastTs > 0) {
         // استعلام بتوقيت الخادم _serverTs فقط بدون إعادة تنزيل آخر 24 ساعة
         queryRef = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 5000)));
-      } else if (key === 'invoices') {
+      } else if (key === 'invoices' || key === 'directSales') {
         const cutoff = Date.now() - (45 * 86400000);
         queryRef = colRef.where('ts', '>=', cutoff);
-        // جلب الفواتير المفتوحة/غير المسددة الأقدم من 45 يوماً حتى لا تضيع أرصدة الديون على جهاز جديد
-        colRef.where('remaining', '>', 0).get().then((openSnap) => {
-          if (this._wiping || this._wipingRemote || typeof state === 'undefined' || !openSnap || openSnap.empty) return;
-          const incoming = [];
-          openSnap.forEach((d) => { const x = d.data(); if (x) incoming.push(x); });
-          if (incoming.length) {
-            state.invoices = this._mergeById(state.invoices || [], incoming, 'invoices');
-            this._applyTombstones();
-            if (typeof window.recalculateAllClientAllocationsLocal === 'function') {
-              try { window.recalculateAllClientAllocationsLocal(); } catch (_) {}
-            }
-            if (this._loadedOnce) this._scheduleRemoteRefresh(false);
-          }
-        }).catch((err) => {
-          console.error('open invoices fetch', err);
+        // الفواتير المسددة قديماً تبقى جزءاً من إجمالي المشتريات. لا نفلتر بحقل remaining لأنه رقم محسوب ويتأخر عن الحقيقة.
+        this._fetchOlderByTs(colRef, key, cutoff).catch((err) => {
+          console.error('older archive ' + key, err);
           if (!this._failedCols) this._failedCols = new Set();
-          this._failedCols.add('invoices:open');
-          this._lastError = 'تعذر جلب بعض الفواتير المفتوحة القديمة: ' + ((err && (err.message || err.code)) || '');
+          this._failedCols.add(key + ':archive');
+          this._lastError = 'تعذر جلب السجلات الأقدم: ' + ((err && (err.message || err.code)) || '');
           this._updateLoginUI(this.currentUser);
+          this._stopForQuota(err);
         });
       }
 
@@ -526,16 +688,17 @@ const FireSync = {
 
         snap.docChanges().forEach((change) => {
           if (change.doc.metadata.hasPendingWrites) return;
-          const data = change.doc.data();
+          const data = change.doc.data() || {};
+          if (data.id == null) data.id = change.doc.id;
           const st = this._extractServerTs(data);
           if (st > maxTs) maxTs = st;
 
           const arr = state[key];
           const idx = arr.findIndex((x) => String(x.id) === String(data.id));
           if (change.type === 'removed') {
-            if (idx > -1) { arr.splice(idx, 1); changed = true; }
-            this._cloudDocMap.delete(key + ':' + data.id);
-            if (typeof _cloudFp !== 'undefined' && _cloudFp) { try { _cloudFp.delete(key + ':' + data.id); } catch (_) {} }
+            // خروج السجل من نافذة الاستعلام ليس حذفاً. الحذف الحقيقي يصل عبر isDeleted أو شاهد tombstone.
+            // حذف محلي هنا كان يسقط فواتير ودفعات ما زالت موجودة على الجهاز الآخر.
+            return;
           } else if (this._isTombstoned(key, data.id)) {
             if (idx > -1) { arr.splice(idx, 1); changed = true; }
           } else if (idx > -1) {
@@ -590,6 +753,17 @@ const FireSync = {
   async _pullDeltaCollections(uid, notifyFirst) {
     if (!window.firebaseDB || !uid || this._wiping || this._wipingRemote || this._quotaBlocked || !navigator.onLine) return false;
     const db = window.firebaseDB;
+    ['invoices', 'payments', 'returns', 'directSales', 'clients'].forEach((key) => {
+      const legacyKey = 'ashour_legacy_server_ts_sweep_v1_' + uid + '_' + key;
+      let legacySweepDone = false;
+      try { legacySweepDone = localStorage.getItem(legacyKey) === '1'; } catch (_) {}
+      const lastTs = Number((this._getLastSyncMap(uid) || {})[key]) || 0;
+      const needsLegacySweep = lastTs > 0 && !legacySweepDone;
+      if (needsLegacySweep || !legacySweepDone) {
+        const colRef = db.collection('users').doc(uid).collection(key);
+        this._kickLegacySweep(uid, key, colRef, legacyKey);
+      }
+    });
     const syncMap = this._getLastSyncMap(uid);
     const deltaCols = this._syncCollections.filter((k) => !this._realtimeCols.includes(k));
     let anyChanged = false;
@@ -1522,11 +1696,17 @@ const FireSync = {
 async forceFullResync() {
     if (!this.currentUser || !window.firebaseDB) return false;
     const uid = this.currentUser.uid;
+    try { localStorage.removeItem(this._syncMapKey(uid)); } catch (_) {}
     try { localStorage.removeItem('ashour_last_sync_' + uid); } catch (_) {}
     try { localStorage.removeItem('ashour_archive_cursor_' + uid); } catch (_) {}
+    this._syncCollections.forEach((key) => {
+      try { localStorage.removeItem('ashour_legacy_server_ts_sweep_v1_' + uid + '_' + key); } catch (_) {}
+    });
+    this._financeHealedOnce = false;
     try { if (this._failedCols) this._failedCols.clear(); } catch (_) {}
     if (typeof toast === 'function') toast('جاري جلب جميع البيانات القديمة من السحابة...');
     this.stopRealtimeListener();
+    this._listenUid = null;
     this.startRealtimeListener(uid);
     await this._pullDeltaCollections(uid, false);
     if (typeof renderAll === 'function') renderAll();
