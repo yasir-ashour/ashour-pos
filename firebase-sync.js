@@ -470,7 +470,21 @@ const FireSync = {
     this._realtimeCols.forEach((key) => {
       let first = true;
       const colRef = db.collection('users').doc(uid).collection(key);
-      const lastTs = Number(syncMap[key]) || 0;
+      let lastTs = Number(syncMap[key]) || 0;
+      // إصلاح تلقائي للابتوب وجهاز الشريك: إذا كان عدد العناصر المحلية شبه فارغ رغم وجود مؤشر قديم،
+      // نُصفّر lastTs لهذا القسم فوراً لجلب جميع المنتجات والزبائن والفواتير القديمة من السحابة!
+      if (lastTs > 0 && typeof state !== 'undefined') {
+        const activeCount = Array.isArray(state[key]) ? state[key].filter((x) => x && !x.isDeleted).length : 0;
+        const needsFull =
+          (key === 'products' && activeCount <= 5) ||
+          (key === 'clients' && activeCount <= 5) ||
+          (key === 'invoices' && activeCount <= 5) ||
+          ((key === 'payments' || key === 'returns') && activeCount === 0);
+        if (needsFull) {
+          lastTs = 0;
+          try { delete syncMap[key]; this._setLastSyncTs(uid, key, 0); } catch (_) {}
+        }
+      }
       let queryRef = colRef;
       if (lastTs > 0) {
         // استعلام بتوقيت الخادم _serverTs فقط بدون إعادة تنزيل آخر 24 ساعة
@@ -583,7 +597,13 @@ const FireSync = {
 
     const fetchCol = async (key) => {
       const colRef = db.collection('users').doc(uid).collection(key);
-      const lastTs = Number(syncMap[key]) || 0;
+      let lastTs = Number(syncMap[key]) || 0;
+      // حماية ذاتية: إذا كان الجهاز يحتوي على أقل من عنصرين من العملاء أو صفر منتجات بينما يوجد cursor قديم،
+      // نُصفّر الـ cursor لهذا القسم تلقائياً لجلب جميع البيانات القديمة من السحابة.
+      if (lastTs > 0 && ((key === 'clients' && (state.clients || []).filter(x => x && !x.isDeleted).length <= 3) || (key === 'products' && (state.products || []).filter(x => x && !x.isDeleted).length === 0))) {
+        lastTs = 0;
+        try { this._setLastSyncTs(uid, key, 0); } catch (_) {}
+      }
       let q = colRef;
       if (lastTs > 0) {
         q = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 2000)));
@@ -1499,6 +1519,21 @@ const FireSync = {
   },
 
   // 2.16 زر "إعادة المحاولة الآن"
+async forceFullResync() {
+    if (!this.currentUser || !window.firebaseDB) return false;
+    const uid = this.currentUser.uid;
+    try { localStorage.removeItem('ashour_last_sync_' + uid); } catch (_) {}
+    try { localStorage.removeItem('ashour_archive_cursor_' + uid); } catch (_) {}
+    try { if (this._failedCols) this._failedCols.clear(); } catch (_) {}
+    if (typeof toast === 'function') toast('جاري جلب جميع البيانات القديمة من السحابة...');
+    this.stopRealtimeListener();
+    this.startRealtimeListener(uid);
+    await this._pullDeltaCollections(uid, false);
+    if (typeof renderAll === 'function') renderAll();
+    if (typeof toast === 'function') toast('اكتملت إعادة المزامنة الكاملة بنجاح');
+    return true;
+  },
+
   async retryNow() {
     if (!this.currentUser) {
       if (typeof toast === 'function') toast('يرجى تسجيل الدخول أولاً', 'warning');
