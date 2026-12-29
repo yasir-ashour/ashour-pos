@@ -87,7 +87,7 @@
     },
 
     _fp(clean) {
-      return JSON.stringify(clean || {});
+      return JSON.stringify(clean);
     },
 
     _mergeCollection(localArr, remoteArr, collectionName) {
@@ -153,7 +153,7 @@
             deviceId: this._deviceId(),
             since: Number(localStorage.getItem(KEY_LAST_SYNC) || 0)
           });
-          if (!(window.AshourSync && window.AshourSync.currentUser)) this.pushNow(true);
+          if (!(window.FireSync && window.FireSync.currentUser)) this.pushNow(true);
         };
 
         ws.onmessage = (ev) => {
@@ -293,7 +293,7 @@
           if (anyMerged) setTimeout(() => this.pushNow(false), 0);
         }
       } else if (msg.type === 'print_job' && msg.invoice) {
-        const isDesktop = window.matchMedia('(min-width: 1025px)').matches && !/Android|iPhone|iPod/i.test(String(navigator.userAgent || ''));
+        const isDesktop = typeof window.isAshourDesktopPrintHost === 'function' ? window.isAshourDesktopPrintHost() : (window.matchMedia('(min-width: 1025px)').matches && !/Android|iPhone|iPad|iPod|Mobile/i.test(String(navigator.userAgent || '')));
         if (isDesktop || localStorage.getItem('ashour_lan_print_host') === '1') {
           if (typeof printInvoiceByRemoteJob === 'function') {
             printInvoiceByRemoteJob(msg.invoice);
