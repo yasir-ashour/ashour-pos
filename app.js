@@ -1832,16 +1832,18 @@ async function _checkoutPOSInner(shouldPrint = true) {
       });
       if (!archiveResult || !archiveResult.ok) return;
       oldInvoiceArchiveSnapshot = {};
-      ['isDeleted', 'deletedAt', 'deletedReason', 'replacedBy', '_localTs', '_isDirty'].forEach(k => {
+      ['isDeleted', 'deletedAt', 'deletedReason', 'replacedBy', 'updatedAt', '_localTs', '_isDirty'].forEach(k => {
         oldInvoiceArchiveSnapshot[k] = oldInv[k];
       });
-      oldInv.isDeleted = true; oldInv.deletedAt = Date.now();
-      oldInv.deletedReason = 'invoice_edited'; oldInv.replacedBy = invId;
-      oldInv._localTs = Date.now(); oldInv._isDirty = true;
-      archivedOld = true;
     }
 
     const balanceSnapshotBefore = getClientRawBalance(client.id || 'c1');
+    if (oldInv) {
+      oldInv.isDeleted = true; oldInv.deletedAt = Date.now();
+      oldInv.deletedReason = 'invoice_edited'; oldInv.replacedBy = invId;
+      oldInv.updatedAt = Date.now(); oldInv._localTs = Date.now(); oldInv._isDirty = true;
+      archivedOld = true;
+    }
     const cashEditTs = Date.now();
     let cashBaselineInvoice = oldInv;
     const cashBaselineSeen = new Set();
@@ -1949,7 +1951,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
         s.inv.debtClosed = s.debtClosed;
       });
       if (archivedOld && oldInvoiceArchiveSnapshot) {
-        ['isDeleted', 'deletedAt', 'deletedReason', 'replacedBy', '_localTs', '_isDirty'].forEach(k => {
+        ['isDeleted', 'deletedAt', 'deletedReason', 'replacedBy', 'updatedAt', '_localTs', '_isDirty'].forEach(k => {
           if (oldInvoiceArchiveSnapshot[k] === undefined) delete oldInv[k];
           else oldInv[k] = oldInvoiceArchiveSnapshot[k];
         });
@@ -2129,7 +2131,7 @@ function applyServerArchiveResult(op, result) {
     const item = (state[collection] || []).find(x => String(x.id) === String(id));
     if (!item) return;
     if (action === 'cancel') { item.status = 'cancelled'; item.cancelledAt = now; }
-    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = op.action === 'replace' ? 'invoice_edited' : (result && result.relatedReason && op.collection === 'invoices' ? result.relatedReason : 'pin_authorized_archive'); if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
+    else { item.isDeleted = true; item.deletedAt = now; item.deletedReason = op.action === 'replace' ? 'invoice_edited' : (result && result.relatedReason && op.collection === 'invoices' ? result.relatedReason : 'confirmed_archive'); if (op.action === 'replace' && op.replacementId) item.replacedBy = op.replacementId; }
     item._localTs = now; item._isDirty = true;
   };
   if (op.action === 'archive-company-product') {
@@ -2166,20 +2168,6 @@ function applyServerArchiveResult(op, result) {
   }
 }
 
-async function askArchivePin() {
-  const r = await Swal.fire({
-    title: 'تأكيد الأرشفة برمز PIN',
-    input: 'password',
-    inputPlaceholder: 'أدخل رمز الحماية المكوّن من 4 أرقام',
-    inputAttributes: { maxlength: 4, inputmode: 'numeric', autocomplete: 'current-password' },
-    showCancelButton: true, confirmButtonText: 'تحقق وأرشف', cancelButtonText: 'إلغاء',
-    confirmButtonColor: '#0F5C4E',
-    inputValidator: value => !/^\d{4}$/.test(String(value || '')) ? 'أدخل أربعة أرقام صحيحة' : null
-  });
-  return r.isConfirmed ? String(r.value) : null;
-}
-window.askArchivePin = askArchivePin;
-
 async function enqueuePendingArchive(op) {
   const queue = ensurePendingArchiveQueue();
   if (!queue.some(x => x.collection === op.collection && String(x.docId) === String(op.docId) && x.action === op.action && String(x.productId || '') === String(op.productId || ''))) {
@@ -2190,20 +2178,26 @@ async function enqueuePendingArchive(op) {
   return { queued: true };
 }
 
-async function executePendingArchive(op, pin) {
-  const call = firebase.functions().httpsCallable('archiveRecord');
-  const response = await call({ collection: op.collection, docId: String(op.docId), action: op.action || 'archive', replacementId: op.replacementId || null, productId: op.productId || null, productIndex: op.productIndex == null ? null : op.productIndex, pin });
-  const result = response && response.data ? response.data : {};
-  applyServerArchiveResult(op, result);
-  logAudit(op.auditType || 'أرشفة سجل', op.auditDetails || (op.collection + ': ' + op.docId));
-  const ok = await saveToStorage({ touchTime: false });
-  if (!ok) throw new Error('اعتمد الخادم الأرشفة، لكن تعذر حفظ النسخة المحلية. أعد تحميل التطبيق للمزامنة.');
-  if (typeof renderAll === 'function') renderAll();
-  if (op.collection === 'heldInvoices' && typeof updateHeldInvoicesBadge === 'function') updateHeldInvoicesBadge();
-  if (op.collection === 'companies' && typeof renderCompaniesGrid === 'function') renderCompaniesGrid();
-  if (op.action === 'archive-company-product' && typeof renderCompanyProducts === 'function') renderCompanyProducts((state.companies || []).find(x => String(x.id) === String(op.docId)));
-  if (op.collection === 'dailyCloses' && typeof renderReports === 'function') renderReports();
-  return result;
+async function confirmArchiveDeletion(title, detailsHtml) {
+  const r = await Swal.fire({
+    icon: 'warning',
+    title: title || 'تأكيد الحذف (الأرشفة)',
+    html: `<div style="text-align:right;font-size:13px">${detailsHtml || ''}<div style="margin-top:10px;font-weight:800;color:#be123c">اكتب كلمة «حذف» للتأكيد:</div></div>`,
+    input: 'text',
+    inputPlaceholder: 'حذف',
+    showCancelButton: true,
+    confirmButtonText: 'تأكيد الحذف',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#e11d48',
+    cancelButtonColor: '#64748b',
+    inputValidator: value => String(value || '').trim() === 'حذف' ? null : 'يرجى كتابة كلمة «حذف» بدقة للتأكيد'
+  });
+  return !!r.isConfirmed;
+}
+window.confirmArchiveDeletion = confirmArchiveDeletion;
+
+async function executePendingArchive(op) {
+  return requestSecureArchive(op.collection, op.docId, op);
 }
 
 function _mutateLocalArchiveItem(op, now) {
@@ -2265,8 +2259,17 @@ async function requestSecureArchive(collection, docId, options = {}) {
     return confirmation.isConfirmed ? { ok: true, local: true } : { ok: false, cancelled: true };
   }
   const now = Date.now();
+  const targetInv = collection === 'invoices' ? (state.invoices || []).find(x => x && String(x.id) === String(op.docId)) : null;
+  const linkedRetChanges = (targetInv && (op.action === 'cancel' || op.action === 'archive') && typeof archiveReturnsForInvoice === 'function')
+    ? archiveReturnsForInvoice(targetInv, op.action === 'cancel' ? 'invoice_cancelled' : 'invoice_archived') : [];
+  const linkedPayChanges = (targetInv && (op.action === 'cancel' || op.action === 'archive') && typeof archiveExcessPaymentsForInvoice === 'function')
+    ? archiveExcessPaymentsForInvoice(targetInv, op.action === 'cancel' ? 'invoice_cancelled' : 'invoice_archived') : [];
   const snap = _mutateLocalArchiveItem(op, now);
-  if (!snap) return { ok: false };
+  if (!snap) {
+    if (typeof restoreArchivedReturns === 'function') restoreArchivedReturns(linkedRetChanges);
+    if (typeof restoreArchivedExcessPayments === 'function') restoreArchivedExcessPayments(linkedPayChanges);
+    return { ok: false };
+  }
   if ((collection === 'invoices' || collection === 'payments' || collection === 'returns') && snap.item.clientId && typeof recalculateClientAllocations === 'function') {
     recalculateClientAllocations(snap.item.clientId);
   }
@@ -2274,6 +2277,8 @@ async function requestSecureArchive(collection, docId, options = {}) {
   const saved = await saveToStorage();
   if (!saved) {
     _restoreLocalArchiveSnap(snap);
+    if (typeof restoreArchivedReturns === 'function') restoreArchivedReturns(linkedRetChanges);
+    if (typeof restoreArchivedExcessPayments === 'function') restoreArchivedExcessPayments(linkedPayChanges);
     if ((collection === 'invoices' || collection === 'payments' || collection === 'returns') && snap.item.clientId && typeof recalculateClientAllocations === 'function') {
       recalculateClientAllocations(snap.item.clientId);
     }
@@ -2310,59 +2315,6 @@ async function requestSecureArchiveBatch(collection, ids, options = {}) {
   return { ok: true, local: true };
 }
 
-async function ensureArchivePinConfigured() {
-  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return false;
-  try {
-    const statusCall = firebase.functions().httpsCallable('getArchivePinStatus');
-    const status = await statusCall({});
-    if (status && status.data && status.data.configured) {
-      if (status.data.companyProductArchiveMigrationDone) window._companyArchiveMarkerMigrationDone = true;
-      if (!window._companyArchiveMarkerMigrationDone) {
-        const migrationPin = await askArchivePin();
-        if (!migrationPin) return false;
-        const migrate = firebase.functions().httpsCallable('migrateCompanyProductArchiveMarkers');
-        await migrate({ pin: migrationPin });
-        window._companyArchiveMarkerMigrationDone = true;
-      }
-      return true;
-    }
-    const r = await Swal.fire({
-      title: 'تعيين رمز الحماية مطلوب',
-      text: 'أزلنا الرمز الافتراضي. عيّن الآن رمزاً جديداً من أربعة أرقام لحماية الأرشفة والدفعات.',
-      input: 'password',
-      inputPlaceholder: 'رمز جديد من 4 أرقام',
-      inputAttributes: { maxlength: 4, inputmode: 'numeric', autocomplete: 'new-password' },
-      confirmButtonText: 'تعيين رمز الحماية',
-      confirmButtonColor: '#0F5C4E',
-      allowOutsideClick: false,
-      allowEscapeKey: false,
-      showCancelButton: false,
-      inputValidator: value => !/^\d{4}$/.test(String(value || '')) ? 'يجب إدخال أربعة أرقام' : null
-    });
-    if (!r.isConfirmed) return false;
-    const setCall = firebase.functions().httpsCallable('setArchivePin');
-    await setCall({ newPin: String(r.value), oldPin: null });
-    state.pinSalt = generateSalt();
-    state.pinHash = await hashPin(String(r.value), state.pinSalt);
-    state.pinLength = 4; state.pinChangedByUser = true;
-    state.pinAttempts = 0; state.pinLockUntil = 0;
-    await saveToStorage({ touchTime: false });
-    if (!window._companyArchiveMarkerMigrationDone) {
-      const migrate = firebase.functions().httpsCallable('migrateCompanyProductArchiveMarkers');
-      await migrate({ pin: String(r.value) });
-      window._companyArchiveMarkerMigrationDone = true;
-    }
-    resetAutoLock();
-    toast('تم تعيين رمز الحماية بنجاح.');
-    return true;
-  } catch (e) {
-    console.error('ensureArchivePinConfigured', e);
-    warn('تعذر تعيين رمز الحماية', (e && e.message) || 'تحقق من الاتصال ثم أعد المحاولة.', 'error');
-    return false;
-  }
-}
-window.ensureArchivePinConfigured = ensureArchivePinConfigured;
-
 function queuePendingInvoiceEditRestore(invoiceId, replacementId) {
   if (!Array.isArray(state.pendingInvoiceEditRestores)) state.pendingInvoiceEditRestores = [];
   const id = String(invoiceId), replacement = String(replacementId);
@@ -2374,68 +2326,32 @@ function queuePendingInvoiceEditRestore(invoiceId, replacementId) {
 
 let _flushingInvoiceEditRestores = false;
 async function flushPendingInvoiceEditRestores() {
-  if (_flushingInvoiceEditRestores || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
-  if (!Array.isArray(state.pendingInvoiceEditRestores) || !state.pendingInvoiceEditRestores.length) return;
-  _flushingInvoiceEditRestores = true;
-  try {
-    const restore = firebase.functions().httpsCallable('restoreFailedInvoiceEdit');
-    while (state.pendingInvoiceEditRestores.length && navigator.onLine) {
-      const op = state.pendingInvoiceEditRestores[0];
-      try {
-        await restore({ invoiceId: String(op.invoiceId), replacementId: String(op.replacementId) });
-        const invoice = (state.invoices || []).find(x => String(x.id) === String(op.invoiceId));
-        if (invoice) {
-          delete invoice.isDeleted; delete invoice.deletedAt; delete invoice.deletedReason; delete invoice.replacedBy;
-          invoice._localTs = Date.now(); invoice._isDirty = true;
-        }
-        ['returns', 'payments'].forEach(collection => {
-          (state[collection] || []).forEach(item => {
-            if (!item || String(item.invoiceId) !== String(op.invoiceId) || item.deletedReason !== 'invoice_edited') return;
-            delete item.isDeleted; delete item.deletedAt; delete item.deletedReason;
-            item._localTs = Date.now(); item._isDirty = true;
-          });
-        });
-        if (invoice) recalculateClientAllocations(invoice.clientId);
-        state.pendingInvoiceEditRestores.shift();
-        await saveToStorage({ touchTime: false });
-        if (typeof renderAll === 'function') renderAll();
-      } catch (e) {
-        const code = String(e && e.code || '');
-        if (code === 'functions/failed-precondition' && (/الفاتورة البديلة موجودة|لا تنطبق شروط استعادة الفاتورة الأصلية/.test(String(e.message || '')))) {
-          // البديل موجود بالفعل أو لم ينجح أرشيف الأصل؛ لا حاجة إلى استعادة إضافية.
-          state.pendingInvoiceEditRestores.shift();
-          await saveToStorage({ touchTime: false });
-          continue;
-        }
-        console.error('flushPendingInvoiceEditRestores', e);
-        break;
-      }
-    }
-  } finally {
-    _flushingInvoiceEditRestores = false;
+  // Cloud Functions removed: invoice edit rollback runs locally.
+  if (Array.isArray(state.pendingInvoiceEditRestores) && state.pendingInvoiceEditRestores.length) {
+    state.pendingInvoiceEditRestores = [];
   }
 }
 window.flushPendingInvoiceEditRestores = flushPendingInvoiceEditRestores;
 
 let _flushingArchiveQueue = false;
 async function flushPendingArchives() {
-  if (_flushingArchiveQueue || !navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) return;
+  if (_flushingArchiveQueue || !navigator.onLine || !window.firebase || !firebase.auth().currentUser) return;
   const queue = ensurePendingArchiveQueue();
   if (!queue.length) return;
   _flushingArchiveQueue = true;
   try {
     while (queue.length && navigator.onLine) {
       const op = queue[0];
-      const pin = await askArchivePin();
-      if (!pin) break;
+      const ok = await confirmArchiveDeletion('تأكيد تنفيذ طلب أرشفة معلّق', `<div>المجموعة: <b>${esc(op.collection || '')}</b></div><div>السجل: <b>${esc(op.docId || '')}</b></div>`);
+      if (!ok) break;
       try {
-        await executePendingArchive(op, pin);
+        await executePendingArchive(op);
         queue.shift();
         await saveToStorage({ touchTime: false });
-        toast('تم اعتماد طلب الأرشفة المعلّق من الخادم.');
+        toast('تم تنفيذ طلب الأرشفة المعلّق.');
       } catch (e) {
         console.error('flushPendingArchives', e);
-        await warn('تعذر تنفيذ الطلب المعلّق', (e && e.message) || 'تحقق من رمز PIN والاتصال ثم أعد المحاولة.', 'error');
+        await warn('تعذر تنفيذ الطلب المعلّق', (e && e.message) || 'تحقق من الاتصال ثم أعد المحاولة.', 'error');
         break;
       }
     }
@@ -3690,8 +3606,11 @@ function renderClientLedger(clientId) {
         <td class="p-2.5 text-amber-700">${fmtCur(inv.returnSettled)}</td>
         <td class="p-2.5 font-bold ${out > 0 ? 'text-rose-600' : 'text-emerald-600'}">${out > 0 ? fmtCur(out) : 'مسددة'}</td>
         <td class="p-2.5 text-center whitespace-nowrap">
-          <button type="button" onclick="reprintInvoice('${esc(inv.id)}')" class="bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg text-xs font-bold"><i class="fa-solid fa-print"></i></button>
-          <button type="button" onclick="returnInvoiceToCart('${esc(inv.id)}')" class="bg-amber-100 text-amber-800 hover:bg-amber-200 px-2.5 py-1 rounded-lg text-xs font-bold"><i class="fa-solid fa-pen"></i></button>
+          <div class="inline-flex items-center gap-1.5">
+            <button type="button" onclick="reprintInvoice('${esc(inv.id)}')" class="bg-slate-100 hover:bg-slate-200 min-w-[38px] min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold" title="طباعة"><i class="fa-solid fa-print"></i></button>
+            <button type="button" onclick="returnInvoiceToCart('${esc(inv.id)}')" class="bg-amber-100 text-amber-800 hover:bg-amber-200 min-w-[38px] min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold" title="تعديل"><i class="fa-solid fa-pen"></i></button>
+            <button type="button" onclick="deleteInvoice('${esc(inv.id)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-200 min-w-[38px] min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold" title="حذف (أرشفة)"><i class="fa-solid fa-trash"></i></button>
+          </div>
         </td>
       </tr>`;
     }).join('') || `<tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد فواتير مطابقة</td></tr>`;
@@ -3786,7 +3705,7 @@ function renderClientLedger(clientId) {
       ? '<i class="fa-solid fa-file-invoice text-slate-400"></i>'
       : '<i class="fa-solid fa-money-bill-transfer text-emerald-500"></i>';
     const action = isInvoice
-      ? `<button type="button" onclick="returnInvoiceToCart('${esc(r.invoiceId)}')" class="bg-amber-100 text-amber-700 hover:bg-amber-200 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="تعديل هذه الفاتورة"><i class="fa-solid fa-pen-to-square"></i></button>`
+      ? `<div class="inline-flex items-center gap-1.5"><button type="button" onclick="returnInvoiceToCart('${esc(r.invoiceId)}')" class="bg-amber-100 text-amber-700 hover:bg-amber-200 min-w-[38px] min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-bold" title="تعديل هذه الفاتورة"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" onclick="deleteInvoice('${esc(r.invoiceId)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-200 min-w-[38px] min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-bold" title="حذف (أرشفة) الفاتورة"><i class="fa-solid fa-trash"></i></button></div>`
       : (r.canDelete
         ? `<div class="flex items-center gap-1.5"><button type="button" onclick="reprintClientPaymentReceipt('${esc(r.payId)}')" class="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="طباعة وصل تسديد"><i class="fa-solid fa-print"></i> وصل</button><button type="button" onclick="deletePayment('${esc(r.payId)}')" class="bg-rose-50 text-rose-600 hover:bg-rose-100 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="أرشفة الدفعة"><i class="fa-solid fa-trash"></i></button></div>`
         : '<span class="w-10"></span>');
@@ -3964,6 +3883,10 @@ function recalculateClientAllocations(clientId) {
           linked._localTs = now;
           allocs.push({ invoiceId: linked.id, amount: take, source: 'return' });
         }
+        const excessReturn = roundMoney(Math.max(0, returnDebtAmount - take));
+        if (excessReturn > 0) {
+          allocs = allocs.concat(allocatePaymentToInvoices(clientId, excessReturn, true, 'return'));
+        }
       } else {
         const unlinkedReturnDebt = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
         allocs = allocatePaymentToInvoices(clientId, unlinkedReturnDebt, true, 'return');
@@ -4025,6 +3948,10 @@ function recalculateClientAllocationsLocalOnly(clientId) {
           linked.returnSettled = roundMoney(toNum(linked.returnSettled) + take);
           linked.debtClosed = invOutstanding(linked) <= 0;
           allocations.push({ invoiceId: linked.id, amount: take, source: 'return' });
+        }
+        const excessLocal = roundMoney(Math.max(0, amount - take));
+        if (excessLocal > 0) {
+          allocations = allocations.concat(allocatePaymentToInvoices(clientId, excessLocal, false, 'return'));
         }
       } else {
         allocations = allocatePaymentToInvoices(clientId, r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount), false, 'return');
@@ -4156,7 +4083,21 @@ window.recordDebtPayment = recordDebtPayment;
 async function deletePayment(payId) {
   const pay = (state.payments || []).find(p => String(p.id) === String(payId));
   if (!pay || pay.isDeleted) return;
-  const confirm = await Swal.fire({ title: 'أرشفة الدفعة؟', text: 'تبقى محفوظة في السجل والسحابة ولا تُحسب في الرصيد.', icon: 'warning', showCancelButton: true, confirmButtonColor: '#d33', cancelButtonColor: '#3085d6', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
+  const _pBalBefore = pay.clientId ? getClientRawBalance(pay.clientId) : 0;
+  const _pBalAfter = roundMoney(_pBalBefore + toNum(pay.amount));
+  const confirm = await Swal.fire({
+    title: 'أرشفة التسديدة؟',
+    html: `<div style="text-align:right;font-size:13px">
+      <div>الزبون: <b>${esc(pay.clientName || '-')}</b></div>
+      <div>قيمة التسديدة: <b style="color:#059669">${fmtCur(pay.amount)}</b></div>
+      <div style="margin-top:6px;padding:8px;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0">
+        رصيد الزبون: <b>${fmtCur(_pBalBefore)}</b> ← <b style="color:#be123c">${fmtCur(_pBalAfter)}</b>
+      </div>
+      <p style="margin:8px 0 0;color:#64748b;font-size:12px">تبقى محفوظة في الأرشيف والسحابة ولا تعود من الأجهزة الأخرى.</p>
+    </div>`,
+    icon: 'warning', showCancelButton: true, confirmButtonColor: '#e11d48', cancelButtonColor: '#64748b',
+    confirmButtonText: 'نعم، أرشفة التسديدة', cancelButtonText: 'إلغاء'
+  });
   if (!confirm.isConfirmed) return;
   const now = Date.now();
   pay.isDeleted = true; pay.deletedAt = now; pay._localTs = now; pay.updatedAt = now; pay._isDirty = true;
@@ -4213,10 +4154,17 @@ function getClientReturnableRows(clientId) {
     });
 
     const invoiceRows = rows.filter(row => String(row.invoiceId) === String(inv.id));
-    invoiceRows.forEach(row => {
-      const share = grossSubtotal > 0
-        ? roundMoney(manualDiscount * row.grossTotal / grossSubtotal)
-        : 0;
+    let _discAssigned = 0;
+    invoiceRows.forEach((row, idx) => {
+      let share = 0;
+      if (grossSubtotal > 0 && manualDiscount > 0) {
+        if (idx === invoiceRows.length - 1) {
+          share = Math.max(0, roundMoney(manualDiscount - _discAssigned));
+        } else {
+          share = roundMoney(manualDiscount * row.grossTotal / grossSubtotal);
+          _discAssigned = roundMoney(_discAssigned + share);
+        }
+      }
       row.discountShare = share;
       row.netTotal = Math.max(0, roundMoney(row.grossTotal - share));
     });
@@ -4396,7 +4344,7 @@ function printClientStatementPDF() {
   const opening = toNum(c.openingDebt);
   const salesSum = sumList(invs, i => i.total) + sumList(dSales, s => s.total);
   const paidSum = sumList(invs, i => i.paid) + sumList(dSales, s => s.paid) + sumList(pays, p => p.amount);
-  const retsSum = sumList(rets, r => r.amount != null ? r.amount : r.total);
+  const retsSum = sumList(rets, r => r.refundType === 'cash' ? toNum(r.debtApplied) : (r.amount != null ? r.amount : r.total));
   const bal = getClientRawBalance(clientId);
   const info = state.storeInfo || {};
   const logoUrl = new URL('./logo.png', location.href).href;
@@ -4524,9 +4472,10 @@ async function deleteReturnBatch(batchKey, clientId) {
   const items = getReturnGroupItems(batchKey);
   if (!items.length) return warn('تنبيه', 'لم يتم العثور على المرتجع');
   const totalAmt = sumList(items, x => (x.amount != null ? x.amount : x.total));
+  const debtImpact = sumList(items, x => (x.refundType === 'cash' ? toNum(x.debtApplied) : toNum(x.amount != null ? x.amount : x.total)));
   const cid = clientId || items[0].clientId;
   const curBal = cid ? getClientRawBalance(cid) : 0;
-  const newBal = roundMoney(curBal + totalAmt);
+  const newBal = roundMoney(curBal + debtImpact);
   const res = await Swal.fire({
     icon: 'warning',
     title: 'تأكيد حذف المرتجع',
@@ -4535,7 +4484,8 @@ async function deleteReturnBatch(batchKey, clientId) {
       <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;max-height:140px;overflow-y:auto;margin-bottom:8px">
         ${items.map(it => `<div style="display:flex;justify-content:space-between;padding:2px 0;font-weight:700"><span>${fmt(it.qty)} × ${esc(it.productName)}</span><span>${fmtCur(it.amount != null ? it.amount : it.total)}</span></div>`).join('')}
       </div>
-      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:15px"><span>إجمالي المرتجع:</span><span>${fmtCur(totalAmt)}</span></div>
+      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:15px"><span>إجمالي الإيصال:</span><span>${fmtCur(totalAmt)}</span></div>
+      ${debtImpact !== totalAmt ? `<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:800;color:#b45309;margin-top:2px"><span>أثر الدين فقط:</span><span>${fmtCur(debtImpact)}</span></div>` : ''}
       ${cid ? `<div style="font-size:12px;color:#475569;margin-top:4px">رصيد الزبون: ${fmtCur(curBal)} ← <b>${fmtCur(newBal)}</b></div>` : ''}
     </div>`,
     showCancelButton: true,
@@ -6080,7 +6030,7 @@ function renderInvoicesTable() {
       ? '<span class="px-2 py-0.5 rounded text-[11px] font-bold badge-cancelled">ملغاة</span>'
       : (invOutstanding(inv) <= 0
         ? '<span class="px-2 py-0.5 rounded text-[11px] font-bold badge-paid">مدفوع</span>'
-        : (toNum(inv.paid) > 0
+        : ((toNum(inv.paid) > 0 || toNum(inv.settled) > 0)
           ? '<span class="px-2 py-0.5 rounded text-[11px] font-bold badge-partial">جزئي</span>'
           : '<span class="px-2 py-0.5 rounded text-[11px] font-bold badge-debt">آجل</span>'));
     return `<tr class="hover:bg-slate-50 border-b border-slate-100 ${isC?'opacity-60':''}">
@@ -6295,17 +6245,20 @@ window.restoreArchivedReturns = restoreArchivedReturns;
 async function deleteInvoice(invId) {
   const inv = state.invoices.find(x => x.id === invId);
   if (!inv || inv.isDeleted) return;
-  const confirm = await Swal.fire({
-    title: 'أرشفة الفاتورة؟',
-    text: 'ستختفي من السجلات ولن تُحسب في الديون. وتبقى محفوظة في السحابة.',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#d97706',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'أرشفة',
-    cancelButtonText: 'إلغاء'
-  });
-  if (!confirm.isConfirmed) return;
+  const _iBalBefore = inv.clientId ? getClientRawBalance(inv.clientId) : 0;
+  const _iImpact = invOutstanding(inv);
+  const _iBalAfter = roundMoney(_iBalBefore - _iImpact);
+  const _okDel = await confirmArchiveDeletion(
+    'حذف (أرشفة) الفاتورة',
+    `<div>رقم الفاتورة: <b>${esc(inv.id)}</b></div>
+     <div>الزبون: <b>${esc(inv.clientName || '-')}</b></div>
+     <div>قيمة الفاتورة: <b>${fmtCur(inv.total)}</b></div>
+     <div style="margin-top:6px;padding:8px;background:#fff1f2;border-radius:10px;border:1px solid #fecdd3">
+       رصيد الزبون: <b>${fmtCur(_iBalBefore)}</b> ← <b style="color:#059669">${fmtCur(_iBalAfter)}</b>
+     </div>
+     <p style="margin:6px 0 0;color:#64748b;font-size:12px">ستؤرشف الفاتورة وأي مرتجعات مرتبطة بها، وتبقى محفوظة في الأرشيف.</p>`
+  );
+  if (!_okDel) return;
   const returnChanges = typeof archiveReturnsForInvoice === 'function' ? archiveReturnsForInvoice(inv, 'invoice_archived') : [];
   const excessPaymentChanges = typeof archiveExcessPaymentsForInvoice === 'function' ? archiveExcessPaymentsForInvoice(inv, 'invoice_archived') : [];
   const now = Date.now();
@@ -6502,8 +6455,8 @@ function renderReports() {
   const marginPct = salesTotal > 0 ? ((grossProfit / salesTotal) * 100).toFixed(1) : '0.0';
   const invCount = invs.length + dSales.length;
   const avgInv = invCount > 0 ? roundMoney(salesTotal / invCount) : 0;
-  const pTake = sumList((state.personDebts || []).filter(d => !d.isDeleted && d.type === 'take'), d => d.amount);
-  const pGive = sumList((state.personDebts || []).filter(d => !d.isDeleted && d.type === 'give'), d => d.amount);
+  const pTake = sumList((state.personDebts || []).filter(d => !d.isDeleted && d.type === 'take'), d => Math.max(0, typeof personDebtNetAmount === 'function' ? personDebtNetAmount(d) : toNum(d.amount)));
+  const pGive = sumList((state.personDebts || []).filter(d => !d.isDeleted && d.type === 'give'), d => Math.max(0, typeof personDebtNetAmount === 'function' ? personDebtNetAmount(d) : toNum(d.amount)));
   const netPosition = roundMoney((allClientsDebt + pTake) - (allCompaniesDebt + pGive));
 
   if ($('reportCards')) {
@@ -6675,7 +6628,7 @@ window.renderWeeklyReconciliationReport = renderWeeklyReconciliationReport;
 
 function downloadBackupJSON() {
   try {
-    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v118', state }, null, 2);
+    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v207', state }, null, 2);
     const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -7142,25 +7095,25 @@ async function changePinCode() {
   const oldPin = ($('oldPinInput')?.value || '').trim();
   const newPin = ($('newPinInput')?.value || '').trim();
   if (!/^\d{4}$/.test(newPin)) return warn('رمز غير صالح', 'يجب أن يتكون رمز PIN من 4 أرقام');
-  if (!navigator.onLine || !window.firebase || !firebase.functions || !firebase.auth().currentUser) {
-    return warn('الاتصال مطلوب', 'يجب الاتصال بالإنترنت وتسجيل الدخول لتعيين رمز الحماية على الخادم.');
-  }
   try {
-    const setPin = firebase.functions().httpsCallable('setArchivePin');
-    await setPin({ newPin, oldPin: oldPin || null });
+    if (state.pinHash && state.pinSalt) {
+      if (!oldPin) return warn('أدخل الرمز الحالي', 'يرجى إدخال رمز PIN الحالي لتغييره.');
+      const checkHash = await hashPin(oldPin, state.pinSalt);
+      if (checkHash !== state.pinHash) return warn('خطأ', 'رمز PIN الحالي غير صحيح.', 'error');
+    }
     state.pinSalt = generateSalt();
     state.pinHash = await hashPin(newPin, state.pinSalt);
     state.pinLength = 4; state.pinChangedByUser = true;
     state.pinAttempts = 0; state.pinLockUntil = 0;
     await saveToStorage({ touchTime: false });
-    $('oldPinInput').value = ''; $('newPinInput').value = '';
+    if ($('oldPinInput')) $('oldPinInput').value = '';
+    if ($('newPinInput')) $('newPinInput').value = '';
     if ($('pinOverlay')) $('pinOverlay').classList.add('hidden');
     resetAutoLock();
-    playSound('success'); toast('تم تعيين رمز الحماية على الخادم بنجاح');
+    playSound('success'); toast('تم تغيير رمز الحماية محلياً بنجاح');
   } catch (e) {
-    console.error('setArchivePin', e);
-    const msg = e && e.code === 'functions/permission-denied' ? 'رمز PIN الحالي غير صحيح.' : ((e && e.message) || 'تعذر حفظ رمز الحماية.');
-    warn('تعذر تغيير الرمز', msg, 'error');
+    console.error('changePinCode', e);
+    warn('تعذر تغيير الرمز', (e && e.message) || 'تعذر حفظ رمز الحماية.', 'error');
   }
 }
 
@@ -7645,3 +7598,668 @@ async function undoResetReportsCounters() {
   toast('تمت إعادة عرض كامل السجل');
 }
 window.undoResetReportsCounters = undoResetReportsCounters;
+
+
+/* =========================================================================
+   v207 — الميزات الجديدة:
+   1) سلة المرتجعات الشاملة لصفحة الزبون (تجميع حسب الفاتورة + طباعة/حذف الدفعات)
+   2) دمج سلة الكاشير في آخر فاتورة نشطة للزبون (mergeCartIntoLastInvoice)
+   3) زر مرتجع مباشر من سلة الكاشير (returnCartFromPOS)
+   4) نافذة التسديد السريع (ربع / نصف / كامل الدين)
+   ========================================================================= */
+
+window._clientReturnCart = window._clientReturnCart || {};
+window._clientReturnCartClientId = window._clientReturnCartClientId || null;
+
+function _getReturnCartQty(rowKey) {
+  return toNum((window._clientReturnCart || {})[rowKey] || 0);
+}
+
+function updateClientReturnCartSummary(clientId) {
+  const bar = $('clientReturnCartStickyBar');
+  if (!bar) return;
+  const rows = typeof getClientReturnableRows === 'function' ? getClientReturnableRows(clientId) : [];
+  let total = 0, qtySum = 0, count = 0;
+  rows.forEach(r => {
+    const q = Math.min(toNum(r.availableQty), Math.max(0, _getReturnCartQty(r.key)));
+    if (q > 0) {
+      const ratio = r.grossTotal > 0 ? (r.netTotal / r.grossTotal) : 1;
+      total = roundMoney(total + roundMoney(calcLineTotal(r.unitPrice, q) * ratio));
+      qtySum = roundMoney(qtySum + q);
+      count++;
+    }
+  });
+  const curBal = getClientRawBalance(clientId);
+  const afterBal = roundMoney(curBal - total);
+  const totalEl = $('retCartTotalVal');
+  const countEl = $('retCartCountVal');
+  const curEl = $('retCartCurBalVal');
+  const afterEl = $('retCartAfterBalVal');
+  const btn = $('retCartSubmitBtn');
+  if (totalEl) totalEl.textContent = fmtCur(total);
+  if (countEl) countEl.textContent = `${count} صنف (${fmt(qtySum)})`;
+  if (curEl) curEl.textContent = fmtCur(curBal);
+  if (afterEl) afterEl.textContent = fmtCur(afterBal);
+  if (btn) btn.disabled = !(total > 0);
+}
+window.updateClientReturnCartSummary = updateClientReturnCartSummary;
+
+function setClientReturnCartQty(rowKey, maxQty, newVal, clientId) {
+  const v = Math.min(Math.max(0, roundMoney(toNum(newVal))), Math.max(0, toNum(maxQty)));
+  if (v > 0) window._clientReturnCart[rowKey] = v;
+  else delete window._clientReturnCart[rowKey];
+  const inp = document.querySelector(`[data-retcart-input="${CSS.escape(rowKey)}"]`);
+  if (inp && Number(inp.value) !== v) inp.value = v > 0 ? String(v) : '0';
+  updateClientReturnCartSummary(clientId);
+}
+window.setClientReturnCartQty = setClientReturnCartQty;
+
+function stepClientReturnCartQty(rowKey, maxQty, delta, clientId) {
+  const cur = _getReturnCartQty(rowKey);
+  setClientReturnCartQty(rowKey, maxQty, roundMoney(cur + toNum(delta)), clientId);
+}
+window.stepClientReturnCartQty = stepClientReturnCartQty;
+
+function clearClientReturnCart(clientId) {
+  window._clientReturnCart = {};
+  if (typeof renderClientReturnsTab === 'function') renderClientReturnsTab(clientId);
+}
+window.clearClientReturnCart = clearClientReturnCart;
+
+async function submitClientReturnCart(clientId) {
+  const cid = String(clientId || state.currentLedgerClientId || '');
+  if (!cid || cid === 'c1') return warn('تنبيه', 'اختر زبوناً مسجلاً أولاً');
+  const client = (state.clients || []).find(c => String(c.id) === cid);
+  if (!client) return;
+  const rows = typeof getClientReturnableRows === 'function' ? getClientReturnableRows(cid) : [];
+  const picked = [];
+  rows.forEach(r => {
+    const q = Math.min(toNum(r.availableQty), Math.max(0, _getReturnCartQty(r.key)));
+    if (q > 0) {
+      const ratio = r.grossTotal > 0 ? (r.netTotal / r.grossTotal) : 1;
+      const amt = roundMoney(calcLineTotal(r.unitPrice, q) * ratio);
+      picked.push({ ...r, takeQty: q, ratio, netUnitPrice: roundMoney(r.unitPrice * ratio), amount: amt });
+    }
+  });
+  if (!picked.length) return warn('السلة فارغة', 'اختر صنفاً واحداً على الأقل لإرجاعه');
+
+  const totalAmt = roundMoney(sumList(picked, x => x.amount));
+  const curBal = getClientRawBalance(cid);
+  // حساب الجزء غير المسدد من الفواتير المرتبطة لاستخدامه بدقة في حالة الكاش
+  const invDebtMap = {};
+  picked.forEach(p => {
+    const k = String(p.invoiceId);
+    if (invDebtMap[k] == null) {
+      const inv = (state.invoices || []).find(i => i && String(i.id) === k && !i.isDeleted);
+      invDebtMap[k] = inv ? invOutstanding(inv) : 0;
+    }
+  });
+  let totalCashDebtApplied = 0;
+  const invDebtLeftCopy = { ...invDebtMap };
+  picked.forEach(p => {
+    const k = String(p.invoiceId);
+    const take = Math.min(p.amount, invDebtLeftCopy[k] || 0);
+    invDebtLeftCopy[k] = roundMoney(Math.max(0, (invDebtLeftCopy[k] || 0) - take));
+    totalCashDebtApplied = roundMoney(totalCashDebtApplied + take);
+  });
+  const totalCashOut = Math.max(0, roundMoney(totalAmt - totalCashDebtApplied));
+
+  const res = await Swal.fire({
+    icon: 'question',
+    title: 'تأكيد سلة المرتجع',
+    html: `<div style="text-align:right;font-size:13px">
+      <div style="max-height:140px;overflow-y:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;margin-bottom:8px">
+        ${picked.map(p => `<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-weight:700"><span>${fmt(p.takeQty)} × ${esc(p.name)} <small style="color:#64748b">(${esc(p.invoiceId)})</small></span><span>${fmtCur(p.amount)}</span></div>`).join('')}
+      </div>
+      <div style="display:flex;justify-content:space-between;font-weight:900;font-size:16px;margin-bottom:10px"><span>قيمة المرتجع:</span><span>${fmtCur(totalAmt)}</span></div>
+      <div style="font-weight:800;margin-bottom:6px">اختر طريقة التسوية:</div>
+      <div style="display:grid;gap:8px">
+        <label style="display:flex;align-items:flex-start;gap:8px;padding:10px;border:2px solid #0F5C4E;background:#ecfdf5;border-radius:12px;cursor:pointer">
+          <input type="radio" name="rcRefundType" value="debt" checked style="margin-top:3px">
+          <span><b>خصم من الدين</b><br><small style="color:#475569">الصندوق لا يتغير • الدين ينقص ${fmtCur(totalAmt)} • الزائد يصبح رصيداً دائناً</small></span>
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:8px;padding:10px;border:1px solid #fcd34d;background:#fffbeb;border-radius:12px;cursor:pointer">
+          <input type="radio" name="rcRefundType" value="cash" style="margin-top:3px">
+          <span><b>كاش من الصندوق</b><br><small style="color:#475569">ينقص الصندوق ${fmtCur(totalCashOut)} فقط • يُخفض الدين ${fmtCur(totalCashDebtApplied)} فقط</small></span>
+        </label>
+      </div>
+      <select id="rcReasonSel" style="width:100%;margin-top:10px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font-weight:700;min-height:44px">
+        <option value="مرتجع زبون">مرتجع زبون</option>
+        <option value="تالف">تالف / عيب مصنعي</option>
+        <option value="خطأ في الطلب">خطأ في الطلب</option>
+        <option value="تبديل صنف">تبديل صنف</option>
+        <option value="انتهاء صلاحية">انتهاء صلاحية</option>
+        <option value="أخرى">أخرى</option>
+      </select>
+      <div id="rcPreviewBox" style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#f1f5f9;font-size:12px;font-weight:700">
+        الدين الآن: <b>${fmtCur(curBal)}</b> ← بعد المرتجع: <b style="color:#059669">${fmtCur(roundMoney(curBal - totalAmt))}</b>
+      </div>
+    </div>`,
+    didOpen: () => {
+      const box = Swal.getHtmlContainer();
+      if (!box) return;
+      const pv = box.querySelector('#rcPreviewBox');
+      box.querySelectorAll('input[name="rcRefundType"]').forEach(inp => {
+        inp.addEventListener('change', () => {
+          if (!pv) return;
+          if (inp.value === 'cash') {
+            pv.innerHTML = `كاش من الصندوق: ينقص الصندوق <b>${fmtCur(totalCashOut)}</b> فقط • الدين <b>${fmtCur(curBal)}</b> ← <b style="color:#059669">${fmtCur(roundMoney(curBal - totalCashDebtApplied))}</b>`;
+          } else {
+            pv.innerHTML = `خصم من الدين: الصندوق لا يتغير • الدين <b>${fmtCur(curBal)}</b> ← <b style="color:#059669">${fmtCur(roundMoney(curBal - totalAmt))}</b>`;
+          }
+        });
+      });
+    },
+    preConfirm: () => {
+      const box = Swal.getHtmlContainer();
+      const rt = box?.querySelector('input[name="rcRefundType"]:checked')?.value || 'debt';
+      const reason = box?.querySelector('#rcReasonSel')?.value || 'مرتجع زبون';
+      return { refundType: rt, reason };
+    },
+    showCancelButton: true,
+    confirmButtonText: 'حفظ المرتجع',
+    cancelButtonText: 'رجوع',
+    confirmButtonColor: '#d97706',
+    cancelButtonColor: '#64748b'
+  });
+  if (!res.isConfirmed || !res.value) return;
+
+  const { refundType, reason } = res.value;
+  const ts = Date.now();
+  const batchId = 'retb_' + ts;
+  const debtLeft = { ...invDebtMap };
+  const added = picked.map((p, i) => {
+    const k = String(p.invoiceId);
+    let debtApplied = p.amount;
+    let cashOut = 0;
+    if (refundType === 'cash') {
+      debtApplied = Math.min(p.amount, debtLeft[k] || 0);
+      debtLeft[k] = roundMoney(Math.max(0, (debtLeft[k] || 0) - debtApplied));
+      cashOut = roundMoney(Math.max(0, p.amount - debtApplied));
+    }
+    return {
+      id: 'ret_' + ts + '_' + i,
+      batchId,
+      ts,
+      date: nowStr(),
+      clientId: client.id,
+      clientName: client.name,
+      invoiceId: p.invoiceId,
+      productId: p.productId,
+      productName: p.name,
+      qty: p.takeQty,
+      unitPrice: p.unitPrice,
+      netUnitPrice: p.netUnitPrice,
+      discountRatio: p.ratio,
+      unitCost: p.unitCost,
+      amount: p.amount,
+      total: p.amount,
+      debtApplied,
+      cashOut,
+      profit: roundMoney(p.amount - calcLineTotal(p.unitCost, p.takeQty)),
+      refundType,
+      reason,
+      exchangeRate: getRate(),
+      _isDirty: true,
+      _localTs: ts
+    };
+  });
+
+  added.forEach(x => state.returns.push(x));
+  if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(client.id);
+  logAudit('سلة مرتجع زبون', `${client.name} — ${added.length} صنف (${refundType === 'cash' ? 'كاش' : 'خصم دين'} | ${reason}) بقيمة ${fmtCur(totalAmt)}`);
+  const ok = await saveToStorage();
+  if (!ok) {
+    added.forEach(x => { const idx = state.returns.indexOf(x); if (idx > -1) state.returns.splice(idx, 1); });
+    if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(client.id);
+    return warn('خطأ', 'تعذر حفظ المرتجع');
+  }
+  window._clientReturnCart = {};
+  const newBal = getClientRawBalance(client.id);
+  renderClientReturnsTab(client.id);
+  renderClientLedger(client.id);
+  renderClientsGrid();
+  renderAll();
+  playSound('success');
+  const printRes = await Swal.fire({
+    icon: 'success',
+    title: 'تم حفظ المرتجع بنجاح',
+    html: `قيمة المرتجع: <b>${fmtCur(totalAmt)}</b><br>رصيد الزبون الجديد: <b style="color:#0F5C4E">${fmtCur(newBal)}</b>`,
+    showCancelButton: true,
+    confirmButtonText: 'طباعة الإيصال',
+    cancelButtonText: 'إغلاق',
+    confirmButtonColor: '#0F5C4E'
+  });
+  if (printRes.isConfirmed && typeof printReturnReceipt === 'function') printReturnReceipt(batchId);
+}
+window.submitClientReturnCart = submitClientReturnCart;
+
+// إعادة تعريف renderClientReturnsTab لتصبح سلة مرتجعات كاملة + أزرار طباعة وحذف في السجل
+const _origRenderClientReturnsTab = typeof renderClientReturnsTab === 'function' ? renderClientReturnsTab : null;
+renderClientReturnsTab = function (clientId) {
+  const listEl = $('clientReturnableItemsList');
+  const histEl = $('clientReturnsHistoryList');
+  if (!listEl) return;
+  const cid = String(clientId || state.currentLedgerClientId || '');
+  if (window._clientReturnCartClientId !== cid) {
+    window._clientReturnCart = {};
+    window._clientReturnCartClientId = cid;
+  }
+  const rows = typeof getClientReturnableRows === 'function'
+    ? getClientReturnableRows(cid).filter(r => toNum(r.availableQty) > 0)
+    : [];
+
+  if (!rows.length) {
+    listEl.innerHTML = `<div class="p-6 text-center text-slate-400 font-bold bg-slate-50 rounded-2xl border border-dashed border-slate-200">لا توجد أصناف قابلة للإرجاع حالياً</div>`;
+  } else {
+    const groups = new Map();
+    rows.forEach(r => {
+      const k = String(r.invoiceId);
+      if (!groups.has(k)) groups.set(k, { invoiceId: r.invoiceId, date: r.invoiceDate || '', items: [] });
+      groups.get(k).items.push(r);
+    });
+    const htmlGroups = [...groups.values()].reverse().map(g => {
+      const lines = g.items.map(r => {
+        const netUnit = r.grossTotal > 0 ? roundMoney(r.unitPrice * (r.netTotal / r.grossTotal)) : r.unitPrice;
+        const curQty = _getReturnCartQty(r.key);
+        const safeKey = esc(r.key).replace(/'/g, "\\'");
+        return `<div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-white border border-slate-200 rounded-xl">
+          <div class="min-w-0 flex-1">
+            <div class="font-extrabold text-sm text-slate-800">${esc(r.name)}</div>
+            <div class="text-xs text-slate-500 font-bold">السعر: ${fmtCur(netUnit)} • المتاح: <span class="text-amber-700">${fmt(r.availableQty)}</span></div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="stepClientReturnCartQty('${safeKey}', ${toNum(r.availableQty)}, -1, '${esc(cid)}')" class="w-11 h-11 rounded-xl bg-slate-100 hover:bg-slate-200 text-lg font-black flex items-center justify-center">−</button>
+            <input type="number" inputmode="decimal" min="0" max="${toNum(r.availableQty)}" step="any" data-retcart-input="${esc(r.key)}" value="${curQty > 0 ? curQty : 0}" onchange="setClientReturnCartQty('${safeKey}', ${toNum(r.availableQty)}, this.value, '${esc(cid)}')" class="w-16 h-11 text-center border border-slate-300 rounded-xl font-extrabold text-sm">
+            <button type="button" onclick="stepClientReturnCartQty('${safeKey}', ${toNum(r.availableQty)}, 1, '${esc(cid)}')" class="w-11 h-11 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-lg font-black flex items-center justify-center">+</button>
+          </div>
+        </div>`;
+      }).join('');
+      return `<div class="bg-slate-50 border border-slate-200 rounded-2xl p-2.5 space-y-2">
+        <div class="flex justify-between items-center text-xs font-extrabold text-[#0F5C4E] px-1">
+          <span><i class="fa-solid fa-file-invoice"></i> فاتورة ${esc(g.invoiceId)}</span>
+          <span class="text-slate-500">${esc(g.date)}</span>
+        </div>
+        ${lines}
+      </div>`;
+    }).join('');
+
+    listEl.innerHTML = htmlGroups + `
+      <div id="clientReturnCartStickyBar" class="sticky bottom-2 z-20 mt-3 bg-slate-900 text-white rounded-2xl p-3 shadow-xl space-y-2 num-tabular">
+        <div class="flex flex-wrap justify-between items-center gap-2 text-xs font-bold">
+          <span id="retCartCountVal" class="text-amber-300">0 صنف (0)</span>
+          <span>الدين الآن: <b id="retCartCurBalVal">${fmtCur(getClientRawBalance(cid))}</b> ← بعد الخصم: <b id="retCartAfterBalVal" class="text-emerald-300">${fmtCur(getClientRawBalance(cid))}</b></span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-base font-black">قيمة المرتجع: <span id="retCartTotalVal" class="text-amber-300">${fmtCur(0)}</span></div>
+          <div class="flex gap-1.5">
+            <button type="button" onclick="clearClientReturnCart('${esc(cid)}')" class="bg-slate-700 hover:bg-slate-600 text-white font-bold px-3 min-h-[44px] rounded-xl text-xs">مسح</button>
+            <button type="button" id="retCartSubmitBtn" onclick="submitClientReturnCart('${esc(cid)}')" disabled class="bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white font-extrabold px-4 min-h-[44px] rounded-xl text-sm">تأكيد المرتجع</button>
+          </div>
+        </div>
+      </div>`;
+    updateClientReturnCartSummary(cid);
+  }
+
+  if (histEl) {
+    const clientRets = (state.returns || []).filter(r => r && !r.isDeleted && String(r.clientId) === cid);
+    const byBatch = new Map();
+    clientRets.forEach(r => {
+      const bk = typeof getReturnBatchKey === 'function' ? getReturnBatchKey(r) : String(r.batchId || r.id);
+      if (!byBatch.has(bk)) byBatch.set(bk, []);
+      byBatch.get(bk).push(r);
+    });
+    const sorted = [...byBatch.entries()].sort((a, b) => toNum(b[1][0]?.ts) - toNum(a[1][0]?.ts));
+    if (!sorted.length) {
+      histEl.innerHTML = `<div class="text-xs text-slate-400 text-center py-3">لا توجد مرتجعات مسجلة لهذا الزبون</div>`;
+    } else {
+      histEl.innerHTML = sorted.map(([bk, items]) => {
+        const first = items[0] || {};
+        const tot = sumList(items, x => x.amount != null ? x.amount : x.total);
+        const isCash = items.some(x => x.refundType === 'cash');
+        const names = items.map(x => `${fmt(x.qty)} × ${esc(x.productName)}`).join('، ');
+        return `<div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-2.5">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 text-xs font-extrabold">
+              <span class="${isCash ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'} px-2 py-0.5 rounded-full">${isCash ? 'كاش من الصندوق' : 'خصم من الدين'}</span>
+              <span class="text-slate-500">${esc(first.date || '')}</span>
+            </div>
+            <div class="text-xs text-slate-700 font-bold mt-1">${names}</div>
+            <div class="text-sm font-black text-rose-700 mt-0.5">${fmtCur(tot)}</div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="printReturnReceipt('${esc(bk)}')" class="min-w-[40px] min-h-[40px] bg-slate-100 hover:bg-slate-200 rounded-xl text-xs font-bold" title="طباعة الإيصال"><i class="fa-solid fa-print"></i></button>
+            <button type="button" onclick="deleteReturnBatch('${esc(bk)}', '${esc(cid)}')" class="min-w-[40px] min-h-[40px] bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-xl text-xs font-bold" title="حذف المرتجع"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>`;
+      }).join('');
+    }
+  }
+};
+window.renderClientReturnsTab = renderClientReturnsTab;
+
+// ================= دمج سلة الكاشير في آخر فاتورة للزبون =================
+function getClientLastActiveInvoice(clientId) {
+  const cid = String(clientId || '');
+  if (!cid || cid === 'c1') return null;
+  const list = (state.invoices || [])
+    .filter(i => i && !i.isDeleted && i.status === 'active' && String(i.clientId) === cid)
+    .sort((a, b) => toNum(b.ts) - toNum(a.ts));
+  return list[0] || null;
+}
+
+function updatePosExtraActionButtons() {
+  const clientId = String($('posClientSelect')?.value || 'c1');
+  const hasCart = Array.isArray(state.cart) && state.cart.length > 0;
+  const isEditing = !!state.editingInvoiceId;
+  const canMerge = clientId !== 'c1' && hasCart && !isEditing && !!getClientLastActiveInvoice(clientId);
+  const canReturn = clientId !== 'c1' && hasCart && !isEditing;
+  const mergeBtn = $('posMergeLastInvBtn');
+  if (mergeBtn) mergeBtn.classList.toggle('hidden', !canMerge);
+  const retBtn = $('posCartReturnBtn');
+  if (retBtn) retBtn.classList.toggle('hidden', !canReturn);
+}
+window.updatePosExtraActionButtons = updatePosExtraActionButtons;
+
+async function mergeCartIntoLastInvoice() {
+  const clientId = String($('posClientSelect')?.value || 'c1');
+  if (!clientId || clientId === 'c1') return warn('اختر زبوناً', 'لا يمكن الدمج مع الزبون النقدي الافتراضي.');
+  if (state.editingInvoiceId) return warn('وضع التعديل نشط', 'أنهِ تعديل الفاتورة الحالية أولاً.');
+  if (!Array.isArray(state.cart) || !state.cart.length) return warn('السلة فارغة', 'أضف أصنافاً للسلة أولاً.');
+  const inv = getClientLastActiveInvoice(clientId);
+  if (!inv) return warn('لا توجد فاتورة', 'لا توجد فاتورة سابقة نشطة لهذا الزبون.');
+
+  const client = (state.clients || []).find(c => String(c.id) === clientId);
+  const resolvedCart = state.cart
+    .map(it => {
+      const info = typeof getCartItemInfo === 'function' ? getCartItemInfo(it) : null;
+      if (!info) return null;
+      return { raw: it, info, qty: Math.max(0, toNum(it.qty)), price: roundMoney(info.unitPrice), cost: roundMoney(info.unitCost) };
+    })
+    .filter(x => x && x.qty > 0);
+  if (!resolvedCart.length) return warn('السلة فارغة', 'لم يتم العثور على أصناف صالحة للدمج.');
+  const cartSubtotal = roundMoney(sumList(resolvedCart, x => calcLineTotal(x.price, x.qty)));
+  const rawMergeDisc = Math.max(0, toNum($('posDiscount')?.value));
+  const discSyp = state.displayCurrency === 'USD' ? usdToSyp(rawMergeDisc) : roundMoney(rawMergeDisc);
+  const cartDiscount = Math.min(cartSubtotal, Math.max(0, discSyp));
+  const cartNetAdd = roundMoney(Math.max(0, cartSubtotal - cartDiscount));
+  const rawPaidStr = String($('posPaidAmount')?.value ?? '').trim();
+  const extraPaid = rawPaidStr ? Math.max(0, parseEnteredSyp(rawPaidStr, 0)) : 0;
+
+  const oldTotal = roundMoney(toNum(inv.total));
+  const oldPaid = roundMoney(toNum(inv.paid));
+  const newTotal = roundMoney(oldTotal + cartNetAdd);
+  const newPaid = roundMoney(oldPaid + extraPaid);
+
+  const linkedReturnsTotal = roundMoney(sumList(
+    (state.returns || []).filter(r => r && !r.isDeleted && String(r.invoiceId) === String(inv.id)),
+    r => r.amount != null ? r.amount : r.total
+  ));
+  if (newTotal < linkedReturnsTotal) {
+    return warn('تعذر الدمج', `الإجمالي الجديد (${fmtCur(newTotal)}) أقل من قيمة المرتجعات المرتبطة بالفاتورة (${fmtCur(linkedReturnsTotal)}).`, 'error');
+  }
+
+  const balBefore = getClientRawBalance(clientId);
+  const balAfter = roundMoney(balBefore + cartNetAdd - extraPaid);
+
+  const conf = await Swal.fire({
+    icon: 'question',
+    title: `دمج في فاتورة ${esc(inv.id)}؟`,
+    html: `<div style="text-align:right;font-size:13px;line-height:1.8">
+      <div>الزبون: <b>${esc(client?.name || inv.clientName || '-')}</b></div>
+      <div>إجمالي الفاتورة القديمة: <b>${fmtCur(oldTotal)}</b></div>
+      <div>إضافة السلة الحالية: <b style="color:#059669">+ ${fmtCur(cartNetAdd)}</b>${cartDiscount > 0 ? ` <small>(بعد خصم ${fmtCur(cartDiscount)})</small>` : ''}</div>
+      <div style="font-size:15px;font-weight:900;color:#0F5C4E">الإجمالي الجديد: ${fmtCur(newTotal)}</div>
+      <div>دفعة إضافية الآن: <b>${fmtCur(extraPaid)}</b> (تبقى فارغة = الزيادة دين)</div>
+      <div style="margin-top:6px;padding:8px;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0">
+        الدين: <b>${fmtCur(balBefore)}</b> ← <b style="color:#be123c">${fmtCur(balAfter)}</b>
+      </div>
+      <small style="color:#64748b">تحذير: لا تدمج نفس الفاتورة من جهازين في نفس اللحظة.</small>
+    </div>`,
+    showCancelButton: true,
+    confirmButtonText: 'نعم، ادمج الآن',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#4f46e5',
+    cancelButtonColor: '#64748b'
+  });
+  if (!conf.isConfirmed) return;
+
+  // نسخة احتياطية كاملة للتراجع عند فشل الحفظ
+  const snap = JSON.parse(JSON.stringify(inv));
+  try {
+    const mergedItems = Array.isArray(inv.items) ? inv.items.map(x => ({ ...x })) : [];
+    resolvedCart.forEach(({ raw, info, qty, price, cost }) => {
+      const existing = mergedItems.find(m =>
+        !m.isQuickOnly && !info.isQuickOnly &&
+        String(m.productId) === String(info.productId) &&
+        Math.abs(roundMoney(m.price) - price) < 0.001
+      );
+      if (existing) {
+        existing.qty = roundMoney(toNum(existing.qty) + qty);
+        existing.total = roundMoney(calcLineTotal(existing.price, existing.qty));
+      } else {
+        const entry = {
+          productId: info.productId,
+          name: info.name,
+          qty,
+          price,
+          cost,
+          total: roundMoney(calcLineTotal(price, qty))
+        };
+        if (info.isQuickOnly) {
+          entry.isQuickOnly = true;
+          entry.quickId = raw.quickId || info.key;
+        }
+        mergedItems.push(entry);
+      }
+    });
+
+    const now = Date.now();
+    inv.items = mergedItems;
+    inv.subtotal = roundMoney(toNum(inv.subtotal) + cartSubtotal);
+    inv.manualDiscount = roundMoney(toNum(inv.manualDiscount) + cartDiscount);
+    inv.discount = roundMoney(toNum(inv.discount) + cartDiscount);
+    inv.total = newTotal;
+    inv.paid = newPaid;
+    inv.remaining = Math.max(0, roundMoney(newTotal - newPaid));
+    if (!Array.isArray(inv.cashAdjustments)) inv.cashAdjustments = [];
+    if (extraPaid > 0) {
+      inv.cashAdjustments.push({ ts: now, date: nowStr(), amount: extraPaid, reason: 'merge_payment' });
+    }
+    inv.updatedAt = now;
+    inv._localTs = now;
+    inv._isDirty = true;
+
+    if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(clientId);
+    logAudit('دمج في فاتورة', `${inv.id} — ${client?.name || ''} (+${fmtCur(cartNetAdd)}) | دفعة إضافية: ${fmtCur(extraPaid)}`);
+    const ok = await saveToStorage();
+    if (!ok) throw new Error('تعذر حفظ التعديلات');
+
+    state.cart = [];
+    if ($('posDiscount')) $('posDiscount').value = '';
+    if ($('posPaidAmount')) $('posPaidAmount').value = '';
+    if (typeof renderCart === 'function') renderCart();
+    if (typeof updatePosExtraActionButtons === 'function') updatePosExtraActionButtons();
+    renderAll();
+    playSound('success');
+    toast(`تم الدمج بنجاح في فاتورة ${inv.id}`);
+  } catch (e) {
+    Object.keys(inv).forEach(k => delete inv[k]);
+    Object.assign(inv, snap);
+    if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(clientId);
+    warn('فشل الدمج', (e && e.message) || 'تم التراجع عن الفاتورة كما كانت قبل الدمج.', 'error');
+  }
+}
+window.mergeCartIntoLastInvoice = mergeCartIntoLastInvoice;
+
+// ================= زر مرتجع مباشر من سلة الكاشير =================
+async function returnCartFromPOS() {
+  const clientId = String($('posClientSelect')?.value || 'c1');
+  if (!clientId || clientId === 'c1') return warn('اختر زبوناً', 'اختر زبوناً مسجلاً لتسجيل المرتجع في صفحته.');
+  if (!Array.isArray(state.cart) || !state.cart.length) return warn('السلة فارغة', 'أضف الأصناف المرتجعة إلى السلة أولاً.');
+  const client = (state.clients || []).find(c => String(c.id) === clientId);
+  if (!client) return;
+
+  const resolvedRet = state.cart
+    .map(it => {
+      const info = typeof getCartItemInfo === 'function' ? getCartItemInfo(it) : null;
+      if (!info) return null;
+      return { productId: info.productId, name: info.name, qty: Math.max(0, toNum(it.qty)), price: roundMoney(info.unitPrice), cost: roundMoney(info.unitCost) };
+    })
+    .filter(x => x && x.qty > 0);
+  if (!resolvedRet.length) return warn('السلة فارغة', 'لم يتم العثور على أصناف صالحة للمرتجع.');
+  const totalAmt = roundMoney(sumList(resolvedRet, it => calcLineTotal(it.price, it.qty)));
+  const curBal = getClientRawBalance(clientId);
+  const res = await Swal.fire({
+    icon: 'warning',
+    title: 'تسجيل مرتجع من سلة الكاشير',
+    html: `<div style="text-align:right;font-size:13px">
+      <div>الزبون: <b>${esc(client.name)}</b></div>
+      <div style="margin:6px 0;max-height:140px;overflow-y:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px">
+        ${resolvedRet.map(it => `<div style="display:flex;justify-content:space-between;font-weight:700"><span>${fmt(it.qty)} × ${esc(it.name)}</span><span>${fmtCur(calcLineTotal(it.price, it.qty))}</span></div>`).join('')}
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:16px;font-weight:900"><span>إجمالي المرتجع:</span><span>${fmtCur(totalAmt)}</span></div>
+      <div style="margin-top:8px;display:grid;gap:6px">
+        <label style="display:flex;align-items:center;gap:8px;padding:8px;border:2px solid #0F5C4E;background:#ecfdf5;border-radius:10px;cursor:pointer">
+          <input type="radio" name="posRetType" value="debt" checked> <span><b>خصم من الدين</b> (الدين: ${fmtCur(curBal)} ← ${fmtCur(roundMoney(curBal - totalAmt))})</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;padding:8px;border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;cursor:pointer">
+          <input type="radio" name="posRetType" value="cash"> <span><b>كاش من الصندوق</b> (ينقص الصندوق ${fmtCur(totalAmt)})</span>
+        </label>
+      </div>
+    </div>`,
+    preConfirm: () => Swal.getHtmlContainer()?.querySelector('input[name="posRetType"]:checked')?.value || 'debt',
+    showCancelButton: true,
+    confirmButtonText: 'تسجيل المرتجع وخصمه',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#d97706'
+  });
+  if (!res.isConfirmed) return;
+  const refundType = res.value || 'debt';
+  const ts = Date.now();
+  const batchId = 'retb_' + ts;
+  const added = resolvedRet.map((it, i) => {
+    const amt = roundMoney(calcLineTotal(it.price, it.qty));
+    return {
+      id: 'ret_' + ts + '_' + i,
+      batchId,
+      ts,
+      date: nowStr(),
+      clientId: client.id,
+      clientName: client.name,
+      invoiceId: null,
+      productId: it.productId,
+      productName: it.name,
+      qty: toNum(it.qty),
+      unitPrice: roundMoney(it.price),
+      netUnitPrice: roundMoney(it.price),
+      discountRatio: 1,
+      unitCost: toNum(it.cost),
+      amount: amt,
+      total: amt,
+      debtApplied: refundType === 'cash' ? 0 : amt,
+      cashOut: refundType === 'cash' ? amt : 0,
+      profit: roundMoney(amt - calcLineTotal(it.cost, it.qty)),
+      refundType,
+      reason: 'مرتجع من سلة الكاشير',
+      exchangeRate: getRate(),
+      _isDirty: true,
+      _localTs: ts
+    };
+  });
+  added.forEach(x => state.returns.push(x));
+  if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(client.id);
+  logAudit('مرتجع من الكاشير', `${client.name} — ${added.length} صنف (${refundType === 'cash' ? 'كاش' : 'خصم دين'}) بقيمة ${fmtCur(totalAmt)}`);
+  const ok = await saveToStorage();
+  if (!ok) {
+    added.forEach(x => { const idx = state.returns.indexOf(x); if (idx > -1) state.returns.splice(idx, 1); });
+    if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(client.id);
+    return warn('خطأ', 'تعذر حفظ المرتجع');
+  }
+  state.cart = [];
+  if (typeof renderCart === 'function') renderCart();
+  updatePosExtraActionButtons();
+  renderAll();
+  playSound('success');
+  const newBal = getClientRawBalance(client.id);
+  Swal.fire({
+    icon: 'success',
+    title: 'تم تسجيل المرتجع',
+    html: `تمت إضافة المرتجع لصفحة <b>${esc(client.name)}</b><br>الرصيد الجديد: <b style="color:#0F5C4E">${fmtCur(newBal)}</b>`,
+    confirmButtonColor: '#0F5C4E'
+  });
+}
+window.returnCartFromPOS = returnCartFromPOS;
+
+// ================= نافذة التسديد السريع (ربع / نصف / كامل الدين) =================
+async function openQuickPayModal(clientId) {
+  const cid = String(clientId || state.currentLedgerClientId || '');
+  const client = (state.clients || []).find(c => String(c.id) === cid);
+  if (!client) return;
+  const bal = getClientRawBalance(cid);
+  const q25 = Math.max(0, roundMoney(bal * 0.25));
+  const q50 = Math.max(0, roundMoney(bal * 0.5));
+  const q100 = Math.max(0, roundMoney(bal));
+  const res = await Swal.fire({
+    title: `تسديد سريع — ${esc(client.name)}`,
+    html: `<div style="text-align:right;font-size:13px" class="num-tabular">
+      <div style="margin-bottom:8px">الدين الحالي: <b style="color:#be123c">${fmtCur(bal)}</b></div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px">
+        <button type="button" id="qpBtn25" style="padding:10px;border-radius:10px;background:#f1f5f9;font-weight:800;border:1px solid #cbd5e1">ربع<br><small>${fmt(q25)}</small></button>
+        <button type="button" id="qpBtn50" style="padding:10px;border-radius:10px;background:#fef3c7;font-weight:800;border:1px solid #fcd34d">نصف<br><small>${fmt(q50)}</small></button>
+        <button type="button" id="qpBtn100" style="padding:10px;border-radius:10px;background:#d1fae5;font-weight:800;border:1px solid #6ee7b7">كامل<br><small>${fmt(q100)}</small></button>
+      </div>
+      <input id="qpAmtInput" type="number" inputmode="decimal" step="any" placeholder="أدخل مبلغ التسديد..." style="width:100%;padding:12px;border:2px solid #0F5C4E;border-radius:12px;font-size:16px;font-weight:800">
+      <input id="qpNoteInput" type="text" placeholder="ملاحظة (اختيارية)..." style="width:100%;margin-top:8px;padding:10px;border:1px solid #cbd5e1;border-radius:12px;font-size:13px">
+      <div id="qpAfterPreview" style="margin-top:8px;font-weight:800;color:#475569">الرصيد بعد التسديد: —</div>
+    </div>`,
+    didOpen: () => {
+      const box = Swal.getHtmlContainer();
+      const inp = box.querySelector('#qpAmtInput');
+      const pv = box.querySelector('#qpAfterPreview');
+      const upd = () => {
+        const v = toNum(inp.value);
+        pv.innerHTML = v > 0 ? `الرصيد بعد التسديد: <b style="color:#059669">${fmtCur(roundMoney(bal - v))}</b>` : 'الرصيد بعد التسديد: —';
+      };
+      inp.addEventListener('input', upd);
+      box.querySelector('#qpBtn25').onclick = () => { inp.value = q25; upd(); };
+      box.querySelector('#qpBtn50').onclick = () => { inp.value = q50; upd(); };
+      box.querySelector('#qpBtn100').onclick = () => { inp.value = q100; upd(); };
+    },
+    preConfirm: () => {
+      const box = Swal.getHtmlContainer();
+      const amt = toNum(box.querySelector('#qpAmtInput').value);
+      const note = String(box.querySelector('#qpNoteInput').value || '').trim();
+      if (!(amt > 0)) { Swal.showValidationMessage('أدخل مبلغاً أكبر من صفر'); return false; }
+      return { amt, note };
+    },
+    showCancelButton: true,
+    confirmButtonText: 'تأكيد التسديد',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#0F5C4E'
+  });
+  if (!res.isConfirmed || !res.value) return;
+  if ($('payDebtAmount')) $('payDebtAmount').value = String(res.value.amt);
+  if (typeof recordDebtPayment === 'function') await recordDebtPayment();
+}
+window.openQuickPayModal = openQuickPayModal;
+
+// ربط تحديث أزرار الدمج والمرتجع في الكاشير مع renderCart و onPosClientChange
+(function bindPosV207Hooks() {
+  const _origRenderCart = window.renderCart;
+  if (typeof _origRenderCart === 'function') {
+    window.renderCart = function () {
+      const r = _origRenderCart.apply(this, arguments);
+      updatePosExtraActionButtons();
+      return r;
+    };
+  }
+  const _origClientChange = window.onPosClientChange;
+  if (typeof _origClientChange === 'function') {
+    window.onPosClientChange = function () {
+      const r = _origClientChange.apply(this, arguments);
+      updatePosExtraActionButtons();
+      return r;
+    };
+  }
+})();
