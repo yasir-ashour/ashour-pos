@@ -907,19 +907,49 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
     color: #0f172a !important;
   }
   .pos-compact-card {
-    overflow: hidden !important;
+    overflow: visible !important;
+  }
+  .pos-qty-badge {
+    z-index: 10 !important;
+  }
+  .pos-card-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
   }
   .pos-card-minus {
-    position: absolute;
-    top: 6px;
-    left: 44px;
-    z-index: 8;
-    width: 26px !important;
-    height: 26px !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 6px rgba(190, 18, 60, 0.18);
+    position: static !important;
+    width: 24px !important;
+    height: 24px !important;
+    min-width: 24px !important;
+    border-radius: 7px !important;
+    background: #ffe4e6 !important;
+    color: #be123c !important;
+    border: 1px solid #fecdd3 !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 !important;
+    font-size: 11px !important;
+    line-height: 1 !important;
+  }
+  .pos-card-minus:active {
+    background: #e11d48 !important;
+    color: #fff !important;
   }
   .pos-card-minus.hidden { display: none !important; }
+  .pos-card-plus {
+    width: 24px !important;
+    height: 24px !important;
+    min-width: 24px !important;
+    border-radius: 7px !important;
+    font-size: 11px !important;
+  }
+  .pos-card-price {
+    font-size: 12px !important;
+    white-space: nowrap;
+  }
   @media (max-width: 767px) {
     #ledgerInvoicesPanel table thead,
     #ledgerPaymentsPanel table thead { display: none; }
@@ -2574,20 +2604,20 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=210"></script>
-<script src="firebase-sync.js?v=210"></script>
-<script src="db.js?v=210"></script>
-<script src="app.js?v=210"></script>
-<script src="updates.js?v=210"></script>
-<script src="upgrade.js?v=210"></script>
-<script src="local-sync.js?v=210"></script>
-<script src="printer-settings.js?v=210"></script>
-<script src="dashboard.js?v=210"></script>
+<script src="auth-login.js?v=211"></script>
+<script src="firebase-sync.js?v=211"></script>
+<script src="db.js?v=211"></script>
+<script src="app.js?v=211"></script>
+<script src="updates.js?v=211"></script>
+<script src="upgrade.js?v=211"></script>
+<script src="local-sync.js?v=211"></script>
+<script src="printer-settings.js?v=211"></script>
+<script src="dashboard.js?v=211"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=210', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=211', { updateViaCache: 'none' }).catch(() => {});
     });
   }
   (function() {
