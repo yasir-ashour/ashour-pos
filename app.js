@@ -48,7 +48,7 @@ function autoSaveCart() {
           : '<i class="fa-solid fa-triangle-exclamation text-rose-500"></i> <span>فشل!</span>';
       }
     }
-  }, 150); // حفظ السلة في STORE_CART خلال ~2ms
+  }, 150); // حفظ السلة في STORE_CART خلال ~150ms
 }
 window.autoSaveCart = autoSaveCart;
 
@@ -990,7 +990,7 @@ function renderPosProducts(){
  const shown=showAllPosProducts?filtered:filtered.slice(0,15);
  const cartQtyById=new Map();
  (state.cart||[]).forEach(it=>{if(!it||it.isQuickOnly)return;const k=String(it.productId);cartQtyById.set(k,roundMoney((cartQtyById.get(k)||0)+toNum(it.qty)));});
- $('posProductsGrid').innerHTML=shown.map(p=>{const res=resolveProductPricing(p,client,state.posPriceOverride),price=res.price,pid=esc(p.id),qtyInCart=cartQtyById.get(String(p.id))||0,inCart=qtyInCart>0;const border=inCart?'border-[#0F5C4E] ring-2 ring-[#0F5C4E]/20 bg-emerald-50/35':(res.isCustom?'border-purple-300 ring-1 ring-purple-200 bg-white':'border-slate-200/90 bg-white');return `<div data-pos-product-id="${pid}" onclick="posCardClick('${pid}',this)" oncontextmenu="return posCardContextMenu(event)" onpointerdown="posCardPointerDown(event,'${pid}',this)" onpointermove="posCardPointerMove(event)" onpointerup="posCardPointerUp(event)" onpointercancel="posCardPointerUp(event)" ontouchstart="posCardTouchStart(event,'${pid}',this)" ontouchmove="posCardTouchMove(event)" ontouchend="posCardTouchEnd(event)" ontouchcancel="posCardTouchEnd(event)" aria-label="اضغط لإضافة ${esc(p.name)} أو اضغط مطولاً للترتيب" class="pos-card-touch pos-compact-card ${border} border hover:border-[#0F5C4E] cursor-pointer transition-all flex flex-col justify-between rounded-2xl p-2 shadow-sm relative group select-none"><span data-pos-qty-badge class="pos-qty-badge ${inCart?'':'hidden'}">×${fmt(qtyInCart)}</span><div class="min-w-0"><div class="flex items-center justify-between gap-1"><span class="text-[10px] text-[#0F5C4E] font-extrabold bg-[#0F5C4E]/10 px-1.5 py-0.5 rounded-md w-fit num-tabular leading-none">${esc(p.sku||'-')}</span>${res.isCustom?'<span class="text-[9px] text-purple-700 font-bold bg-purple-100 px-1 py-0.5 rounded">خاص</span>':''}</div><h4 class="pos-card-title font-extrabold text-slate-900 line-clamp-2 leading-tight mt-1">${esc(p.name)}</h4></div><div class="mt-1.5 pt-1 border-t border-slate-100/90 flex items-center justify-between gap-1 num-tabular"><span class="pos-card-price ${price>0?(res.isCustom?'text-purple-700':'text-[#0F5C4E]'):'text-rose-600'} font-extrabold leading-none">${price>0?fmtCur(price):'حدد السعر'}</span><div class="flex items-center gap-1 shrink-0">${inCart?`<button type="button" onclick="decrementProductFromCard(event,'${pid}')" onpointerdown="event.stopPropagation()" ontouchstart="event.stopPropagation()" title="إنقاص 1" aria-label="إنقاص كمية ${esc(p.name)}" class="pos-card-minus w-7 h-7 bg-rose-100 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 rounded-lg flex items-center justify-center transition-colors shrink-0 active:scale-90"><i class="fa-solid fa-minus text-[11px]"></i></button>`:""}<span class="pos-card-plus ${inCart?'bg-[#0F5C4E] text-white':'bg-[#0F5C4E]/10 text-[#0F5C4E] group-hover:bg-[#0F5C4E] group-hover:text-white'} rounded-lg flex items-center justify-center transition-colors shrink-0"><i class="fa-solid fa-plus"></i></span></div></div></div>`;}).join('');
+ $('posProductsGrid').innerHTML=shown.map(p=>{const res=resolveProductPricing(p,client,state.posPriceOverride),price=res.price,pid=esc(p.id),qtyInCart=cartQtyById.get(String(p.id))||0,inCart=qtyInCart>0;const border=inCart?'border-[#0F5C4E] ring-2 ring-[#0F5C4E]/20 bg-emerald-50/35':(res.isCustom?'border-purple-300 ring-1 ring-purple-200 bg-white':'border-slate-200/90 bg-white');return `<div data-pos-product-id="${pid}" onclick="posCardClick('${pid}',this)" oncontextmenu="return posCardContextMenu(event)" onpointerdown="posCardPointerDown(event,'${pid}',this)" onpointermove="posCardPointerMove(event)" onpointerup="posCardPointerUp(event)" onpointercancel="posCardPointerUp(event)" ontouchstart="posCardTouchStart(event,'${pid}',this)" ontouchmove="posCardTouchMove(event)" ontouchend="posCardTouchEnd(event)" ontouchcancel="posCardTouchEnd(event)" aria-label="اضغط لإضافة ${esc(p.name)} أو اضغط مطولاً للترتيب" class="pos-card-touch pos-compact-card ${border} border hover:border-[#0F5C4E] cursor-pointer transition-all flex flex-col justify-between rounded-2xl p-2 shadow-sm relative group select-none"><span data-pos-qty-badge class="pos-qty-badge ${inCart?'':'hidden'}">×${fmt(qtyInCart)}</span><button type="button" data-pos-minus-btn onclick="decrementProductFromCard(event,'${pid}')" onpointerdown="event.stopPropagation()" ontouchstart="event.stopPropagation()" title="إنقاص 1" aria-label="إنقاص كمية ${esc(p.name)}" class="pos-card-minus ${inCart?'':'hidden'} bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center transition-transform active:scale-90"><i class="fa-solid fa-minus text-[11px]"></i></button><div class="min-w-0"><div class="flex items-center justify-between gap-1"><span class="text-[10px] text-[#0F5C4E] font-extrabold bg-[#0F5C4E]/10 px-1.5 py-0.5 rounded-md w-fit num-tabular leading-none">${esc(p.sku||'-')}</span>${res.isCustom?'<span class="text-[9px] text-purple-700 font-bold bg-purple-100 px-1 py-0.5 rounded">خاص</span>':''}</div><h4 class="pos-card-title font-extrabold text-slate-900 line-clamp-2 leading-tight mt-1">${esc(p.name)}</h4></div><div class="mt-1.5 pt-1 border-t border-slate-100/90 flex items-center justify-between gap-1 num-tabular"><span class="pos-card-price ${price>0?(res.isCustom?'text-purple-700':'text-[#0F5C4E]'):'text-rose-600'} font-extrabold leading-none">${price>0?fmtCur(price):'حدد السعر'}</span><span class="pos-card-plus ${inCart?'bg-[#0F5C4E] text-white':'bg-[#0F5C4E]/10 text-[#0F5C4E] group-hover:bg-[#0F5C4E] group-hover:text-white'} rounded-lg flex items-center justify-center transition-colors shrink-0"><i class="fa-solid fa-plus"></i></span></div></div>`;}).join('');
  const grid=document.getElementById('posProductsGrid');if(grid&&filtered.length>15)grid.insertAdjacentHTML('beforeend',`<div class="col-span-full text-center mt-2 pb-4"><button type="button" onclick="toggleShowAllPosProducts()" class="bg-ashour hover:bg-ashour-dark text-white font-bold py-2 px-6 rounded-xl shadow-md transition">${showAllPosProducts?'إظهار أقل <i class="fa-solid fa-chevron-up"></i>':'إظهار المزيد <i class="fa-solid fa-chevron-down"></i>'}</button></div>`);
 }
 
@@ -1147,6 +1147,7 @@ function addToCart(productId, cardEl = null) {
   else state.cart.push({ productId, qty: 1 });
   playSound('add'); showFloatPlus(cardEl);
   if (cardEl) { cardEl.classList.remove('product-flash'); void cardEl.offsetWidth; cardEl.classList.add('product-flash'); setTimeout(() => cardEl.classList.remove('product-flash'), 420); }
+  if (typeof syncPosCardQtyInstant === 'function') syncPosCardQtyInstant(productId);
   markCartEdited(productId, true);
   autoSaveCart();
 }
@@ -1161,6 +1162,7 @@ function changeQty(id, delta) {
       state.cart = state.cart.filter(i => (i.quickId || i.productId || i.id) !== id);
     }
     if (typeof updatePaymentSummaryPreview === 'function') updatePaymentSummaryPreview();
+    if (typeof syncPosCardQtyInstant === 'function') syncPosCardQtyInstant(id);
     markCartEdited(id, false);
     autoSaveCart();
   }
@@ -3450,6 +3452,7 @@ function resetLedgerFilters() {
   if ($('ledgerMinAmt')) $('ledgerMinAmt').value = '';
   if ($('ledgerStatusFilter')) $('ledgerStatusFilter').value = 'all';
   if (typeof syncStatusFilterBtn === 'function') syncStatusFilterBtn('ledgerStatusFilter', 'ledgerStatusFilterBtn');
+  if (typeof syncDatePickerBtn === 'function') { syncDatePickerBtn('ledgerFromDate', 'ledgerFromDateBtn'); syncDatePickerBtn('ledgerToDate', 'ledgerToDateBtn'); }
   if (state.currentLedgerClientId) renderClientLedger(state.currentLedgerClientId);
 }
 window.resetLedgerFilters = resetLedgerFilters;
@@ -3668,7 +3671,8 @@ function renderClientLedger(clientId) {
       ts: r.ts, date: r.date,
       details: `مرتجع${isCashRet ? ' (كاش من الدرج — خفض الدين بمقدار ' + fmtCur(r.debtApplied) + ')' : ''}: ${r.productName} (${r.qty})${reasonTxt}`,
       debit: 0, credit: isCashRet ? toNum(r.debtApplied) : toNum(r.amount),
-      displayAmount: toNum(r.amount), isCashReturn: isCashRet, canDelete: false
+      displayAmount: toNum(r.amount), isCashReturn: isCashRet, canDelete: false,
+      isReturn: true, returnBatchKey: getReturnBatchKey(r), clientId: r.clientId || clientId
     });
   });
   // حساب الرصيد التراكمي بعد كل حركة بالترتيب الزمني (الأقدم → الأحدث)
@@ -3701,15 +3705,17 @@ function renderClientLedger(clientId) {
         timeStr = dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
       }
     }
-    const title = isInvoice ? r.invoiceId : (r.canDelete ? 'تسديد' : (String(r.date) === 'افتتاحي' ? 'رصيد افتتاحي' : 'حركة'));
+    const title = isInvoice ? r.invoiceId : (r.isReturn ? 'مرتجع' : (r.canDelete ? 'تسديد' : (String(r.date) === 'افتتاحي' ? 'رصيد افتتاحي' : 'حركة')));
     const icon = isInvoice
       ? '<i class="fa-solid fa-file-invoice text-slate-400"></i>'
       : '<i class="fa-solid fa-money-bill-transfer text-emerald-500"></i>';
     const action = isInvoice
       ? `<div class="inline-flex items-center gap-1.5"><button type="button" onclick="returnInvoiceToCart('${esc(r.invoiceId)}')" class="bg-amber-100 text-amber-700 hover:bg-amber-200 min-w-[38px] min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-bold" title="تعديل هذه الفاتورة"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" onclick="deleteInvoice('${esc(r.invoiceId)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-200 min-w-[38px] min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-bold" title="حذف (أرشفة) الفاتورة"><i class="fa-solid fa-trash"></i></button></div>`
-      : (r.canDelete
-        ? `<div class="flex items-center gap-1.5"><button type="button" onclick="reprintClientPaymentReceipt('${esc(r.payId)}')" class="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="طباعة وصل تسديد"><i class="fa-solid fa-print"></i> وصل</button><button type="button" onclick="deletePayment('${esc(r.payId)}')" class="bg-rose-50 text-rose-600 hover:bg-rose-100 px-3 py-2 rounded-xl text-xs font-bold min-h-0" title="أرشفة الدفعة"><i class="fa-solid fa-trash"></i></button></div>`
-        : '<span class="w-10"></span>');
+      : (r.isReturn && r.returnBatchKey
+          ? `<div class="inline-flex items-center gap-1.5"><button type="button" onclick="printReturnReceipt('${esc(r.returnBatchKey)}')" class="bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1" title="وصل المرتجع"><i class="fa-solid fa-print"></i> وصل</button><button type="button" onclick="deleteReturnBatch('${esc(r.returnBatchKey)}','${esc(r.clientId || clientId)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-200 min-w-[38px] min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-bold" title="حذف المرتجع"><i class="fa-solid fa-trash"></i></button></div>`
+          : (r.canDelete
+              ? `<div class="inline-flex items-center gap-1.5"><button type="button" onclick="printPaymentReceipt('${esc(r.paymentId)}')" class="bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1" title="طباعة وصل"><i class="fa-solid fa-print"></i> وصل</button><button type="button" onclick="deletePayment('${esc(r.paymentId)}')" class="bg-rose-100 text-rose-700 hover:bg-rose-200 min-w-[38px] min-h-[38px] px-2.5 py-2 rounded-xl text-xs font-bold" title="حذف التسديدة"><i class="fa-solid fa-trash"></i></button></div>`
+              : ''));
     return `<tr class="border-b border-slate-100 hover:bg-slate-50">
       <td colspan="5" class="p-0">
         <div class="flex flex-col md:flex-row md:items-center justify-between p-3 gap-2">
@@ -6279,8 +6285,21 @@ async function deleteInvoice(invId) {
   const inv = state.invoices.find(x => x.id === invId);
   if (!inv || inv.isDeleted) return;
   const _iBalBefore = inv.clientId ? getClientRawBalance(inv.clientId) : 0;
-  const _iImpact = invOutstanding(inv);
-  const _iBalAfter = roundMoney(_iBalBefore - _iImpact);
+  let _iBalAfter = _iBalBefore;
+  if (inv.clientId) {
+    const _simLinked = (state.returns || []).filter(r => r && !r.isDeleted && String(r.invoiceId) === String(inv.id));
+    const _prevInvDel = inv.isDeleted;
+    const _prevRetDels = _simLinked.map(r => r.isDeleted);
+    inv.isDeleted = true;
+    _simLinked.forEach(r => { r.isDeleted = true; });
+    try { _iBalAfter = getClientRawBalance(inv.clientId); } finally {
+      inv.isDeleted = _prevInvDel;
+      _simLinked.forEach((r, idx) => { r.isDeleted = _prevRetDels[idx]; });
+    }
+  }
+  const _creditNote = _iBalAfter < 0
+    ? `<div style="margin-top:4px;font-size:12px;color:#0369a1;font-weight:800">سيبقى للزبون رصيد دائن قدره ${fmtCur(Math.abs(_iBalAfter))} لأن التسديدات لا تُحذف.</div>`
+    : '';
   const _okDel = await confirmArchiveDeletion(
     'حذف (أرشفة) الفاتورة',
     `<div>رقم الفاتورة: <b>${esc(inv.id)}</b></div>
@@ -6288,6 +6307,7 @@ async function deleteInvoice(invId) {
      <div>قيمة الفاتورة: <b>${fmtCur(inv.total)}</b></div>
      <div style="margin-top:6px;padding:8px;background:#fff1f2;border-radius:10px;border:1px solid #fecdd3">
        رصيد الزبون: <b>${fmtCur(_iBalBefore)}</b> ← <b style="color:#059669">${fmtCur(_iBalAfter)}</b>
+       ${_creditNote}
      </div>
      <p style="margin:6px 0 0;color:#64748b;font-size:12px">ستؤرشف الفاتورة وأي مرتجعات مرتبطة بها، وتبقى محفوظة في الأرشيف.</p>`
   );
@@ -6661,7 +6681,7 @@ window.renderWeeklyReconciliationReport = renderWeeklyReconciliationReport;
 
 function downloadBackupJSON() {
   try {
-    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v208', state }, null, 2);
+    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v209', state }, null, 2);
     const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -7700,7 +7720,7 @@ function clearClientReturnCart(clientId) {
 }
 window.clearClientReturnCart = clearClientReturnCart;
 
-async function submitClientReturnCart(clientId) {
+async function submitClientReturnCart(clientId, forcedRefundType = null) {
   const cid = String(clientId || state.currentLedgerClientId || '');
   if (!cid || cid === 'c1') return warn('تنبيه', 'اختر زبوناً مسجلاً أولاً');
   const client = (state.clients || []).find(c => String(c.id) === cid);
@@ -7711,7 +7731,15 @@ async function submitClientReturnCart(clientId) {
     const q = Math.min(toNum(r.availQty != null ? r.availQty : r.availableQty), Math.max(0, _getReturnCartQty(r.key)));
     if (q > 0) {
       const ratio = r.grossTotal > 0 ? (r.netTotal / r.grossTotal) : 1;
-      const amt = roundMoney(calcLineTotal(r.unitPrice, q) * ratio);
+      const maxAvail = toNum(r.availQty != null ? r.availQty : r.availableQty);
+      const alreadyRetAmt = roundMoney(sumList(
+        (state.returns || []).filter(ret => ret && !ret.isDeleted && String(ret.invoiceId) === String(r.invoiceId) && String(ret.productId) === String(r.productId) && Math.abs(toNum(ret.unitPrice) - toNum(r.unitPrice)) < 0.001),
+        ret => ret.amount != null ? ret.amount : ret.total
+      ));
+      const remLineNet = Math.max(0, roundMoney(toNum(r.netTotal) - alreadyRetAmt));
+      const isLastQty = q >= maxAvail - 0.0001;
+      const rawAmt = roundMoney(calcLineTotal(r.unitPrice, q) * ratio);
+      const amt = isLastQty ? remLineNet : Math.min(remLineNet, rawAmt);
       picked.push({ ...r, takeQty: q, ratio, netUnitPrice: roundMoney(r.unitPrice * ratio), amount: amt });
     }
   });
@@ -7749,11 +7777,11 @@ async function submitClientReturnCart(clientId) {
       <div style="font-weight:800;margin-bottom:6px">اختر طريقة التسوية:</div>
       <div style="display:grid;gap:8px">
         <label style="display:flex;align-items:flex-start;gap:8px;padding:10px;border:2px solid #0F5C4E;background:#ecfdf5;border-radius:12px;cursor:pointer">
-          <input type="radio" name="rcRefundType" value="debt" checked style="margin-top:3px">
+          <input type="radio" name="rcRefundType" value="debt" ${(forcedRefundType !== 'cash') ? 'checked' : ''} style="margin-top:3px">
           <span><b>خصم من الدين</b><br><small style="color:#475569">الصندوق لا يتغير • الدين ينقص ${fmtCur(totalAmt)} • الزائد يصبح رصيداً دائناً</small></span>
         </label>
         <label style="display:flex;align-items:flex-start;gap:8px;padding:10px;border:1px solid #fcd34d;background:#fffbeb;border-radius:12px;cursor:pointer">
-          <input type="radio" name="rcRefundType" value="cash" style="margin-top:3px">
+          <input type="radio" name="rcRefundType" value="cash" ${(forcedRefundType === 'cash') ? 'checked' : ''} style="margin-top:3px">
           <span><b>كاش من الصندوق</b><br><small style="color:#475569">ينقص الصندوق ${fmtCur(totalCashOut)} فقط • يُخفض الدين ${fmtCur(totalCashDebtApplied)} فقط</small></span>
         </label>
       </div>
@@ -7766,7 +7794,10 @@ async function submitClientReturnCart(clientId) {
         <option value="أخرى">أخرى</option>
       </select>
       <div id="rcPreviewBox" style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#f1f5f9;font-size:12px;font-weight:700">
-        الدين الآن: <b>${fmtCur(curBal)}</b> ← بعد المرتجع: <b style="color:#059669">${fmtCur(roundMoney(curBal - totalAmt))}</b>
+        ${forcedRefundType === 'cash'
+          ? `سيُخصم <b>${fmtCur(totalCashDebtApplied)}</b> من الدين ويخرج <b>${fmtCur(totalCashOut)}</b> من الصندوق`
+          : `سيُخصم <b>${fmtCur(totalAmt)}</b> من الدين (الصندوق لا يتغير)`}
+        <br>الدين الآن: <b>${fmtCur(curBal)}</b> ← بعد المرتجع: <b style="color:#059669">${fmtCur(roundMoney(curBal - (forcedRefundType === 'cash' ? totalCashDebtApplied : totalAmt)))}</b>
       </div>
     </div>`,
     didOpen: () => {
@@ -8022,8 +8053,14 @@ async function mergeCartIntoLastInvoice() {
 
   const oldTotal = roundMoney(toNum(inv.total));
   const oldPaid = roundMoney(toNum(inv.paid));
+  const oldRem = Math.max(0, roundMoney(inv.remaining != null ? toNum(inv.remaining) : (oldTotal - oldPaid)));
   const newTotal = roundMoney(oldTotal + cartNetAdd);
-  const newPaid = roundMoney(oldPaid + extraPaid);
+  const cartCostAdd = roundMoney(sumList(resolvedCart, x => calcLineTotal(x.cost, x.qty)));
+  const cartProfitAdd = roundMoney(cartNetAdd - cartCostAdd);
+  const maxForThisInv = roundMoney(oldRem + cartNetAdd);
+  const applyToInv = Math.min(extraPaid, maxForThisInv);
+  const excessPaid = Math.max(0, roundMoney(extraPaid - maxForThisInv));
+  const newPaid = roundMoney(oldPaid + applyToInv);
 
   const linkedReturnsTotal = roundMoney(sumList(
     (state.returns || []).filter(r => r && !r.isDeleted && String(r.invoiceId) === String(inv.id)),
@@ -8089,16 +8126,47 @@ async function mergeCartIntoLastInvoice() {
     });
 
     const now = Date.now();
+    // تثبيت صافي السطور القديمة قبل إضافة خصم السلة حتى لا تنقص قيمة مرتجعها
+    const oldSubForNet = roundMoney(sumList(mergedItems.slice(0, (inv.items || []).length), x => toNum(x.total || calcLineTotal(x.price, x.qty))));
+    const oldDiscForNet = roundMoney(toNum(inv.manualDiscount));
+    mergedItems.slice(0, (inv.items || []).length).forEach(oldIt => {
+      if (oldIt.lineNet == null) {
+        const g = toNum(oldIt.total || calcLineTotal(oldIt.price, oldIt.qty));
+        const share = oldSubForNet > 0 ? roundMoney(oldDiscForNet * g / oldSubForNet) : 0;
+        oldIt.lineNet = Math.max(0, roundMoney(g - share));
+      }
+    });
+    // تثبيت lineNet للسطور الجديدة المضافة فقط
+    const addedRatio = cartSubtotal > 0 ? (cartNetAdd / cartSubtotal) : 1;
+    mergedItems.slice((inv.items || []).length).forEach(newIt => {
+      newIt.lineNet = Math.max(0, roundMoney(toNum(newIt.total) * addedRatio));
+    });
     inv.items = mergedItems;
     inv.subtotal = roundMoney(toNum(inv.subtotal) + cartSubtotal);
     inv.manualDiscount = roundMoney(toNum(inv.manualDiscount) + cartDiscount);
     inv.discount = roundMoney(toNum(inv.discount) + cartDiscount);
     inv.total = newTotal;
     inv.paid = newPaid;
-    inv.remaining = Math.max(0, roundMoney(newTotal - newPaid));
+    inv.remaining = Math.max(0, roundMoney(oldRem + cartNetAdd - applyToInv));
+    inv.profit = roundMoney(toNum(inv.profit) + cartProfitAdd);
+    inv.itemsUpdatedAt = now;
     if (!Array.isArray(inv.cashAdjustments)) inv.cashAdjustments = [];
-    if (extraPaid > 0) {
-      inv.cashAdjustments.push({ ts: now, date: nowStr(), amount: extraPaid, reason: 'merge_payment' });
+    if (applyToInv > 0) {
+      inv.cashAdjustments.push({ ts: now, date: nowStr(), amount: applyToInv, reason: 'merge_payment' });
+    }
+    // المبلغ الزائد لا يضيع أبداً: يُسجَّل كدفعة مستقلة (تخفض الدين الأقدم أو تصبح رصيداً دائناً)
+    if (excessPaid > 0) {
+      if (!Array.isArray(state.payments)) state.payments = [];
+      state.payments.push({
+        id: 'pay_m_' + now,
+        ts: now,
+        date: nowStr(),
+        clientId: client.id,
+        clientName: client.name,
+        amount: excessPaid,
+        notes: `دفعة زائدة عن دمج فاتورة ${inv.id}`,
+        _isDirty: true, _localTs: now, updatedAt: now
+      });
     }
     inv.updatedAt = now;
     inv._localTs = now;
@@ -8129,99 +8197,64 @@ window.mergeCartIntoLastInvoice = mergeCartIntoLastInvoice;
 // ================= زر مرتجع مباشر من سلة الكاشير =================
 async function returnCartFromPOS() {
   const clientId = String($('posClientSelect')?.value || 'c1');
-  if (!clientId || clientId === 'c1') return warn('اختر زبوناً', 'اختر زبوناً مسجلاً لتسجيل المرتجع في صفحته.');
+  if (!clientId || clientId === 'c1') return warn('اختر زبوناً', 'اختر زبوناً مسجلاً لتسجيل المرتجع المرتبط بفواتيره.');
   if (!Array.isArray(state.cart) || !state.cart.length) return warn('السلة فارغة', 'أضف الأصناف المرتجعة إلى السلة أولاً.');
   const client = (state.clients || []).find(c => String(c.id) === clientId);
   if (!client) return;
 
-  const resolvedRet = state.cart
-    .map(it => {
-      const info = typeof getCartItemInfo === 'function' ? getCartItemInfo(it) : null;
-      if (!info) return null;
-      return { productId: info.productId, name: info.name, qty: Math.max(0, toNum(it.qty)), price: roundMoney(info.unitPrice), cost: roundMoney(info.unitCost) };
-    })
-    .filter(x => x && x.qty > 0);
-  if (!resolvedRet.length) return warn('السلة فارغة', 'لم يتم العثور على أصناف صالحة للمرتجع.');
-  const totalAmt = roundMoney(sumList(resolvedRet, it => calcLineTotal(it.price, it.qty)));
-  const curBal = getClientRawBalance(clientId);
-  const res = await Swal.fire({
-    icon: 'warning',
-    title: 'تسجيل مرتجع من سلة الكاشير',
-    html: `<div style="text-align:right;font-size:13px">
-      <div>الزبون: <b>${esc(client.name)}</b></div>
-      <div style="margin:6px 0;max-height:140px;overflow-y:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px">
-        ${resolvedRet.map(it => `<div style="display:flex;justify-content:space-between;font-weight:700"><span>${fmt(it.qty)} × ${esc(it.name)}</span><span>${fmtCur(calcLineTotal(it.price, it.qty))}</span></div>`).join('')}
-      </div>
-      <div style="display:flex;justify-content:space-between;font-size:16px;font-weight:900"><span>إجمالي المرتجع:</span><span>${fmtCur(totalAmt)}</span></div>
-      <div style="margin-top:8px;display:grid;gap:6px">
-        <label style="display:flex;align-items:center;gap:8px;padding:8px;border:2px solid #0F5C4E;background:#ecfdf5;border-radius:10px;cursor:pointer">
-          <input type="radio" name="posRetType" value="debt" checked> <span><b>خصم من الدين</b> (الدين: ${fmtCur(curBal)} ← ${fmtCur(roundMoney(curBal - totalAmt))})</span>
-        </label>
-        <label style="display:flex;align-items:center;gap:8px;padding:8px;border:1px solid #fcd34d;background:#fffbeb;border-radius:10px;cursor:pointer">
-          <input type="radio" name="posRetType" value="cash"> <span><b>كاش من الصندوق</b> (ينقص الصندوق ${fmtCur(totalAmt)})</span>
-        </label>
-      </div>
-    </div>`,
-    preConfirm: () => Swal.getHtmlContainer()?.querySelector('input[name="posRetType"]:checked')?.value || 'debt',
-    showCancelButton: true,
-    confirmButtonText: 'تسجيل المرتجع وخصمه',
-    cancelButtonText: 'إلغاء',
-    confirmButtonColor: '#d97706'
-  });
-  if (!res.isConfirmed) return;
-  const refundType = res.value || 'debt';
-  const ts = Date.now();
-  const batchId = 'retb_' + ts;
-  const added = resolvedRet.map((it, i) => {
-    const amt = roundMoney(calcLineTotal(it.price, it.qty));
-    return {
-      id: 'ret_' + ts + '_' + i,
-      batchId,
-      ts,
-      date: nowStr(),
-      clientId: client.id,
-      clientName: client.name,
-      invoiceId: null,
-      productId: it.productId,
-      productName: it.name,
-      qty: toNum(it.qty),
-      unitPrice: roundMoney(it.price),
-      netUnitPrice: roundMoney(it.price),
-      discountRatio: 1,
-      unitCost: toNum(it.cost),
-      amount: amt,
-      total: amt,
-      debtApplied: refundType === 'cash' ? 0 : amt,
-      cashOut: refundType === 'cash' ? amt : 0,
-      profit: roundMoney(amt - calcLineTotal(it.cost, it.qty)),
-      refundType,
-      reason: 'مرتجع من سلة الكاشير',
-      exchangeRate: getRate(),
-      _isDirty: true,
-      _localTs: ts
-    };
-  });
-  added.forEach(x => state.returns.push(x));
-  if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(client.id);
-  logAudit('مرتجع من الكاشير', `${client.name} — ${added.length} صنف (${refundType === 'cash' ? 'كاش' : 'خصم دين'}) بقيمة ${fmtCur(totalAmt)}`);
-  const ok = await saveToStorage();
-  if (!ok) {
-    added.forEach(x => { const idx = state.returns.indexOf(x); if (idx > -1) state.returns.splice(idx, 1); });
-    if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(client.id);
-    return warn('خطأ', 'تعذر حفظ المرتجع');
+  const returnableRows = (typeof getClientReturnableRows === 'function' ? getClientReturnableRows(clientId) : [])
+    .slice()
+    .sort((a, b) => toNum(b.ts) - toNum(a.ts)); // من الأحدث إلى الأقدم
+  if (!returnableRows.length) {
+    return warn('لا توجد أصناف قابلة للإرجاع', 'لا توجد فواتير نشطة بكميات متاحة للإرجاع لهذا الزبون.', 'info');
   }
-  state.cart = [];
-  if (typeof renderCart === 'function') renderCart();
-  updatePosExtraActionButtons();
-  renderAll();
-  playSound('success');
-  const newBal = getClientRawBalance(client.id);
-  Swal.fire({
-    icon: 'success',
-    title: 'تم تسجيل المرتجع',
-    html: `تمت إضافة المرتجع لصفحة <b>${esc(client.name)}</b><br>الرصيد الجديد: <b style="color:#0F5C4E">${fmtCur(newBal)}</b>`,
-    confirmButtonColor: '#0F5C4E'
-  });
+
+  const availLeft = new Map();
+  returnableRows.forEach(r => availLeft.set(r.key, toNum(r.availQty)));
+  const matchedCart = {};
+  const missing = [];
+
+  for (const it of state.cart) {
+    const info = typeof getCartItemInfo === 'function' ? getCartItemInfo(it) : null;
+    if (!info) continue;
+    let need = Math.max(0, toNum(it.qty));
+    if (need <= 0) continue;
+    const candidates = returnableRows.filter(r => String(r.productId) === String(info.productId));
+    for (const r of candidates) {
+      if (need <= 0) break;
+      const canTake = toNum(availLeft.get(r.key) || 0);
+      if (canTake <= 0) continue;
+      const take = Math.min(need, canTake);
+      matchedCart[r.key] = roundMoney(toNum(matchedCart[r.key] || 0) + take);
+      availLeft.set(r.key, roundMoney(canTake - take));
+      need = roundMoney(need - take);
+    }
+    if (need > 0.0001) {
+      missing.push(`${info.name} (ناقص ${fmt(need)} عن المتاح في فواتير الزبون)`);
+    }
+  }
+
+  if (missing.length) {
+    return warn(
+      'الكمية تتجاوز المباع للزبون',
+      `لا يمكن إرجاع أصناف غير متوفرة في فواتير ${client.name}:\n• ${missing.join('\n• ')}`,
+      'error'
+    );
+  }
+  if (!Object.keys(matchedCart).length) {
+    return warn('لا توجد مطابقة', 'لم يتم العثور على أصناف مطابقة في فواتير الزبون.', 'info');
+  }
+
+  window._clientReturnCart = matchedCart;
+  window._clientReturnCartClientId = clientId;
+  await submitClientReturnCart(clientId, null);
+  // إذا تم مسح سلة المرتجع بعد الحفظ الناجح نفرّغ سلة الكاشير أيضاً
+  if (!Object.keys(window._clientReturnCart || {}).length) {
+    state.cart = [];
+    if (typeof renderCart === 'function') renderCart();
+    if (typeof updatePosExtraActionButtons === 'function') updatePosExtraActionButtons();
+    renderPosProducts();
+  }
 }
 window.returnCartFromPOS = returnCartFromPOS;
 
@@ -8344,9 +8377,9 @@ function openClientPickerModal(selectedId, onSelect, opts) {
 
   const overlay = document.createElement('div');
   overlay.id = 'ashourClientPickerModal';
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;padding:0';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px';
   overlay.innerHTML = `
-    <div style="width:100%;max-width:480px;max-height:85vh;background:#fff;border-radius:22px 22px 0 0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 -12px 40px rgba(0,0,0,.22);direction:rtl">
+    <div style="width:100%;max-width:480px;max-height:85vh;background:#fff;border-radius:20px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.22);direction:rtl">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:linear-gradient(135deg,#0f5c4e,#147a67);color:#fff">
         <div style="font-weight:900;font-size:16px"><i class="fa-solid fa-users" style="margin-left:6px"></i>${esc(title)}</div>
         <button type="button" id="cpCloseBtn" style="width:36px;height:36px;border-radius:10px;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:20px;font-weight:800;cursor:pointer">&times;</button>
@@ -8460,7 +8493,7 @@ function openStatusFilterPicker(selectId, btnId) {
 
   const overlay = document.createElement('div');
   overlay.id = 'ashourStatusPickerModal';
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.5);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;padding:0';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.5);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px';
   const optsHtml = Array.from(sel.options).map(o => {
     const val = String(o.value);
     const active = val === curVal;
@@ -8473,7 +8506,7 @@ function openStatusFilterPicker(selectId, btnId) {
   }).join('');
 
   overlay.innerHTML = `
-    <div style="width:100%;max-width:420px;background:#fff;border-radius:22px 22px 0 0;padding:16px 14px 26px;box-shadow:0 -10px 35px rgba(0,0,0,.22);direction:rtl">
+    <div style="width:100%;max-width:420px;background:#fff;border-radius:20px;padding:16px 14px 18px;box-shadow:0 20px 50px rgba(0,0,0,.22);direction:rtl">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
         <span style="font-size:16px;font-weight:900;color:#0f5c4e">تصفية حسب الحالة</span>
         <button type="button" id="stCloseBtn" style="width:34px;height:34px;border-radius:10px;border:0;background:#f1f5f9;color:#334155;font-size:18px;font-weight:800;cursor:pointer">&times;</button>
@@ -8518,9 +8551,9 @@ function openClientReturnCart(clientId) {
 
   const overlay = document.createElement('div');
   overlay.id = 'ashourReturnCartModal';
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:10040;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center;padding:0';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10040;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:12px';
   overlay.innerHTML = `
-    <div style="width:100%;max-width:540px;max-height:92vh;background:#f8fafc;border-radius:22px 22px 0 0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 -12px 42px rgba(0,0,0,.25);direction:rtl" class="num-tabular">
+    <div style="width:100%;max-width:540px;max-height:92vh;background:#f8fafc;border-radius:20px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.25);direction:rtl" class="num-tabular">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:linear-gradient(135deg,#b45309,#d97706);color:#fff">
         <div>
           <div style="font-weight:900;font-size:16px"><i class="fa-solid fa-rotate-left" style="margin-left:6px"></i>سلة المرتجع — ${esc(client ? client.name : '')}</div>
@@ -8585,7 +8618,7 @@ function openClientReturnCart(clientId) {
       const rk = rowKey(r);
       htmlParts += `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px dashed #e2e8f0">
         <div style="min-width:0;flex:1">
-          <div style="font-size:13.5px;font-weight:800;color:#0f172a">${esc(r.productName)}</div>
+          <div style="font-size:13.5px;font-weight:800;color:#0f172a">${esc(r.name || r.productName || 'صنف')}</div>
           <div style="font-size:11px;color:#64748b">السعر بعد الخصم: <b style="color:#0f5c4e">${fmtCur(r.effectiveUnitPrice != null ? r.effectiveUnitPrice : r.netUnitPrice)}</b> • المتاح: <b>${fmt(r.availQty)}</b></div>
         </div>
         <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
@@ -8636,3 +8669,143 @@ function openClientReturnCart(clientId) {
   cashBtn.onclick = () => submitMode('cash');
 }
 window.openClientReturnCart = openClientReturnCart;
+
+/* =========================================================================
+   v209 — التحديث الفوري لزر الطرح (−) ومنتقي التاريخ العربي الأنيق
+   ========================================================================= */
+function syncPosCardQtyInstant(productId) {
+  const pid = String(productId || '');
+  if (!pid) return;
+  const grid = document.getElementById('posProductsGrid');
+  if (!grid) return;
+  const card = grid.querySelector(`[data-pos-product-id="${CSS.escape(pid)}"]`);
+  if (!card) return;
+  const qty = roundMoney(sumList(
+    (state.cart || []).filter(it => it && !it.isQuickOnly && String(it.productId) === pid),
+    it => toNum(it.qty)
+  ));
+  const inCart = qty > 0;
+  const badge = card.querySelector('[data-pos-qty-badge]');
+  if (badge) {
+    badge.textContent = '×' + fmt(qty);
+    badge.classList.toggle('hidden', !inCart);
+  }
+  const minusBtn = card.querySelector('[data-pos-minus-btn]');
+  if (minusBtn) minusBtn.classList.toggle('hidden', !inCart);
+  const plusBtn = card.querySelector('.pos-card-plus');
+  if (plusBtn) {
+    plusBtn.classList.toggle('bg-[#0F5C4E]', inCart);
+    plusBtn.classList.toggle('text-white', inCart);
+  }
+  card.classList.toggle('border-[#0F5C4E]', inCart);
+  card.classList.toggle('ring-2', inCart);
+  card.classList.toggle('bg-emerald-50/35', inCart);
+}
+window.syncPosCardQtyInstant = syncPosCardQtyInstant;
+
+function syncDatePickerBtn(inputId, btnId) {
+  const inp = $(inputId);
+  const btn = $(btnId);
+  if (!inp || !btn) return;
+  const span = btn.querySelector('[data-dp-val]');
+  if (!span) return;
+  const v = String(inp.value || '').trim();
+  span.textContent = v ? v.replace(/-/g, '/') : (inputId.startsWith('invoice') ? 'الكل' : 'اختر التاريخ');
+}
+window.syncDatePickerBtn = syncDatePickerBtn;
+
+function openArabicDatePicker(inputId, btnId, title) {
+  const inp = $(inputId);
+  if (!inp) return;
+  const existing = document.getElementById('ashourDatePickerModal');
+  if (existing) existing.remove();
+
+  const today = new Date();
+  const curParts = String(inp.value || '').split('-').map(Number);
+  let viewYear = curParts[0] || today.getFullYear();
+  let viewMonth = (curParts[1] ? curParts[1] - 1 : today.getMonth());
+  const selectedIso = String(inp.value || '');
+
+  const monthsAr = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+  const daysAr = ['ح','ن','ث','ر','خ','ج','س'];
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const toIso = (y, m, d) => `${y}-${pad2(m + 1)}-${pad2(d)}`;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'ashourDatePickerModal';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10060;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px';
+  overlay.innerHTML = `
+    <div style="width:100%;max-width:340px;background:#fff;border-radius:20px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.25);direction:rtl" class="num-tabular">
+      <div style="padding:12px 14px;background:linear-gradient(135deg,#0f5c4e,#147a67);color:#fff;display:flex;align-items:center;justify-content:space-between">
+        <span style="font-weight:900;font-size:15px"><i class="fa-regular fa-calendar" style="margin-left:6px"></i>${esc(title || 'اختر التاريخ')}</span>
+        <button type="button" id="dpClose" style="width:32px;height:32px;border-radius:9px;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:18px;font-weight:800;cursor:pointer">&times;</button>
+      </div>
+      <div style="padding:10px 12px 6px;display:flex;flex-wrap:wrap;gap:6px;background:#f8fafc;border-bottom:1px solid #e2e8f0">
+        <button type="button" data-dp-preset="today" style="flex:1;padding:6px 8px;border-radius:9px;border:1px solid #a7f3d0;background:#ecfdf5;color:#0f5c4e;font-size:11.5px;font-weight:800;cursor:pointer">اليوم</button>
+        <button type="button" data-dp-preset="yesterday" style="flex:1;padding:6px 8px;border-radius:9px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11.5px;font-weight:800;cursor:pointer">أمس</button>
+        <button type="button" data-dp-preset="month" style="flex:1;padding:6px 8px;border-radius:9px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11.5px;font-weight:800;cursor:pointer">بداية الشهر</button>
+        <button type="button" data-dp-preset="clear" style="padding:6px 10px;border-radius:9px;border:1px solid #fecaca;background:#fef2f2;color:#be123c;font-size:11.5px;font-weight:800;cursor:pointer">مسح</button>
+      </div>
+      <div style="padding:10px 12px 14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <button type="button" id="dpPrev" style="width:34px;height:34px;border-radius:10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:900;cursor:pointer">›</button>
+          <span id="dpMonthLabel" style="font-size:14px;font-weight:900;color:#0f172a"></span>
+          <button type="button" id="dpNext" style="width:34px;height:34px;border-radius:10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:900;cursor:pointer">‹</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center;font-size:11px;font-weight:800;color:#64748b;margin-bottom:4px">
+          ${daysAr.map(d => `<div>${d}</div>`).join('')}
+        </div>
+        <div id="dpGrid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px"></div>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const close = () => { try { overlay.remove(); } catch (_) {} };
+  const applyIso = (iso) => {
+    inp.value = iso;
+    syncDatePickerBtn(inputId, btnId);
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    close();
+  };
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  overlay.querySelector('#dpClose').onclick = close;
+  overlay.querySelectorAll('[data-dp-preset]').forEach(b => {
+    b.onclick = () => {
+      const p = b.getAttribute('data-dp-preset');
+      if (p === 'clear') return applyIso('');
+      const d = new Date();
+      if (p === 'yesterday') d.setDate(d.getDate() - 1);
+      if (p === 'month') d.setDate(1);
+      applyIso(toIso(d.getFullYear(), d.getMonth(), d.getDate()));
+    };
+  });
+
+  const gridEl = overlay.querySelector('#dpGrid');
+  const labelEl = overlay.querySelector('#dpMonthLabel');
+  const drawCal = () => {
+    labelEl.textContent = `${monthsAr[viewMonth]} ${viewYear}`;
+    const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const todayIso = toIso(today.getFullYear(), today.getMonth(), today.getDate());
+    let html = '';
+    for (let i = 0; i < firstDay; i++) html += '<div></div>';
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = toIso(viewYear, viewMonth, d);
+      const isSel = iso === selectedIso;
+      const isToday = iso === todayIso;
+      html += `<button type="button" data-dp-iso="${iso}" style="height:36px;border-radius:10px;border:${isToday && !isSel ? '1.5px solid #0f5c4e' : '0'};background:${isSel ? '#0f5c4e' : '#f8fafc'};color:${isSel ? '#fff' : '#0f172a'};font-weight:${isSel || isToday ? '900' : '700'};font-size:13px;cursor:pointer">${d}</button>`;
+    }
+    gridEl.innerHTML = html;
+    gridEl.querySelectorAll('[data-dp-iso]').forEach(b => {
+      b.onclick = () => applyIso(b.getAttribute('data-dp-iso'));
+    });
+  };
+  overlay.querySelector('#dpPrev').onclick = () => {
+    viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } drawCal();
+  };
+  overlay.querySelector('#dpNext').onclick = () => {
+    viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } drawCal();
+  };
+  drawCal();
+}
+window.openArabicDatePicker = openArabicDatePicker;
