@@ -15,7 +15,8 @@
     const pays=today(state.payments), companyPays=today(state.companyPayments), purchases=today(state.purchases), returns=today(state.returns);
     const sales=sum(inv,x=>x.total)+sum(direct,x=>x.total), returned=sum(returns,x=>x.amount!=null?x.amount:x.total);
     const invRem=x=>(typeof invOutstanding==='function'?invOutstanding(x):(Number(x&&x.remaining)||0));
-    const outstanding=sum(inv,invRem)+sum(direct,x=>x.remaining);
+    const dsRem=x=>(typeof directSaleOutstanding==='function'?directSaleOutstanding(x):(Number(x&&x.remaining)||0));
+    const outstanding=sum(inv,invRem)+sum(direct,dsRem);
     const paid=sum(inv,x=>x.paid)+sum(direct,x=>x.paid)+sum(pays,x=>x.amount);
     const bought=sum(purchases,x=>x.total), paidCompanies=sum(companyPays,x=>x.amount);
     const days=[];
