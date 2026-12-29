@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v207';
-  const g = window, BUILD = 'v207';
+  window.__ashourUpgradeLock = 'v208';
+  const g = window, BUILD = 'v208';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -580,7 +580,7 @@ header .theme-toggle{width:46px;height:46px}
     let m = $id('abCf');
     if (!m) {
       m = mk('<div id="abCf" class="abm" role="dialog" aria-modal="true"><div class="abm-card"><div class="cf-h"><span>تأكيد الفاتورة</span><button type="button" id="cfX" aria-label="إغلاق">&times;</button></div>' +
-        '<label class="cf-l">الزبون</label><select id="cfClient"></select><label class="cf-l">نوع السعر</label><div class="cf-seg" id="cfSeg"><button type="button" data-m="retail">تجزئة</button><button type="button" data-m="wholesale">جملة</button></div>' +
+        '<label class="cf-l">الزبون</label><select id="cfClient" style="display:none"></select><button type="button" id="cfClientBtn" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 12px;border-radius:12px;border:1.5px solid #0f5c4e33;background:#f0fdf9;color:#0f5c4e;font-weight:800;font-size:14px;cursor:pointer;margin-bottom:8px;text-align:right"><span style="display:flex;align-items:center;gap:8px;min-width:0"><i class="fa-solid fa-user-check" style="color:#0f5c4e"></i><span id="cfClientBtnName" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">نقدي مباشر</span></span><span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;background:#0f5c4e;color:#fff;padding:4px 8px;border-radius:8px;flex-shrink:0"><i class="fa-solid fa-magnifying-glass"></i> بحث / تغيير</span></button><label class="cf-l">نوع السعر</label><div class="cf-seg" id="cfSeg"><button type="button" data-m="retail">تجزئة</button><button type="button" data-m="wholesale">جملة</button></div>' +
         '<div id="cfWarn"></div><div class="cf-items" id="cfItems"></div><div class="cf-sum" id="cfSum"></div>' +
         '<div class="cf-pay"><label for="cfPaid">المدفوع</label><input id="cfPaid" type="number" inputmode="decimal" step="any" min="0" placeholder="كامل الإجمالي"><div class="cf-pb"><button type="button" id="cfFull">نقد كامل</button><button type="button" id="cfDebt">آجل</button></div></div>' +
         '<div class="cf-res" id="cfRes"></div><button type="button" class="cf-go" id="cfPrint"><i class="fa-solid fa-print"></i> حفظ وطباعة</button><div class="cf-sec"><button type="button" id="cfSave">حفظ فقط</button><button type="button" id="cfBack">رجوع</button></div></div></div>');
@@ -599,6 +599,16 @@ header .theme-toggle{width:46px;height:46px}
     $id('cfPrint').onclick = () => { if (!$id('cfPrint').disabled) done('print'); };
     $id('cfSave').onclick = () => { if (!$id('cfSave').disabled) done('save'); };
     $id('cfClient').onchange = (e) => { g.selectClientById(e.target.value, true); renderConfirm(); };
+    if ($id('cfClientBtn')) $id('cfClientBtn').onclick = () => {
+      const cur = getSelectedPosClient();
+      if (typeof g.openClientPickerModal === 'function') {
+        g.openClientPickerModal(cur ? cur.id : 'c1', (pickedId) => {
+          $id('cfClient').value = String(pickedId);
+          g.selectClientById(pickedId, true);
+          renderConfirm();
+        }, { includeCash: true, title: 'اختيار الزبون للفاتورة' });
+      }
+    };
     $id('cfSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; applyPriceMode(b.dataset.m); renderConfirm(); };
     $id('cfPaid').oninput = (e) => { $id('posPaidAmount').value = e.target.value; updatePaymentSummaryPreview(); renderConfirm(); };
     $id('cfFull').onclick = () => { $id('cfPaid').value = ''; $id('posPaidAmount').value = ''; updatePaymentSummaryPreview(); renderConfirm(); };
@@ -625,6 +635,7 @@ header .theme-toggle{width:46px;height:46px}
   function renderConfirm(keepWarn) {
     const client = getSelectedPosClient(), t = cartTotals(), mode = getActivePriceType();
     $id('cfClient').innerHTML = state.clients.filter((c) => c && !c.isDeleted).map((c) => '<option value="' + esc(c.id) + '"' + (String(c.id) === String(client.id) ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('');
+    if ($id('cfClientBtnName')) { const _bal = (client && String(client.id) !== 'c1') ? getClientRawBalance(client.id) : 0; $id('cfClientBtnName').textContent = (client ? client.name : 'نقدي مباشر') + (_bal > 0 ? ' • دين ' + fmtCur(_bal) : ''); }
     $$('#cfSeg button').forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
     $id('cfItems').innerHTML = state.cart.map((item) => {
       const i = getCartItemInfo(item); if (!i) return '';
