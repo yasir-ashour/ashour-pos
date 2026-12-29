@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v203';
-  const g = window, BUILD = 'v203';
+  window.__ashourUpgradeLock = 'v207';
+  const g = window, BUILD = 'v207';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -617,14 +617,14 @@ header .theme-toggle{width:46px;height:46px}
     const client = getSelectedPosClient();
     state.cart.forEach((item) => {
       if (item.isQuickOnly) return;
-      const p = state.products.find((x) => x.id === item.productId); if (!p) return;
+      const p = state.products.find((x) => String(x.id) === String(item.productId)); if (!p) return;
       const r = resolveProductPricing(p, client, next); if (r.price > 0) item.customPrice = r.price;
     });
     state.posPriceOverride = next; updatePosPriceUI(); renderPosProducts(); renderCart(); autoSaveCart();
   }
   function renderConfirm(keepWarn) {
     const client = getSelectedPosClient(), t = cartTotals(), mode = getActivePriceType();
-    $id('cfClient').innerHTML = state.clients.filter((c) => c && !c.isDeleted).map((c) => '<option value="' + esc(c.id) + '"' + (c.id === client.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('');
+    $id('cfClient').innerHTML = state.clients.filter((c) => c && !c.isDeleted).map((c) => '<option value="' + esc(c.id) + '"' + (String(c.id) === String(client.id) ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('');
     $$('#cfSeg button').forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
     $id('cfItems').innerHTML = state.cart.map((item) => {
       const i = getCartItemInfo(item); if (!i) return '';
@@ -718,9 +718,9 @@ header .theme-toggle{width:46px;height:46px}
     return Array.from(map.values()).map((l) => {
       const same = (r) => String(r.productId) === String(l.productId) && (Math.abs(n0(r.unitPrice) - l.price) < 0.005 || Math.abs(n0(r.unitPrice) - l.netPrice) < 0.005);
       const here = sumList(state.returns.filter((r) => !r.isDeleted && r.invoiceId === inv.id && same(r)), (r) => r.qty);
-      const soldAll = sumList(state.invoices.filter((i) => !i.isDeleted && i.status === 'active' && i.clientId === inv.clientId), (i) =>
+      const soldAll = sumList(state.invoices.filter((i) => !i.isDeleted && i.status === 'active' && String(i.clientId) === String(inv.clientId)), (i) =>
         sumList((i.items || []).filter((it) => String(it.productId) === String(l.productId) && Math.abs(n0(it.price) - l.price) < 0.005), (it) => it.qty));
-      const retAll = sumList(state.returns.filter((r) => !r.isDeleted && r.clientId === inv.clientId && same(r)), (r) => r.qty);
+      const retAll = sumList(state.returns.filter((r) => !r.isDeleted && String(r.clientId) === String(inv.clientId) && same(r)), (r) => r.qty);
       return Object.assign(l, { returned: here, avail: Math.max(0, Math.min(roundMoney(l.sold - here), roundMoney(soldAll - retAll))), take: 0 });
     });
   }
@@ -746,7 +746,7 @@ header .theme-toggle{width:46px;height:46px}
     ensureRtSearch();
     if (clientId !== rtCid) { rtCid = clientId; rtQ = ''; const i = $id('rtSearch'); if (i) i.value = ''; const c = $id('rtClear'); if (c) c.style.display = 'none'; }
     const q = normalizeArabic(digits(rtQ.trim()));
-    const all = state.invoices.filter((i) => !i.isDeleted && i.clientId === clientId && i.status === 'active').sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const all = state.invoices.filter((i) => !i.isDeleted && String(i.clientId) === String(clientId) && i.status === 'active').sort((a, b) => (b.ts || 0) - (a.ts || 0));
     const shown = q ? all.filter((inv) => invHay(inv).includes(q)) : all;
     const cnt = $id('rtCount'); if (cnt) cnt.textContent = q ? 'نتائج البحث: ' + shown.length + ' من ' + all.length + ' فاتورة' : all.length + ' فاتورة';
     list.innerHTML = shown.map((inv) => {
@@ -755,7 +755,7 @@ header .theme-toggle{width:46px;height:46px}
       return '<button type="button" class="rt-card' + (n ? '' : ' dis') + '" ' + (n ? 'onclick="openReturnCart(\'' + esc(clientId) + '\',\'' + esc(inv.id) + '\')"' : 'disabled') + '><div class="t"><span>' + esc(inv.id) + '</span><span>' + fmtCur(inv.total) + '</span></div><div class="m">' + esc(inv.date || '') + ' • ' + its.length + ' صنف</div><div class="m2">' + names + '</div><div class="b">' + (n ? 'قابل للإرجاع: ' + n + ' صنف ‹' : 'لا يوجد ما يُرجَع') + '</div></button>';
     }).join('') || '<div class="text-center py-6 text-slate-400 text-sm font-bold">' + (q ? 'لا توجد فاتورة مطابقة للبحث' : 'لا توجد فواتير لهذا الزبون') + '</div>';
     if (hist) {
-      const rs = state.returns.filter((r) => !r.isDeleted && r.clientId === clientId).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+      const rs = state.returns.filter((r) => !r.isDeleted && String(r.clientId) === String(clientId)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
       const keyFn = typeof g.getReturnBatchKey === 'function' ? g.getReturnBatchKey : ((r) => r.batchId || r.id);
       const groupsMap = new Map();
       rs.forEach((r) => {
@@ -858,7 +858,7 @@ header .theme-toggle{width:46px;height:46px}
         box.querySelectorAll('input[name="retRefundType"]').forEach((inp) => {
           inp.addEventListener('change', () => {
             if (!hint) return;
-            if (inp.value === 'cash') hint.innerHTML = 'إرجاع <b>كاش من الدرج</b>: ينقص الصندوق <b>' + fmtCur(sum) + '</b>، ويُخفض الدين غير المسدد بمقدار <b>' + fmtCur(cashDebtAppliedPreview) + '</b>، ويصبح الرصيد <b>' + fmtCur(roundMoney(bal - cashDebtAppliedPreview)) + '</b>.';
+            if (inp.value === 'cash') { const _cashOutPrev = Math.max(0, roundMoney(sum - cashDebtAppliedPreview)); hint.innerHTML = 'إرجاع <b>كاش من الصندوق</b>: ينقص الصندوق <b>' + fmtCur(_cashOutPrev) + '</b> فقط (المبلغ − غير المسدد)، ويُخفض الدين غير المسدد بمقدار <b>' + fmtCur(cashDebtAppliedPreview) + '</b> فقط، ويصبح الرصيد <b>' + fmtCur(roundMoney(bal - cashDebtAppliedPreview)) + '</b>.'; }
             else if (inp.value === 'wallet') hint.innerHTML = '<b>رصيد دائن لاحق</b>: رصيد الزبون <b>' + fmtCur(bal) + ' ← ' + fmtCur(roundMoney(bal - sum)) + '</b>، والصندوق لا يتغير.';
             else hint.innerHTML = '<b>خصم من الدين</b>: رصيد الزبون <b>' + fmtCur(bal) + ' ← ' + fmtCur(roundMoney(bal - sum)) + '</b>، والصندوق لا يتغير.';
           });
@@ -877,7 +877,7 @@ header .theme-toggle{width:46px;height:46px}
     if (!r.isConfirmed || !r.value || !ret) return;
     const { refundType, reason } = r.value;
     const refundLabel = refundType === 'cash' ? 'كاش من الدرج' : (refundType === 'wallet' ? 'رصيد دائن لاحق' : 'خصم من الدين');
-    const c = state.clients.find((x) => x.id === ret.clientId); if (!c) return;
+    const c = state.clients.find((x) => String(x.id) === String(ret.clientId)); if (!c) return;
     let cashDebtLeft = refundType === 'cash' ? cashDebtAppliedPreview : 0;
     const ts = Date.now(), batchId = 'retb_' + ts, added = picked.map((l, i) => {
       const amt = returnAmounts[i];
