@@ -1047,6 +1047,7 @@ const FireSync = {
       darkMode: !!s.darkMode,
       invoiceCounter: Number(s.invoiceCounter) || 1000,
       cloudEpoch: Number(s.cloudEpoch) || 0,
+      reportsResetTs: Number(s.reportsResetTs) || 0,
       // PIN hashes are never synchronized in public store settings.
     };
   },
@@ -1066,6 +1067,7 @@ const FireSync = {
       darkMode: !!r.darkMode,
       invoiceCounter: Number(r.invoiceCounter) || 0,
       cloudEpoch: Number(r.cloudEpoch) || 0,
+      reportsResetTs: Number(r.reportsResetTs) || 0,
       // PIN hashes are stored only in the server-protected security subcollection.
     };
   },
@@ -1083,13 +1085,6 @@ const FireSync = {
 
   _startSettingsListener(uid) {
     if (!window.firebaseDB) return;
-    // Remove legacy client-readable PIN hashes from the old settings document.
-    if (navigator.onLine && window.firebase && firebase.firestore && firebase.firestore.FieldValue) {
-      const legacyDelete = firebase.firestore.FieldValue.delete();
-      this._settingsRef(uid).update({
-        pinHash: legacyDelete, pinSalt: legacyDelete, pinLength: legacyDelete, pinChangedByUser: legacyDelete
-      }).catch(() => {});
-    }
     if (this._unsubscribeSettings) { try { this._unsubscribeSettings(); } catch (e) {} }
     this._unsubscribeSettings = this._settingsRef(uid).onSnapshot({ includeMetadataChanges: true }, (doc) => {
       if (!this._settingsFirst) {
@@ -1100,6 +1095,13 @@ const FireSync = {
       if (doc.metadata && doc.metadata.fromCache && this._loadedOnce) return;
       const remote = doc.data() || {};
       if (doc.metadata.hasPendingWrites && !remote.wipeLock) return;
+      if (navigator.onLine && !this._legacyPinCleaned && ('pinHash' in remote || 'pinSalt' in remote || 'pinLength' in remote || 'pinChangedByUser' in remote) && window.firebase && firebase.firestore && firebase.firestore.FieldValue) {
+        this._legacyPinCleaned = true;
+        const legacyDelete = firebase.firestore.FieldValue.delete();
+        this._settingsRef(uid).update({
+          pinHash: legacyDelete, pinSalt: legacyDelete, pinLength: legacyDelete, pinChangedByUser: legacyDelete
+        }).catch(() => {});
+      }
       const remoteEpoch = Number(remote.cloudEpoch) || 0;
       if (remote.wipeLock) {
         this._enterRemoteWipe(remoteEpoch, remote);
@@ -1204,6 +1206,7 @@ const FireSync = {
     if (typeof remote.darkMode === 'boolean') state.darkMode = remote.darkMode;
     if (Number(remote.invoiceCounter) > 0) state.invoiceCounter = Math.max(Number(state.invoiceCounter) || 0, Number(remote.invoiceCounter));
     if (remoteEpoch) state.cloudEpoch = Math.max(Number(state.cloudEpoch) || 0, remoteEpoch);
+    if (Number(remote.reportsResetTs) > (Number(state.reportsResetTs) || 0)) state.reportsResetTs = Number(remote.reportsResetTs);
     state.settingsUpdatedAt = remoteTs || state.settingsUpdatedAt || 0;
     if (typeof applyTheme === 'function') applyTheme(!!state.darkMode);
     if (typeof applyPrinterWidth === 'function') applyPrinterWidth(state.printerWidth);
@@ -1269,7 +1272,7 @@ const FireSync = {
       }, { merge: true }).catch((err) => console.warn('print host heartbeat', err));
     };
     publishHostPresence();
-    this._printHostHeartbeatTimer = setInterval(publishHostPresence, 15000);
+    this._printHostHeartbeatTimer = setInterval(publishHostPresence, 120000);
     this._printHostVisibilityHandler = () => {
       publishHostPresence();
       if (document.visibilityState === 'visible') {
@@ -1693,9 +1696,30 @@ const FireSync = {
   },
 
   // 2.16 زر "إعادة المحاولة الآن"
-async forceFullResync() {
+  _clearCloudFailFlags() {
+    if (typeof state === 'undefined' || !state) return 0;
+    let cleared = 0;
+    this._syncCollections.forEach((key) => {
+      (Array.isArray(state[key]) ? state[key] : []).forEach((item) => {
+        if (item && item._cloudFail) {
+          delete item._cloudFail;
+          cleared++;
+        }
+      });
+    });
+    return cleared;
+  },
+
+  async forceFullResync() {
     if (!this.currentUser || !window.firebaseDB) return false;
+    if (!navigator.onLine) {
+      if (typeof toast === 'function') toast('لا يوجد اتصال بالإنترنت حالياً', 'warning');
+      return false;
+    }
     const uid = this.currentUser.uid;
+    this._quotaBlocked = false;
+    this._lastError = '';
+    this._clearCloudFailFlags();
     try { localStorage.removeItem(this._syncMapKey(uid)); } catch (_) {}
     try { localStorage.removeItem('ashour_last_sync_' + uid); } catch (_) {}
     try { localStorage.removeItem('ashour_archive_cursor_' + uid); } catch (_) {}
@@ -1704,14 +1728,69 @@ async forceFullResync() {
     });
     this._financeHealedOnce = false;
     try { if (this._failedCols) this._failedCols.clear(); } catch (_) {}
-    if (typeof toast === 'function') toast('جاري جلب جميع البيانات القديمة من السحابة...');
+    if (typeof toast === 'function') toast('جاري جلب جميع البيانات من السحابة...');
+
+    let pulledTotal = 0;
+    const baseRef = window.firebaseDB.collection('users').doc(uid);
+    const settingsDoc = await this._settingsRef(uid).get({ source: 'server' }).catch(() => null);
+    if (settingsDoc && settingsDoc.exists) {
+      this._applyRemoteSettings(settingsDoc.data() || {}, false);
+    }
+
+    for (const key of this._syncCollections) {
+      try {
+        const incoming = await this._readAllDocs(baseRef.collection(key));
+        if (Array.isArray(incoming) && incoming.length > 0 && typeof state !== 'undefined') {
+          if (!Array.isArray(state[key])) state[key] = [];
+          state[key] = this._mergeById(state[key], incoming, key);
+          pulledTotal += incoming.length;
+        }
+      } catch (err) {
+        console.error('forceFullResync col failed:', key, err);
+        this._stopForQuota(err);
+        if (this._quotaBlocked) break;
+      }
+    }
+
+    if (typeof this._applyTombstones === 'function') {
+      try { this._applyTombstones(); } catch (_) {}
+    }
+    if (typeof recalculateAllClientAllocationsLocal === 'function') {
+      try { recalculateAllClientAllocationsLocal(); } catch (_) {}
+    }
+    if (window.AshourDB && typeof window.AshourDB.save === 'function') {
+      try { await window.AshourDB.save(state); } catch (_) {}
+    } else if (typeof saveToStorage === 'function') {
+      try { await saveToStorage({ touchTime: false }); } catch (_) {}
+    }
+
     this.stopRealtimeListener();
     this._listenUid = null;
     this.startRealtimeListener(uid);
-    await this._pullDeltaCollections(uid, false);
+
+    if (typeof state !== 'undefined') {
+      await this.saveToCloud(state).catch(() => {});
+    }
     if (typeof renderAll === 'function') renderAll();
-    if (typeof toast === 'function') toast('اكتملت إعادة المزامنة الكاملة بنجاح');
+    if (typeof toast === 'function') toast(`اكتمل جلب البيانات (${pulledTotal} سجل)`, 'success');
     return true;
+  },
+
+  async forceFullResyncUI() {
+    const btn = document.getElementById('settingsFullResyncBtn');
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = 'جاري جلب كل البيانات...';
+    }
+    try {
+      await this.forceFullResync();
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml || 'جلب كل البيانات من المزامنة';
+      }
+    }
   },
 
   async retryNow() {
@@ -1725,6 +1804,7 @@ async forceFullResync() {
     }
     this._quotaBlocked = false;
     this._lastError = '';
+    this._clearCloudFailFlags();
     if (this._failedCols) this._failedCols.clear();
     this._retryDelay = 4000;
     clearTimeout(this._retryTimer);
