@@ -1049,7 +1049,6 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       <div class="flex xl:hidden items-center gap-1.5 shrink-0">
         <button type="button" onclick="toggleCurrency()" id="currencyToggleBtn" class="bg-amber-500 hover:bg-amber-600 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold shadow-sm min-h-0" title="تبديل العملة">ل.س.ج</button>
         <button type="button" onclick="toggleDarkMode()" class="theme-toggle" title="الوضع الليلي"><i class="fa-solid fa-sun theme-icon sun"></i><i class="fa-solid fa-moon theme-icon moon"></i></button>
-        <button type="button" onclick="lockApp()" class="bg-rose-500/90 hover:bg-rose-600 text-white w-10 h-10 rounded-lg flex items-center justify-center min-h-0"><i class="fa-solid fa-lock"></i></button>
       </div>
     </div>
 
@@ -1070,7 +1069,6 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       <button type="button" onclick="toggleCurrency()" class="bg-amber-500 hover:bg-amber-600 px-3 py-1.5 rounded-lg text-xs font-bold transition min-h-0" id="currencyToggleBtnDesktop">ل.س.ج</button>
       <button type="button" onclick="toggleDarkMode()" class="theme-toggle" title="الوضع الليلي"><i class="fa-solid fa-sun theme-icon sun"></i><i class="fa-solid fa-moon theme-icon moon"></i></button>
       <button onclick="exportDataBackup()" class="bg-emerald-500 hover:bg-emerald-600 px-3 py-1.5 rounded-lg text-xs font-bold transition text-white min-h-0"><i class="fa-solid fa-cloud-arrow-down"></i> نسخة احتياطية</button>
-      <button onclick="lockApp()" class="bg-rose-500/90 hover:bg-rose-600 px-3 py-1.5 rounded-lg text-xs font-bold transition text-white min-h-0"><i class="fa-solid fa-lock"></i> قفل</button>
     </div>
   </div>
 </header>
@@ -2498,20 +2496,20 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=200"></script>
-<script src="firebase-sync.js?v=200"></script>
-<script src="db.js?v=200"></script>
-<script src="app.js?v=200"></script>
-<script src="updates.js?v=200"></script>
-<script src="upgrade.js?v=200"></script>
-<script src="local-sync.js?v=200"></script>
-<script src="printer-settings.js?v=200"></script>
-<script src="dashboard.js?v=200"></script>
+<script src="auth-login.js?v=201"></script>
+<script src="firebase-sync.js?v=201"></script>
+<script src="db.js?v=201"></script>
+<script src="app.js?v=201"></script>
+<script src="updates.js?v=201"></script>
+<script src="upgrade.js?v=201"></script>
+<script src="local-sync.js?v=201"></script>
+<script src="printer-settings.js?v=201"></script>
+<script src="dashboard.js?v=201"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=200', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=201', { updateViaCache: 'none' }).catch(() => {});
     });
   }
   window.addEventListener('load', () => {
