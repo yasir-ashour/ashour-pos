@@ -1831,7 +1831,7 @@ const FireSync = {
     if (typeof state === 'undefined' || !state) return 0;
     let n = 0;
     this._syncCollections.forEach((k) => {
-      (Array.isArray(state[k]) ? state[k] : []).forEach((it) => { if (it && it._isDirty) n += 1; });
+      (Array.isArray(state[k]) ? state[k] : []).forEach((it) => { if (it && it._isDirty && !it._cloudBlocked) n += 1; });
     });
     return n;
   },
