@@ -58,9 +58,8 @@
     }, 5000);
   }
 
-  const waitData = setInterval(() => {
-    if (typeof state === 'object' && state && state.products) { clearInterval(waitData); checkDailyAutoBackup(); setInterval(checkDailyAutoBackup, 60 * 60 * 1000); }
-  }, 1000);
+  // Auto-backup reminder is handled in app.js (checkDailyAutoBackup) to avoid duplicate popups.
+  // window.manualExternalBackup remains available for manual disk exports.
 
   window.manualExternalBackup = saveAutoBackupToDisk;
 })();
