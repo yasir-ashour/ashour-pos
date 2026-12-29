@@ -470,7 +470,10 @@ const FireSync = {
 
   _kickLegacySweep(uid, key, colRef, legacyKey) {
     if (!this._sweepInflight) this._sweepInflight = new Set();
-    if (this._sweepInflight.has(key) || !colRef) return;
+    if (!this._sweepSessionDone) this._sweepSessionDone = new Set();
+    const sKey = String(uid) + ':' + String(key);
+    if (this._sweepSessionDone.has(sKey) || this._sweepInflight.has(key) || !colRef) return;
+    this._sweepSessionDone.add(sKey);
     this._sweepInflight.add(key);
     this._sweepCollectionMissingServerTs(uid, key, colRef, legacyKey).catch((err) => {
       console.error('legacy sweep ' + key, err);
@@ -752,16 +755,17 @@ const FireSync = {
     this._pullDeltaCollections(uid, true).catch(() => {});
     clearInterval(this._deltaPollTimer);
     this._deltaPollTimer = setInterval(() => {
+      if (document.hidden) return;
       if (navigator.onLine && this.currentUser && !this._quotaBlocked && !this._wiping) {
         this._pullDeltaCollections(this.currentUser.uid, false).catch(() => {});
       }
-    }, 180000);
+    }, 600000);
   },
 
   async _pullDeltaCollections(uid, notifyFirst) {
     if (!window.firebaseDB || !uid || this._wiping || this._wipingRemote || this._quotaBlocked || !navigator.onLine) return false;
     const db = window.firebaseDB;
-    ['invoices', 'payments', 'returns', 'directSales', 'clients'].forEach((key) => {
+    if (notifyFirst) ['invoices', 'payments', 'returns', 'directSales', 'clients'].forEach((key) => {
       const legacyKey = 'ashour_legacy_server_ts_sweep_v1_' + uid + '_' + key;
       let legacySweepDone = false;
       try { legacySweepDone = localStorage.getItem(legacyKey) === '1'; } catch (_) {}
