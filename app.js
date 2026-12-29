@@ -6681,7 +6681,7 @@ window.renderWeeklyReconciliationReport = renderWeeklyReconciliationReport;
 
 function downloadBackupJSON() {
   try {
-    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v209', state }, null, 2);
+    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v210', state }, null, 2);
     const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
