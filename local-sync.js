@@ -87,10 +87,7 @@
     },
 
     _fp(clean) {
-      const s = JSON.stringify(clean);
-      let h = 2166136261;
-      for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-      return (clean.updatedAt || 0) + '|' + (clean.deletedAt || 0) + '|' + (h >>> 0).toString(36);
+      return JSON.stringify(clean || {});
     },
 
     _mergeCollection(localArr, remoteArr, collectionName) {
