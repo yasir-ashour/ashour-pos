@@ -896,6 +896,65 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 }
 /* ---------- End cashier micro-fixes ---------- */
 
+
+  /* v209: خط عربي أنيق لأسماء المنتجات + زر الطرح داخل البطاقة + بطاقات الفواتير والدفعات على الهاتف */
+  .pos-card-title {
+    font-family: 'Cairo', 'IBM Plex Sans Arabic', system-ui, sans-serif !important;
+    font-size: 14.5px !important;
+    font-weight: 800 !important;
+    line-height: 1.38 !important;
+    letter-spacing: -0.01em;
+    color: #0f172a !important;
+  }
+  .pos-compact-card {
+    overflow: hidden !important;
+  }
+  .pos-card-minus {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 5;
+    width: 26px !important;
+    height: 26px !important;
+    border-radius: 8px !important;
+    box-shadow: 0 2px 6px rgba(190, 18, 60, 0.18);
+  }
+  .pos-card-minus.hidden { display: none !important; }
+  @media (max-width: 767px) {
+    #ledgerInvoicesPanel table thead,
+    #ledgerPaymentsPanel table thead { display: none; }
+    #ledgerInvoicesPanel table,
+    #ledgerInvoicesPanel tbody,
+    #ledgerPaymentsPanel table,
+    #ledgerPaymentsPanel tbody { display: block; width: 100%; }
+    #ledgerInvoicesPanel tbody tr,
+    #ledgerPaymentsPanel tbody tr {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 10px;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+    }
+    #ledgerInvoicesPanel tbody td,
+    #ledgerPaymentsPanel tbody td {
+      display: block;
+      padding: 2px 0 !important;
+      border: 0 !important;
+      text-align: right !important;
+      white-space: normal !important;
+    }
+    #ledgerInvoicesPanel tbody td:last-child,
+    #ledgerPaymentsPanel tbody td:last-child {
+      grid-column: 1 / -1;
+      border-top: 1px dashed #e2e8f0 !important;
+      padding-top: 6px !important;
+      margin-top: 2px;
+    }
+  }
 </style>
 
 <style id="ashour-v198-mobile-polish">
@@ -1292,8 +1351,8 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
             <option value="all">كل الحالات</option><option value="cash">مدفوع</option><option value="partial">جزئي</option><option value="debt">آجل</option><option value="cancelled">ملغاة</option>
           </select>
           <button type="button" id="invoiceStatusFilterBtn" onclick="openStatusFilterPicker('invoiceStatusFilter','invoiceStatusFilterBtn')" class="bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 inline-flex items-center justify-between gap-2 min-w-[130px]"><span>كل الحالات</span><i class="fa-solid fa-chevron-down text-[10px] text-slate-500"></i></button>
-          <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-600"><span>من</span><input type="date" dir="ltr" id="invoiceFromDate" onchange="renderInvoicesTable()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
-          <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-600"><span>إلى</span><input type="date" dir="ltr" id="invoiceToDate" onchange="renderInvoicesTable()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
+          <input type="hidden" id="invoiceFromDate" onchange="renderInvoicesTable(); if(typeof syncDatePickerBtn==='function')syncDatePickerBtn('invoiceFromDate','invoiceFromDateBtn')"><button type="button" id="invoiceFromDateBtn" onclick="openArabicDatePicker('invoiceFromDate','invoiceFromDateBtn','من تاريخ')" class="inline-flex items-center gap-1.5 bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-700"><span class="text-slate-500">من</span><span data-dp-val class="font-extrabold text-slate-800">الكل</span><i class="fa-regular fa-calendar text-emerald-700"></i></button>
+          <input type="hidden" id="invoiceToDate" onchange="renderInvoicesTable(); if(typeof syncDatePickerBtn==='function')syncDatePickerBtn('invoiceToDate','invoiceToDateBtn')"><button type="button" id="invoiceToDateBtn" onclick="openArabicDatePicker('invoiceToDate','invoiceToDateBtn','إلى تاريخ')" class="inline-flex items-center gap-1.5 bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-700"><span class="text-slate-500">إلى</span><span data-dp-val class="font-extrabold text-slate-800">الكل</span><i class="fa-regular fa-calendar text-emerald-700"></i></button>
           <button type="button" onclick="FireSync && FireSync.fetchOlderArchiveUI && FireSync.fetchOlderArchiveUI()" class="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap"><i class="fa-solid fa-cloud-arrow-down"></i> جلب الأرشيف الأقدم</button>
         </div>
       </div>
@@ -1437,8 +1496,10 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
     <div id="ledgerFilterBar" class="hidden bg-white rounded-2xl border shadow-sm p-3 space-y-2 text-xs font-bold num-tabular">
       <input type="text" id="ledgerSearchInput" oninput="renderClientLedger(state.currentLedgerClientId)" placeholder="بحث برقم الفاتورة أو الصنف أو الملاحظة..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-semibold">
       <div class="grid grid-cols-2 gap-2">
-        <label class="flex items-center justify-between gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 min-w-0"><span>من</span><input type="date" dir="ltr" id="ledgerFromDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="border-0 bg-transparent shadow-none p-0.5 text-[11px] min-w-0 w-full"></label>
-        <label class="flex items-center justify-between gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 min-w-0"><span>إلى</span><input type="date" dir="ltr" id="ledgerToDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="border-0 bg-transparent shadow-none p-0.5 text-[11px] min-w-0 w-full"></label>
+        <input type="hidden" id="ledgerFromDate" onchange="renderClientLedger(state.currentLedgerClientId); if(typeof syncDatePickerBtn==='function')syncDatePickerBtn('ledgerFromDate','ledgerFromDateBtn')">
+        <button type="button" id="ledgerFromDateBtn" onclick="openArabicDatePicker('ledgerFromDate','ledgerFromDateBtn','تاريخ البداية (من)')" class="flex items-center justify-between gap-1 bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-xl px-2.5 py-2 text-slate-700 min-w-0 text-xs font-bold"><span class="text-slate-500">من</span><span data-dp-val class="truncate font-extrabold text-slate-800">اختر التاريخ</span><i class="fa-regular fa-calendar text-emerald-700 shrink-0"></i></button>
+        <input type="hidden" id="ledgerToDate" onchange="renderClientLedger(state.currentLedgerClientId); if(typeof syncDatePickerBtn==='function')syncDatePickerBtn('ledgerToDate','ledgerToDateBtn')">
+        <button type="button" id="ledgerToDateBtn" onclick="openArabicDatePicker('ledgerToDate','ledgerToDateBtn','تاريخ النهاية (إلى)')" class="flex items-center justify-between gap-1 bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-xl px-2.5 py-2 text-slate-700 min-w-0 text-xs font-bold"><span class="text-slate-500">إلى</span><span data-dp-val class="truncate font-extrabold text-slate-800">اختر التاريخ</span><i class="fa-regular fa-calendar text-emerald-700 shrink-0"></i></button>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <input type="number" step="any" id="ledgerMinAmt" oninput="renderClientLedger(state.currentLedgerClientId)" placeholder="الحد الأدنى للمبلغ" class="flex-1 min-w-[110px] bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
@@ -2513,20 +2574,20 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=208"></script>
-<script src="firebase-sync.js?v=208"></script>
-<script src="db.js?v=208"></script>
-<script src="app.js?v=208"></script>
-<script src="updates.js?v=208"></script>
-<script src="upgrade.js?v=208"></script>
-<script src="local-sync.js?v=208"></script>
-<script src="printer-settings.js?v=208"></script>
-<script src="dashboard.js?v=208"></script>
+<script src="auth-login.js?v=209"></script>
+<script src="firebase-sync.js?v=209"></script>
+<script src="db.js?v=209"></script>
+<script src="app.js?v=209"></script>
+<script src="updates.js?v=209"></script>
+<script src="upgrade.js?v=209"></script>
+<script src="local-sync.js?v=209"></script>
+<script src="printer-settings.js?v=209"></script>
+<script src="dashboard.js?v=209"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=208', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=209', { updateViaCache: 'none' }).catch(() => {});
     });
   }
   (function() {
