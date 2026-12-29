@@ -193,7 +193,7 @@
   }
   function printOnLaptop(type, data, onSuccess, onFail) {
     try {
-      if (!window.matchMedia('(min-width: 1025px)').matches) {
+      const _isDesk = typeof window.isAshourDesktopPrintHost === 'function' ? window.isAshourDesktopPrintHost() : (window.matchMedia('(min-width: 1025px)').matches && !/Android|iPhone|iPad|iPod|Mobile/i.test(String(navigator.userAgent || ''))); if (!_isDesk) {
         if (typeof onFail === 'function') onFail(new Error('الطباعة المركزية متاحة على اللابتوب فقط'));
         return false;
       }
