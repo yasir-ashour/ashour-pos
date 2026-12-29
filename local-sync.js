@@ -156,7 +156,7 @@
             deviceId: this._deviceId(),
             since: Number(localStorage.getItem(KEY_LAST_SYNC) || 0)
           });
-          this.pushNow(true);
+          if (!(window.AshourSync && window.AshourSync.currentUser)) this.pushNow(true);
         };
 
         ws.onmessage = (ev) => {
