@@ -422,7 +422,7 @@ async function submitPin() {
 }
 window.submitPin = submitPin;
 
-function lockApp() { if (!state.pinHash || !state.pinChangedByUser) return; $('pinOverlay').classList.remove('hidden'); clearPin(); $('pinError').classList.add('hidden'); }
+function lockApp() { return; }
 window.lockApp = lockApp;
 
 let autoLockTimer = null, lastActivity = 0;
@@ -862,9 +862,9 @@ function populatePosClients() {
     const cCount = c.customPrices ? Object.values(c.customPrices).filter(v => toNum(v) > 0).length : 0;
     const debt = getClientDebt(c.id);
     const numBadge = `<span class="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-black ml-1.5">${idx + 1}</span>`;
-    return `<button type="button" data-cid="${esc(c.id)}" dir="rtl" class="pos-client-opt w-full text-right p-2.5 hover:bg-emerald-50 cursor-pointer text-sm font-bold flex justify-between items-center gap-2 num-tabular border-b border-slate-100 last:border-0">
-      <span class="flex items-center min-w-0 truncate">${numBadge}<span class="truncate text-slate-900">${esc(c.name)}</span>${cCount > 0 ? `<span class="text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded mr-1.5 shrink-0">${cCount} خاص</span>` : ''}</span>
-      <span class="text-xs font-extrabold shrink-0 ${debt > 0 ? 'text-rose-600' : 'text-emerald-700'}">دين ${fmtCur(debt)}</span></button>`;
+    return `<button type="button" data-cid="${esc(c.id)}" style="direction:ltr;display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:8px;" class="pos-client-opt w-full p-2.5 hover:bg-emerald-50 cursor-pointer text-sm font-bold num-tabular border-b border-slate-100 last:border-0">
+      <span dir="rtl" class="text-xs font-extrabold shrink-0 ${debt > 0 ? 'text-rose-600' : 'text-emerald-700'}">دين ${fmtCur(debt)}</span>
+      <span dir="rtl" class="flex items-center justify-end min-w-0 truncate text-right">${numBadge}<span class="truncate text-slate-900">${esc(c.name)}</span>${cCount > 0 ? `<span class="text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded mr-1.5 shrink-0">${cCount} خاص</span>` : ''}</span></button>`;
   }).join('') || `<div class="p-3 text-center text-xs text-slate-400 font-bold">لا يوجد زبون مطابق</div>`;
   dd.querySelectorAll('.pos-client-opt').forEach(el => el.addEventListener('click', () => selectClientById(el.dataset.cid)));
   const typing = document.activeElement === $('posClientSearch') || !!filter;
