@@ -3890,6 +3890,7 @@ function allocatePaymentToInvoices(clientId, amount, markDirty = true, allocatio
     if (markDirty) {
       record._isDirty = true;
       record._localTs = now;
+      record.updatedAt = now;
     }
     left = roundMoney(left - take);
   });
@@ -4119,9 +4120,10 @@ async function recordDebtPayment() {
   const payMethod = 'نقدي';
   const balAfter = getClientBalanceAfterPayment(rawBalanceBefore, amt);
   const allocs = allocatePaymentToInvoices(clientId, Math.min(amt, curDebt));
-  const p = { id: 'pay_' + Date.now() + '_' + (typeof getDeviceCode === 'function' ? getDeviceCode() : 'X') + '_' + Math.random().toString(36).slice(2, 6), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: rawBalanceBefore, balanceAfter: balAfter, notes: finalNote, exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
+  const payNow = Date.now();
+  const p = touchItem({ id: 'pay_' + payNow + '_' + (typeof getDeviceCode === 'function' ? getDeviceCode() : 'X') + '_' + Math.random().toString(36).slice(2, 6), ts: payNow, date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: rawBalanceBefore, balanceAfter: balAfter, notes: finalNote, exchangeRate: getRate(), allocations: allocs });
   state.payments.push(p);
-  if (c) { c._isDirty = true; c._localTs = Date.now(); }
+  if (c) touchItem(c);
   logAudit('تسديد دين', `${c.name} سدد ${fmtCur(amt)}`);
   const ok = await saveToStorage();
   if (!ok) { shiftAllocations(allocs, -1); state.payments.pop(); return; }
@@ -5050,9 +5052,10 @@ async function recordCompanyPayment() {
   const payMethod = $('payCompanyMethod')?.value || 'نقدي';
   const notes = ($('payCompanyNotes')?.value || '').trim() || 'تسديد للشركة';
   const rate = getRate();
-  const cp = {
-    id: 'cp_' + Date.now(),
-    ts: Date.now(),
+  const cpNow = Date.now();
+  const cp = touchItem({
+    id: 'cp_' + cpNow + '_' + (typeof getDeviceCode === 'function' ? getDeviceCode() : 'X') + '_' + Math.random().toString(36).slice(2, 6),
+    ts: cpNow,
     date: nowStr(),
     companyId: compId,
     companyName: c.name,
@@ -5062,7 +5065,7 @@ async function recordCompanyPayment() {
     balanceAfter: balAfter,
     notes,
     exchangeRate: rate
-  };
+  });
   state.companyPayments.push(cp);
   logAudit('تسديد شركة', `${c.name}: ${fmtCur(amt)}`);
   const ok = await saveToStorage();
@@ -5520,7 +5523,7 @@ function populatePurchaseCompanySelect() {
 async function quickAddCompanyForPurchase() {
   const { value: name } = await Swal.fire({ title: 'إضافة شركة', input: 'text', inputPlaceholder: 'اسم الشركة', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'إضافة', cancelButtonText: 'إلغاء' });
   if (!name || !name.trim()) return;
-  const nc = { id: 'comp_' + Date.now(), name: name.trim(), phone: '', address: '', distributorName: '', cycle: '', openingDebt: 0, products: [] };
+  const nc = touchItem({ id: 'comp_' + Date.now(), name: name.trim(), phone: '', address: '', distributorName: '', cycle: '', openingDebt: 0, products: [] });
   state.companies.push(nc); await saveToStorage(); populatePurchaseCompanySelect(); $('purCompanySelect').value = nc.id; onPurchaseCompanyChange(); toast('تمت الإضافة');
 }
 window.quickAddCompanyForPurchase = quickAddCompanyForPurchase;
