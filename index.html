@@ -1130,6 +1130,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
               <input type="text" id="posSearch" oninput="debouncedRenderPosProducts()" placeholder="بحث بالاسم أو الكود..." class="w-full bg-slate-50 border border-slate-300 rounded-xl pr-8 pl-2 py-2 text-sm font-semibold focus:outline-none focus:border-ashour">
               <i class="fa-solid fa-magnifying-glass absolute right-2.5 top-2.5 text-slate-400 text-sm"></i>
             </div>
+            <button type="button" onclick="openQuickPayPickerModal()" title="تسديد سريع لزبون" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap flex items-center gap-1"><i class="fa-solid fa-hand-holding-dollar"></i> تسديد سريع</button>
             <button onclick="openQuickProductModal()" title="منتج سريع (F4)" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap"><i class="fa-solid fa-bolt"></i> منتج سريع</button>
           </div>
 
@@ -1287,9 +1288,10 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
         <div><h2 class="text-xl font-bold text-ashour">سجل المبيعات</h2></div>
         <div class="flex flex-wrap gap-2 w-full md:w-auto">
           <input type="text" id="invoiceSearchInput" oninput="debouncedRenderInvoicesTable()" placeholder="ابحث..." class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold w-full sm:w-56">
-          <select id="invoiceStatusFilter" onchange="renderInvoicesTable()" class="bg-slate-50 border rounded-xl px-3 py-2 text-sm font-bold">
+          <select id="invoiceStatusFilter" onchange="renderInvoicesTable(); if(typeof syncStatusFilterBtn==='function')syncStatusFilterBtn('invoiceStatusFilter','invoiceStatusFilterBtn')" class="hidden">
             <option value="all">كل الحالات</option><option value="cash">مدفوع</option><option value="partial">جزئي</option><option value="debt">آجل</option><option value="cancelled">ملغاة</option>
           </select>
+          <button type="button" id="invoiceStatusFilterBtn" onclick="openStatusFilterPicker('invoiceStatusFilter','invoiceStatusFilterBtn')" class="bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 inline-flex items-center justify-between gap-2 min-w-[130px]"><span>كل الحالات</span><i class="fa-solid fa-chevron-down text-[10px] text-slate-500"></i></button>
           <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-600"><span>من</span><input type="date" dir="ltr" id="invoiceFromDate" onchange="renderInvoicesTable()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
           <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-bold text-slate-600"><span>إلى</span><input type="date" dir="ltr" id="invoiceToDate" onchange="renderInvoicesTable()" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
           <button type="button" onclick="FireSync && FireSync.fetchOlderArchiveUI && FireSync.fetchOlderArchiveUI()" class="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap"><i class="fa-solid fa-cloud-arrow-down"></i> جلب الأرشيف الأقدم</button>
@@ -1406,7 +1408,7 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
       </div>
       <div class="grid grid-cols-2 gap-2">
         <button type="button" onclick="openQuickPayModal(state.currentLedgerClientId)" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-2.5 rounded-xl text-sm min-h-[44px] flex items-center justify-center gap-1.5 shadow-sm"><i class="fa-solid fa-bolt"></i> تسديد سريع</button>
-        <button type="button" onclick="switchLedgerSubTab('returns')" class="bg-amber-500 hover:bg-amber-600 text-white font-extrabold py-2.5 rounded-xl text-sm min-h-[44px] flex items-center justify-center gap-1.5 shadow-sm"><i class="fa-solid fa-rotate-left"></i> سلة المرتجع</button>
+        <button type="button" onclick="openClientReturnCart(state.currentLedgerClientId)" class="bg-amber-500 hover:bg-amber-600 text-white font-extrabold py-2.5 rounded-xl text-sm min-h-[44px] flex items-center justify-center gap-1.5 shadow-sm"><i class="fa-solid fa-rotate-left"></i> سلة المرتجع</button>
       </div>
     </div>
     <div id="ledgerSummaryCards" class="grid grid-cols-2 md:grid-cols-5 gap-2 text-center text-sm font-bold num-tabular"></div>
@@ -1432,18 +1434,23 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
         <span id="payDebtRemainingPreview" class="w-full text-xs font-bold text-slate-600"></span>
       </div>
     </div>
-    <div id="ledgerFilterBar" class="hidden bg-white rounded-2xl border shadow-sm p-2.5 flex flex-wrap items-center gap-2 text-xs font-bold num-tabular">
-      <input type="text" id="ledgerSearchInput" oninput="renderClientLedger(state.currentLedgerClientId)" placeholder="بحث برقم الفاتورة أو الصنف أو الملاحظة..." class="flex-1 min-w-[160px] bg-slate-50 border rounded-xl px-3 py-2 text-xs font-semibold">
-      <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-slate-700"><span>من</span><input type="date" dir="ltr" id="ledgerFromDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
-      <label class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-slate-700"><span>إلى</span><input type="date" dir="ltr" id="ledgerToDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="border-0 bg-transparent shadow-none p-1 min-w-[125px]"></label>
-      <input type="number" step="any" id="ledgerMinAmt" oninput="renderClientLedger(state.currentLedgerClientId)" placeholder="الحد الأدنى للمبلغ" class="w-28 bg-slate-50 border rounded-xl px-2.5 py-1.5">
-      <select id="ledgerStatusFilter" onchange="renderClientLedger(state.currentLedgerClientId)" class="bg-slate-50 border rounded-xl px-2.5 py-1.5">
-        <option value="all">كل الحالات</option>
-        <option value="debt">آجل / غير مسدد</option>
-        <option value="partial">مسدد جزئياً</option>
-        <option value="paid">مسدد بالكامل</option>
-      </select>
-      <button type="button" onclick="resetLedgerFilters()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-xl">مسح</button>
+    <div id="ledgerFilterBar" class="hidden bg-white rounded-2xl border shadow-sm p-3 space-y-2 text-xs font-bold num-tabular">
+      <input type="text" id="ledgerSearchInput" oninput="renderClientLedger(state.currentLedgerClientId)" placeholder="بحث برقم الفاتورة أو الصنف أو الملاحظة..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-semibold">
+      <div class="grid grid-cols-2 gap-2">
+        <label class="flex items-center justify-between gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 min-w-0"><span>من</span><input type="date" dir="ltr" id="ledgerFromDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="border-0 bg-transparent shadow-none p-0.5 text-[11px] min-w-0 w-full"></label>
+        <label class="flex items-center justify-between gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 min-w-0"><span>إلى</span><input type="date" dir="ltr" id="ledgerToDate" onchange="renderClientLedger(state.currentLedgerClientId)" class="border-0 bg-transparent shadow-none p-0.5 text-[11px] min-w-0 w-full"></label>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="number" step="any" id="ledgerMinAmt" oninput="renderClientLedger(state.currentLedgerClientId)" placeholder="الحد الأدنى للمبلغ" class="flex-1 min-w-[110px] bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
+        <select id="ledgerStatusFilter" onchange="renderClientLedger(state.currentLedgerClientId); if(typeof syncStatusFilterBtn==='function')syncStatusFilterBtn('ledgerStatusFilter','ledgerStatusFilterBtn')" class="hidden">
+          <option value="all">كل الحالات</option>
+          <option value="debt">آجل / غير مسدد</option>
+          <option value="partial">مسدد جزئياً</option>
+          <option value="paid">مسدد بالكامل</option>
+        </select>
+        <button type="button" id="ledgerStatusFilterBtn" onclick="openStatusFilterPicker('ledgerStatusFilter','ledgerStatusFilterBtn')" class="flex-1 min-w-[125px] bg-emerald-50/70 hover:bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-xs font-extrabold text-emerald-900 inline-flex items-center justify-between gap-2"><span>كل الحالات</span><i class="fa-solid fa-chevron-down text-[10px] text-emerald-700"></i></button>
+        <button type="button" onclick="resetLedgerFilters()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl text-xs font-bold">مسح</button>
+      </div>
     </div>
     <div id="ledgerOverviewPanel" class="bg-white rounded-2xl border shadow-sm p-3 space-y-3 num-tabular"></div>
     <div id="ledgerInvoicesPanel" class="hidden bg-white rounded-2xl border shadow-sm p-3 space-y-3 num-tabular">
@@ -2506,32 +2513,41 @@ html.dark #cartItemsList .cart-item-info > .cart-item-price-row > button:nth-of-
 </script>
 
 <!-- ثم استدعاء ملفك -->
-<script src="auth-login.js?v=207"></script>
-<script src="firebase-sync.js?v=207"></script>
-<script src="db.js?v=207"></script>
-<script src="app.js?v=207"></script>
-<script src="updates.js?v=207"></script>
-<script src="upgrade.js?v=207"></script>
-<script src="local-sync.js?v=207"></script>
-<script src="printer-settings.js?v=207"></script>
-<script src="dashboard.js?v=207"></script>
+<script src="auth-login.js?v=208"></script>
+<script src="firebase-sync.js?v=208"></script>
+<script src="db.js?v=208"></script>
+<script src="app.js?v=208"></script>
+<script src="updates.js?v=208"></script>
+<script src="upgrade.js?v=208"></script>
+<script src="local-sync.js?v=208"></script>
+<script src="printer-settings.js?v=208"></script>
+<script src="dashboard.js?v=208"></script>
 
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=207', { updateViaCache: 'none' }).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=208', { updateViaCache: 'none' }).catch(() => {});
     });
   }
-  window.addEventListener('load', () => {
-    const splash = document.getElementById('ashour-intro');
-    if (splash) {
-      setTimeout(() => {
+  (function() {
+    let splashHidden = false;
+    function hideSplash() {
+      if (splashHidden) return;
+      splashHidden = true;
+      const splash = document.getElementById('ashour-intro');
+      if (splash) {
         splash.style.opacity = '0';
         splash.style.transform = 'scale(1.04)';
-        setTimeout(() => splash.remove(), 450);
-      }, 1100);
+        setTimeout(() => { try { splash.remove(); } catch(_) {} }, 380);
+      }
     }
-  });
+    if (document.readyState === 'interactive' || document.readyState === 'complete') {
+      setTimeout(hideSplash, 320);
+    } else {
+      document.addEventListener('DOMContentLoaded', () => setTimeout(hideSplash, 320));
+    }
+    setTimeout(hideSplash, 1400);
+  })();
 </script>
 
 <div id="printQueueModal" onclick="if(event.target===this)closeModal('printQueueModal')" class="fixed inset-0 bg-black/60 z-[95] hidden items-center justify-center p-4">
