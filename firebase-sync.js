@@ -1,4 +1,10 @@
 // firebase-sync.js — مزامنة ذكية بين الأجهزة (المرحلة 2: Delta Sync + 4 مستمعات + طابور IndexedDB + Mutex + Delta Upload)
+window.isAshourDesktopPrintHost = function () {
+  const ua = String(navigator.userAgent || '');
+  const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  const wideScreen = window.matchMedia && window.matchMedia('(min-width: 1025px)').matches;
+  return !isMobile && !!wideScreen;
+};
 const FireSync = {
   currentUser: null,
   _isSyncing: false,
@@ -94,6 +100,7 @@ const FireSync = {
     delete c._isDirty;
     delete c._mirroredAt;
     delete c._cloudFail;
+    delete c._cloudBlocked;
     const ts = this._touched(item) || Date.now();
     c.updatedAt = Number(c.updatedAt) || ts;
     c._localTs = Number(c._localTs) || c.updatedAt;
@@ -105,6 +112,7 @@ const FireSync = {
     delete c._mirroredAt;
     delete c._isDirty;
     delete c._cloudFail;
+    delete c._cloudBlocked;
     return JSON.stringify(c);
   },
 
@@ -1020,7 +1028,7 @@ const FireSync = {
       setTimeout(() => {
         this._isRemoteUpdate = false;
         if (this._wiping) return;
-        const dirty = this._syncCollections.some((k) => (state[k] || []).some((it) => it && it._isDirty));
+        const dirty = this._syncCollections.some((k) => (state[k] || []).some((it) => it && it._isDirty && !it._cloudBlocked));
         if (this._pendingSave && this.currentUser) {
           const p = this._pendingSave;
           this._pendingSave = null;
@@ -1476,7 +1484,7 @@ const FireSync = {
     const ops = [];
     this._syncCollections.forEach((col) => {
       (Array.isArray(data[col]) ? data[col] : []).forEach((item) => {
-        if (!item || item.id == null) return;
+        if (!item || item.id == null || item._cloudBlocked) return;
         if (col !== 'tombstones' && this._isTombstoned(col, item.id)) return;
         if (Number(item._cloudFail) >= 3) return;
         if (item._mirroredAt && !item._isDirty && Number(item._mirroredAt) >= this._touched(item)) return;
@@ -1534,7 +1542,7 @@ const FireSync = {
       (Array.isArray(data[col]) ? data[col] : []).forEach((item) => {
         if (!item || item.id == null) return;
         if (col !== 'tombstones' && this._isTombstoned(col, item.id)) return;
-        if (Number(item._cloudFail) >= 3) return;
+        if (item._cloudBlocked || Number(item._cloudFail) >= 3) return;
         if (item._mirroredAt && !item._isDirty && Number(item._mirroredAt) >= this._touched(item)) return;
         const k = col + ':' + String(item.id);
         seenKeys.add(k);
@@ -1654,6 +1662,7 @@ const FireSync = {
       if (activeEntries.length === 1) {
         const failCount = (Number(activeEntries[0].item._cloudFail) || 0) + 1;
         activeEntries[0].item._cloudFail = failCount;
+        if (failCount >= 3) activeEntries[0].item._cloudBlocked = true;
         console.error('تخطّي وثيقة لم تُرفع', activeEntries[0].col, activeEntries[0].item && activeEntries[0].item.id, '(attempt ' + failCount + ')', e);
         this._lastError = 'تعذر رفع ' + activeEntries[0].col + '/' + (activeEntries[0].item && activeEntries[0].item.id) + (failCount >= 3 ? ' (توقفت المحاولات التلقائية — راجع الصلاحيات)' : ': ' + ((e && (e.message || e.code)) || ''));
         return;
@@ -1671,6 +1680,7 @@ const FireSync = {
         entry.item._mirroredAt = now;
         delete entry.item._isDirty;
         delete entry.item._cloudFail;
+        delete entry.item._cloudBlocked;
         if (entry.queueKey) committedKeys.push(entry.queueKey);
         this._rememberCloudDoc(entry.col, entry._clean || entry.item);
       }
@@ -1703,6 +1713,7 @@ const FireSync = {
       (Array.isArray(state[key]) ? state[key] : []).forEach((item) => {
         if (item && item._cloudFail) {
           delete item._cloudFail;
+          delete item._cloudBlocked;
           cleared++;
         }
       });
@@ -2019,12 +2030,7 @@ const FireSync = {
   async _loadFromCloudNow() { return false; },
 
   async pushFullReplace(data) {
-    // حاجز أمان (v203): منع مسح واستبدال السحابة الكامل افتراضياً لحماية البيانات.
-    if (!(window.__ASHOUR_ALLOW_CLOUD_WIPE === true || (data && data.__allowDestructiveWipe === true))) {
-      console.warn('[FirebaseSync] pushFullReplace blocked by safety guard.');
-      if (typeof toast === 'function') toast('تم إيقاف الاستبدال الكامل للسحابة لحماية البيانات');
-      return { ok: false, blocked: true, reason: 'safety_guard' };
-    }
+    throw new Error('الاستبدال الكامل للسحابة متوقف لحماية البيانات (تمت إزالة Cloud Functions).');
     if (!this.currentUser || !window.firebaseDB) return false;
     if (!navigator.onLine) throw new Error('لا يوجد اتصال بالسحابة');
     const job = this._tail.then(() => this._withMutex(async () => {
@@ -2050,12 +2056,7 @@ const FireSync = {
           throw new Error('تعذر حفظ علامة الاستعادة المحلية؛ أوقف الاستبدال لحماية البيانات.');
         }
 
-        if (window.firebase && firebase.functions && typeof window.askArchivePin === 'function') {
-          const pin = await window.askArchivePin();
-          if (!pin) throw new Error('تم إلغاء الاستعادة؛ لم تتغير بيانات السحابة.');
-          const authorizeWipe = firebase.functions().httpsCallable('authorizeCloudWipe');
-          await authorizeWipe({ pin, epoch });
-        }
+        // تم إزالة Cloud Functions بناءً على طلب المالك.
         await this._settingsRef(uid).set({
           ...this._settingsView(data),
           cloudEpoch: epoch,
@@ -2183,21 +2184,13 @@ const FireSync = {
   },
 
   async wipeAllCloud() {
-    if (!this.currentUser || !window.firebaseDB) return { skipped: true };
-    if (!navigator.onLine) throw new Error('لا يوجد اتصال. التصفير السحابي يحتاج إنترنت حتى تُمسح البيانات من كل الأجهزة.');
-
-    // تحقق PIN على الخادم قبل إيقاف المزامنة أو مسح أي طابور محلي.
-    const pin = typeof window.askArchivePin === 'function' ? await window.askArchivePin() : null;
-    if (!pin) throw new Error('تم إلغاء التصفير؛ لم تتغير البيانات.');
-    if (!window.firebase || !firebase.functions) throw new Error('مكتبة Firebase Functions غير متاحة.');
+    throw new Error('التصفير السحابي الكامل متوقف لحماية البيانات (تمت إزالة Cloud Functions).');
     const uid = this.currentUser.uid;
     let epoch = 1;
     try {
       const prev = await this._settingsRef(uid).get();
       if (prev && prev.exists) epoch = (Number((prev.data() || {}).cloudEpoch) || 0) + 1;
     } catch (_) {}
-    const authorizeWipe = firebase.functions().httpsCallable('authorizeCloudWipe');
-    await authorizeWipe({ pin, epoch });
 
     this._wiping = true;
     this._pendingSave = null;
