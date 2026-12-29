@@ -42,7 +42,7 @@ const FireSync = {
     'noInvoiceItems', 'heldInvoices', 'refunds', 'dailyCloses',
     'tombstones'
   ],
-  _realtimeCols: ['invoices', 'clients', 'payments', 'returns', 'products', 'directSales', 'personDebts', 'orders', 'tombstones'],
+  _realtimeCols: ['invoices', 'clients', 'payments', 'returns', 'products', 'directSales', 'personDebts', 'orders', 'companyPayments', 'purchases', 'tombstones'],
   _dateBoundedCols: ['invoices', 'directSales'],
   _priorityMap: {
     invoices: 1,
@@ -488,7 +488,7 @@ const FireSync = {
       let queryRef = colRef;
       if (lastTs > 0) {
         // استعلام بتوقيت الخادم _serverTs فقط بدون إعادة تنزيل آخر 24 ساعة
-        queryRef = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 2000)));
+        queryRef = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 5000)));
       } else if (key === 'invoices') {
         const cutoff = Date.now() - (45 * 86400000);
         queryRef = colRef.where('ts', '>=', cutoff);
@@ -606,7 +606,7 @@ const FireSync = {
       }
       let q = colRef;
       if (lastTs > 0) {
-        q = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 2000)));
+        q = colRef.where('_serverTs', '>=', new Date(Math.max(0, lastTs - 5000)));
       } else if (this._dateBoundedCols.includes(key)) {
         const cutoff = Date.now() - (60 * 86400000);
         q = colRef.where('ts', '>=', cutoff);
@@ -1759,6 +1759,12 @@ async forceFullResync() {
   async _loadFromCloudNow() { return false; },
 
   async pushFullReplace(data) {
+    // حاجز أمان (v203): منع مسح واستبدال السحابة الكامل افتراضياً لحماية البيانات.
+    if (!(window.__ASHOUR_ALLOW_CLOUD_WIPE === true || (data && data.__allowDestructiveWipe === true))) {
+      console.warn('[FirebaseSync] pushFullReplace blocked by safety guard.');
+      if (typeof toast === 'function') toast('تم إيقاف الاستبدال الكامل للسحابة لحماية البيانات');
+      return { ok: false, blocked: true, reason: 'safety_guard' };
+    }
     if (!this.currentUser || !window.firebaseDB) return false;
     if (!navigator.onLine) throw new Error('لا يوجد اتصال بالسحابة');
     const job = this._tail.then(() => this._withMutex(async () => {
