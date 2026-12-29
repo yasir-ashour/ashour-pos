@@ -858,11 +858,13 @@ function populatePosClients() {
   if (filter) {
     list = list.filter((c) => c.id !== 'c1' && (normalizeArabic(c.name).includes(filter) || String(c.phone || '').includes(raw)));
   }
-  dd.innerHTML = list.map(c => {
+  dd.innerHTML = list.map((c, idx) => {
     const cCount = c.customPrices ? Object.values(c.customPrices).filter(v => toNum(v) > 0).length : 0;
-    return `<button type="button" data-cid="${esc(c.id)}" class="pos-client-opt w-full text-right p-2.5 hover:bg-emerald-50 cursor-pointer text-xs font-bold flex justify-between items-center num-tabular border-b border-slate-100 last:border-0">
-      <span>${esc(c.name)} ${cCount > 0 ? `<span class="text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded mr-1">${cCount} خاص</span>` : ''}</span>
-      <span class="text-[11px] text-slate-500">${esc(c.phone || '')} · دين ${fmtCur(getClientDebt(c.id))}</span></button>`;
+    const debt = getClientDebt(c.id);
+    const numBadge = `<span class="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-black ml-1.5">${idx + 1}</span>`;
+    return `<button type="button" data-cid="${esc(c.id)}" dir="rtl" class="pos-client-opt w-full text-right p-2.5 hover:bg-emerald-50 cursor-pointer text-sm font-bold flex justify-between items-center gap-2 num-tabular border-b border-slate-100 last:border-0">
+      <span class="flex items-center min-w-0 truncate">${numBadge}<span class="truncate text-slate-900">${esc(c.name)}</span>${cCount > 0 ? `<span class="text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded mr-1.5 shrink-0">${cCount} خاص</span>` : ''}</span>
+      <span class="text-xs font-extrabold shrink-0 ${debt > 0 ? 'text-rose-600' : 'text-emerald-700'}">دين ${fmtCur(debt)}</span></button>`;
   }).join('') || `<div class="p-3 text-center text-xs text-slate-400 font-bold">لا يوجد زبون مطابق</div>`;
   dd.querySelectorAll('.pos-client-opt').forEach(el => el.addEventListener('click', () => selectClientById(el.dataset.cid)));
   const typing = document.activeElement === $('posClientSearch') || !!filter;
@@ -1151,9 +1153,6 @@ function addToCart(productId, cardEl = null) {
 window.addToCart = addToCart;
 
 function changeQty(id, delta) {
-  const now = Date.now();
-  if (qtyLock[id] && now - qtyLock[id] < 250) return;
-  qtyLock[id] = now;
 
   const item = state.cart.find(i => (i.quickId || i.productId || i.id) === id);
   if (item) {
@@ -1273,7 +1272,36 @@ async function confirmRemoveCartItem(key) {
 }
 window.confirmRemoveCartItem = confirmRemoveCartItem;
 
+function syncPosCardBadgesInstant() {
+  if (typeof state === 'undefined' || !state || !Array.isArray(state.cart)) return;
+  const map = Object.create(null);
+  state.cart.forEach(it => {
+    if (!it || it.isQuickOnly) return;
+    const k = String(it.productId);
+    map[k] = roundMoney((map[k] || 0) + toNum(it.qty));
+  });
+  document.querySelectorAll('#posProductsGrid [data-pos-product-id]').forEach(card => {
+    const pid = String(card.getAttribute('data-pos-product-id') || '');
+    const qty = map[pid] || 0;
+    const badge = card.querySelector('[data-pos-qty-badge]');
+    const plus = card.querySelector('.pos-card-plus');
+    if (qty > 0) {
+      if (badge) { badge.textContent = '×' + fmt(qty); badge.classList.remove('hidden'); }
+      card.classList.add('border-[#0F5C4E]', 'ring-2', 'ring-[#0F5C4E]/20', 'bg-emerald-50/35');
+      card.classList.remove('border-slate-200/90', 'bg-white');
+      if (plus) { plus.classList.add('bg-[#0F5C4E]', 'text-white'); plus.classList.remove('bg-[#0F5C4E]/10', 'text-[#0F5C4E]'); }
+    } else {
+      if (badge) badge.classList.add('hidden');
+      card.classList.remove('border-[#0F5C4E]', 'ring-2', 'ring-[#0F5C4E]/20', 'bg-emerald-50/35');
+      card.classList.add('border-slate-200/90', 'bg-white');
+      if (plus) { plus.classList.remove('bg-[#0F5C4E]', 'text-white'); plus.classList.add('bg-[#0F5C4E]/10', 'text-[#0F5C4E]'); }
+    }
+  });
+}
+window.syncPosCardBadgesInstant = syncPosCardBadgesInstant;
+
 function renderCart(animateLast = false) {
+  try { syncPosCardBadgesInstant(); } catch (_) {}
   const container = $('cartItemsList'); if (!container) return;
   const { subtotal, total, discount, discountPct } = cartTotals();
   if (!state.cart.length) {
@@ -1714,7 +1742,14 @@ async function _checkoutPOSInner(shouldPrint = true) {
   // نوع التسعيرة ظاهر على الشاشة ويُحفظ في الفاتورة دون نافذة تأكيد متكررة.
   const priceModeBadge = document.getElementById('posPriceTypeBadge');
   const currentPriceMode = priceModeBadge ? priceModeBadge.textContent.trim() : 'تجزئة';
-  const client = getSelectedPosClient();
+  const rawSelectedClientId = String($('posClientSelect')?.value || '').trim();
+  const explicitClient = rawSelectedClientId
+    ? (state.clients || []).find(c => c && !c.isDeleted && String(c.id) === rawSelectedClientId)
+    : null;
+  if (rawSelectedClientId && !explicitClient) {
+    return warn('تعذر تحديد الزبون', 'الزبون المختار غير موجود محلياً أو لم تكتمل مزامنته بعد. اختر الزبون يدوياً قبل حفظ الفاتورة حتى لا تُسجَّل على زبون خاطئ.', 'error');
+  }
+  const client = explicitClient || getSelectedPosClient();
   const { subtotal, total, discount, cost, priceDiscount, manualDiscount } = cartTotals();
 
   if (manualDiscount > subtotal) {
@@ -2014,7 +2049,7 @@ async function addCartToOrdersAndPrint() {
     const info = getCartItemInfo(item);
     return { productId: info.productId, name: info.name, qty: toNum(item.qty), price: info.unitPrice, cost: info.unitCost, originalPrice: info.originalPrice, total: calcLineTotal(info.unitPrice, item.qty), isQuickOnly: info.isQuickOnly };
   });
-  const order = { id: 'ORD-' + Date.now().toString().slice(-6), ts: Date.now(), date: nowStr(), clientId: client.id, clientName: client.name, dueDate: formVals.dueDate, dueTime: '', dueTs: new Date(formVals.dueDate + 'T12:00:00').getTime(), items, discount, manualDiscount, subtotal, total, notes: formVals.notes || '-', status: 'pending' };
+  const order = { id: 'ORD-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 5).toUpperCase(), ts: Date.now(), date: nowStr(), clientId: client.id, clientName: client.name, dueDate: formVals.dueDate, dueTime: '', dueTs: new Date(formVals.dueDate + 'T12:00:00').getTime(), items, discount, manualDiscount, subtotal, total, notes: formVals.notes || '-', status: 'pending' };
 
   state.orders.push(order);
   logAudit('طلب', `طلب ${order.id} للزبون ${client.name} بقيمة ${fmtCur(total)}`);
@@ -2559,7 +2594,7 @@ async function openBarcodeScanner(targetId = 'quickEntryInput') {
     html5QrCode = new Html5Qrcode('barcode-reader', formatsToSupport.length ? { formatsToSupport } : undefined);
     await html5QrCode.start(
       { facingMode: 'environment' },
-      { fps: 15, qrbox: { width: 280, height: 150 }, experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
+      { fps: 15, qrbox: { width: 260, height: 100 }, aspectRatio: 16/9, experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
       (decodedText) => { deliverScannedCode(decodedText); },
       () => {}
     );
@@ -4056,11 +4091,35 @@ async function recordDebtPayment() {
     const r = await Swal.fire({ title: 'المبلغ أكبر من الدين', text: `الدين ${fmtCur(curDebt)} والمدفوع ${fmtCur(amt)}. تسجيل الفائض كرصيد دائن؟`, icon: 'question', showCancelButton: true, confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b', confirmButtonText: 'نعم', cancelButtonText: 'إلغاء' });
     if (!r.isConfirmed) return;
   }
+  // تأكيد احترافي للتسديد مع حقل لإضافة ملاحظة تُحفظ مع الدفعة والوصل
+  const defaultNote = amt > curDebt && curDebt > 0 ? 'تسديد + رصيد دائن' : (curDebt <= 0 ? 'دفعة مقدمة' : 'تسديد دفعة من الدين');
+  const confirmPay = await Swal.fire({
+    icon: 'question',
+    title: 'تأكيد تسجيل التسديد',
+    html: `<div class="text-right text-sm leading-relaxed space-y-1">
+      <div>الزبون: <b>${esc(c ? c.name : '')}</b></div>
+      <div>المبلغ المدفوع: <b class="text-emerald-700">${fmtCur(amt)}</b></div>
+      <div>الرصيد بعد الدفعة: <b>${fmtCur(getClientBalanceAfterPayment(rawBalanceBefore, amt))}</b></div>
+    </div>`,
+    input: 'text',
+    inputLabel: 'ملاحظة (اختياري):',
+    inputPlaceholder: 'اكتب ملاحظة تُضاف للدفعة والوصل...',
+    inputValue: '',
+    showCancelButton: true,
+    confirmButtonText: 'تأكيد التسديد',
+    cancelButtonText: 'إلغاء',
+    confirmButtonColor: '#0F5C4E',
+    cancelButtonColor: '#64748b'
+  });
+  if (!confirmPay.isConfirmed) return;
+  const userNote = String(confirmPay.value || '').trim();
+  const finalNote = userNote || defaultNote;
+
   // تسديد أقدم المستحقات (الرصيد الافتتاحي ثم البيع المباشر ثم الفواتير) والفائض يبقى رصيداً دائناً.
-  const payMethod = $('payDebtMethod')?.value || 'نقدي';
+  const payMethod = 'نقدي';
   const balAfter = getClientBalanceAfterPayment(rawBalanceBefore, amt);
   const allocs = allocatePaymentToInvoices(clientId, Math.min(amt, curDebt));
-  const p = { id: 'pay_' + Date.now(), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: rawBalanceBefore, balanceAfter: balAfter, notes: amt > curDebt && curDebt > 0 ? 'تسديد + رصيد دائن' : (curDebt <= 0 ? 'دفعة مقدمة' : 'تسديد دفعة من الدين'), exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
+  const p = { id: 'pay_' + Date.now(), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: rawBalanceBefore, balanceAfter: balAfter, notes: finalNote, exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
   state.payments.push(p);
   if (c) { c._isDirty = true; c._localTs = Date.now(); }
   logAudit('تسديد دين', `${c.name} سدد ${fmtCur(amt)}`);
@@ -6129,14 +6188,26 @@ async function returnInvoiceToCart(invoiceId) {
   }
 
   // manualDiscount هو الخصم النقدي الذي يُطرح من مجموع الأسعار المخزنة.
-  // في السجلات الأقدم قد يكون الحقل غائباً بينما discount يتضمن خصم السعر؛
-  // نطرح priceDiscount كي لا نكرر خصم السعر المضمّن أصلاً في أسعار الأصناف.
+  // عند وجود مرتجعات سابقة على الفاتورة: نوزّع الخصم بالتناسب على المجموع المتبقي
+  // (مثال: قطعتان × 100 وخصم 20 = 180، أُرجعت قطعة ← المتبقي 100 وخصم نسبي 10 = 90).
   const manualDiscountSyp = inv.manualDiscount != null
     ? Math.max(0, toNum(inv.manualDiscount))
     : Math.max(0, toNum(inv.discount) - toNum(inv.priceDiscount));
+  const originalSubtotal = roundMoney(sumList(inv.items || [], it => calcLineTotal(it.price, it.qty)));
+  const remainingSubtotal = roundMoney(sumList(state.cart || [], it => it.isQuickOnly ? calcLineTotal(it.price, it.qty) : calcLineTotal(it.customPrice, it.qty)));
+  const effectiveManualDiscount = (deductedReturnedQty > 0 && originalSubtotal > 0)
+    ? roundMoney(manualDiscountSyp * (remainingSubtotal / originalSubtotal))
+    : manualDiscountSyp;
+  // طرح المرتجعات النقدية (cashOut) المستردة سابقاً من المدفوع حتى لا يُطلب إرجاعها مرتين
+  // أو تُخصم خطأً من دين قديم للزبون.
+  const cashRefundedOnInv = roundMoney(sumList(
+    (state.returns || []).filter(ret => ret && !ret.isDeleted && ret.refundType === 'cash' && String(ret.invoiceId) === String(inv.id)),
+    ret => ret.cashOut != null ? toNum(ret.cashOut) : Math.max(0, toNum(ret.amount != null ? ret.amount : ret.total) - toNum(ret.debtApplied))
+  ));
+  const effectivePaid = roundMoney(Math.max(0, toNum(inv.paid) - cashRefundedOnInv));
   state.editingInvoiceId = inv.id;
-  $('posDiscount').value = manualDiscountSyp > 0 ? roundMoney(manualDiscountSyp) : '';
-  $('posPaidAmount').value = roundMoney(toNum(inv.paid));
+  $('posDiscount').value = effectiveManualDiscount > 0 ? effectiveManualDiscount : '';
+  $('posPaidAmount').value = effectivePaid;
 
   updatePosPriceUI(); renderCart(); autoSaveCart();
   closeModal('receiptModal');
