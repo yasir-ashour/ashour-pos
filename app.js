@@ -4552,7 +4552,7 @@ async function deleteReturnBatch(batchKey, clientId) {
       if (typeof renderClientReturnsTab === 'function') renderClientReturnsTab(cid);
       renderClientLedger(cid);
     }
-    renderClientsGrid(); renderAll(); playSound('success'); toast('تمت أرشفة المرتجع بعد تحقق الخادم');
+    renderClientsGrid(); renderAll(); playSound('success'); toast('تمت أرشفة المرتجع وحفظ التغيير');
   }
 }
 window.deleteReturnBatch = deleteReturnBatch;
