@@ -4119,7 +4119,7 @@ async function recordDebtPayment() {
   const payMethod = 'نقدي';
   const balAfter = getClientBalanceAfterPayment(rawBalanceBefore, amt);
   const allocs = allocatePaymentToInvoices(clientId, Math.min(amt, curDebt));
-  const p = { id: 'pay_' + Date.now(), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: rawBalanceBefore, balanceAfter: balAfter, notes: finalNote, exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
+  const p = { id: 'pay_' + Date.now() + '_' + (typeof getDeviceCode === 'function' ? getDeviceCode() : 'X') + '_' + Math.random().toString(36).slice(2, 6), ts: Date.now(), date: nowStr(), clientId, clientName: c.name, amount: amt, method: payMethod, balanceBefore: rawBalanceBefore, balanceAfter: balAfter, notes: finalNote, exchangeRate: getRate(), allocations: allocs, _isDirty: true, _localTs: Date.now() };
   state.payments.push(p);
   if (c) { c._isDirty = true; c._localTs = Date.now(); }
   logAudit('تسديد دين', `${c.name} سدد ${fmtCur(amt)}`);
