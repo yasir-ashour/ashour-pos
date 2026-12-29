@@ -6115,16 +6115,28 @@ async function returnInvoiceToCart(invoiceId) {
 
   // تعديل فاتورة يعني استبدالها بالكامل؛ الدمج مع سلة أخرى قد يخلط زبوناً
   // أو خصماً أو دفعة بفاتورة مختلفة ويؤدي إلى رصيد غير صحيح.
+  let mergeWithCurrentCart = false;
+  let existingCartSnapshot = [];
   if (state.cart.length > 0) {
     const r = await Swal.fire({
       title: 'استبدال السلة الحالية؟',
-      text: 'سيتم استبدال السلة الحالية بأصناف الفاتورة المحددة. الفاتورة الأصلية لن تتغير حتى تحفظ التعديل.',
-      icon: 'warning', showCancelButton: true,
+      text: 'يمكنك دمج أصناف الفاتورة مع الأصناف الموجودة حالياً في السلة أو استبدالها بالكامل. الفاتورة الأصلية لن تتغير حتى تحفظ التعديل.',
+      icon: 'warning',
+      showCancelButton: true,
+      showDenyButton: true,
       confirmButtonText: 'استبدال السلة وتعديل الفاتورة',
+      denyButtonText: 'دمج مع السلة الحالية',
       cancelButtonText: 'إلغاء',
-      confirmButtonColor: '#0F5C4E', cancelButtonColor: '#64748b'
+      confirmButtonColor: '#0F5C4E',
+      denyButtonColor: '#d97706',
+      cancelButtonColor: '#64748b'
     });
-    if (!r.isConfirmed) return;
+    if (r.isDenied) {
+      mergeWithCurrentCart = true;
+      existingCartSnapshot = JSON.parse(JSON.stringify(state.cart || []));
+    } else if (!r.isConfirmed) {
+      return;
+    }
   } else {
     const r = await Swal.fire({
       title: 'تعديل الفاتورة ' + inv.id,
@@ -6141,7 +6153,7 @@ async function returnInvoiceToCart(invoiceId) {
   if (inv.clientId && state.clients.some(c => String(c.id) === String(inv.clientId))) {
     selectClientById(inv.clientId, true);
   }
-  state.cart = [];
+  state.cart = mergeWithCurrentCart ? existingCartSnapshot : [];
   state.posPriceOverride = null;
   state.loadedOrderId = null;
 
@@ -6215,7 +6227,7 @@ async function returnInvoiceToCart(invoiceId) {
   updatePosPriceUI(); renderCart(); autoSaveCart();
   closeModal('receiptModal');
   switchTab('pos');
-  toast('الأصناف في السلة. احفظ لاستبدال الفاتورة ' + inv.id, 'info');
+  toast((mergeWithCurrentCart ? 'تم دمج أصناف الفاتورة مع السلة الحالية. ' : 'الأصناف في السلة. ') + 'احفظ لاستبدال الفاتورة ' + inv.id, 'info');
 }
 window.returnInvoiceToCart = returnInvoiceToCart;
 
