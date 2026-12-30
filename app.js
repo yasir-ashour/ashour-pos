@@ -1839,13 +1839,22 @@ async function _checkoutPOSInner(shouldPrint = true) {
       });
     }
 
-    const balanceSnapshotBefore = getClientRawBalance(client.id || 'c1');
+    let retChanges = [];
+    let excessPaymentChanges = [];
+    const prevSettledSnap = oldInv
+      ? state.invoices
+          .filter(i => i && (String(i.clientId) === String(oldInv.clientId) || String(i.clientId) === String(client.id)))
+          .map(i => ({ inv: i, settled: i.settled, debtClosed: i.debtClosed }))
+      : [];
     if (oldInv) {
       oldInv.isDeleted = true; oldInv.deletedAt = Date.now();
       oldInv.deletedReason = 'invoice_edited'; oldInv.replacedBy = invId;
       oldInv.updatedAt = Date.now(); oldInv._localTs = Date.now(); oldInv._isDirty = true;
       archivedOld = true;
+      retChanges = archiveReturnsForInvoice(oldInv, 'invoice_edited');
+      excessPaymentChanges = archiveExcessPaymentsForInvoice(oldInv, 'invoice_edited');
     }
+    const balanceSnapshotBefore = getClientRawBalance(client.id || 'c1');
     const cashEditTs = Date.now();
     let cashBaselineInvoice = oldInv;
     const cashBaselineSeen = new Set();
@@ -1929,16 +1938,7 @@ async function _checkoutPOSInner(shouldPrint = true) {
       logAudit('تسديد دين من فائض فاتورة', `${client.name} سدد ${fmtCur(debtPayFromExcess)} من فائض ${invId}`);
     }
 
-    let retChanges = [];
-    let excessPaymentChanges = [];
-    const prevSettledSnap = oldInv
-      ? state.invoices
-          .filter(i => i && (String(i.clientId) === String(oldInv.clientId) || String(i.clientId) === String(client.id)))
-          .map(i => ({ inv: i, settled: i.settled, debtClosed: i.debtClosed }))
-      : [];
     if (oldInv) {
-      retChanges = archiveReturnsForInvoice(oldInv, 'invoice_edited');
-      excessPaymentChanges = archiveExcessPaymentsForInvoice(oldInv, 'invoice_edited');
       recalculateClientAllocations(oldInv.clientId);
       if (String(oldInv.clientId) !== String(client.id)) recalculateClientAllocations(client.id);
     }
@@ -6676,7 +6676,7 @@ window.renderWeeklyReconciliationReport = renderWeeklyReconciliationReport;
 
 function downloadBackupJSON() {
   try {
-    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v213', state }, null, 2);
+    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v214', state }, null, 2);
     const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
