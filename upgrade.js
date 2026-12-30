@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   if (window.__ashourUpgradeLock) return;
-  window.__ashourUpgradeLock = 'v211';
-  const g = window, BUILD = 'v211';
+  window.__ashourUpgradeLock = 'v213';
+  const g = window, BUILD = 'v213';
   const $1 = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const $id = (id) => document.getElementById(id);
@@ -948,7 +948,26 @@ header .theme-toggle{width:46px;height:46px}
   };
   g.deleteInvoice = async function (invId) {
     const inv = state.invoices.find((x) => String(x.id) === String(invId)); if (!inv || inv.isDeleted) return;
-    const ok = await typedConfirm('حذف الفاتورة', '<div style="font-weight:800;line-height:1.9">فاتورة <b>' + esc(inv.id) + '</b><br>الزبون: ' + esc(inv.clientName) + '<br>المبلغ: <b>' + fmtCur(inv.total) + '</b></div><small>تُؤرشف وتبقى محفوظة في السجل والسحابة ولا تُحسب في الأرقام. وتُؤرشف مرتجعاتها المرتبطة تلقائياً.</small>');
+    const balBefore = inv.clientId && typeof g.getClientRawBalance === 'function' ? g.getClientRawBalance(inv.clientId) : 0;
+    let balAfter = balBefore;
+    if (inv.clientId && typeof g.getClientRawBalance === 'function') {
+      const simLinked = (state.returns || []).filter((r) => r && !r.isDeleted && String(r.invoiceId) === String(inv.id));
+      const prevInvDel = inv.isDeleted;
+      const prevRetDels = simLinked.map((r) => r.isDeleted);
+      inv.isDeleted = true;
+      simLinked.forEach((r) => { r.isDeleted = true; });
+      try { balAfter = g.getClientRawBalance(inv.clientId); } finally {
+        inv.isDeleted = prevInvDel;
+        simLinked.forEach((r, idx) => { r.isDeleted = prevRetDels[idx]; });
+      }
+    }
+    const creditNote = balAfter < 0
+      ? '<div style="margin-top:4px;font-size:12px;color:#0369a1;font-weight:800">سيبقى للزبون رصيد دائن قدره ' + fmtCur(Math.abs(balAfter)) + ' لأن التسديدات لا تُحذف.</div>'
+      : '';
+    const paidNote = Number(inv.paid || 0) > 0 && balAfter >= 0
+      ? '<div style="margin-top:4px;font-size:11.5px;color:#0369a1;font-weight:700">ملاحظة: التسديدات المرتبطة بالحساب تبقى محفوظة وتُحسب كرصيد دائن للزبون.</div>'
+      : '';
+    const ok = await typedConfirm('حذف الفاتورة', '<div style="font-weight:800;line-height:1.9">فاتورة <b>' + esc(inv.id) + '</b><br>الزبون: ' + esc(inv.clientName) + '<br>المبلغ: <b>' + fmtCur(inv.total) + '</b><div style="margin-top:6px;padding:8px;background:#fff1f2;border-radius:10px;border:1px solid #fecdd3;font-size:13px">رصيد الزبون: <b>' + fmtCur(balBefore) + '</b> ← <b style="color:#059669">' + fmtCur(balAfter) + '</b>' + creditNote + paidNote + '</div></div><small>تُؤرشف وتبقى محفوظة في السجل والسحابة ولا تُحسب في الأرقام. وتُؤرشف مرتجعاتها المرتبطة تلقائياً.</small>');
     if (!ok) return;
     const returnChanges = typeof g.archiveReturnsForInvoice === 'function' ? g.archiveReturnsForInvoice(inv, 'invoice_archived') : [];
     const excessPaymentChanges = typeof g.archiveExcessPaymentsForInvoice === 'function' ? g.archiveExcessPaymentsForInvoice(inv, 'invoice_archived') : [];
