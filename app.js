@@ -3826,49 +3826,32 @@ function allocatePaymentToInvoices(clientId, amount, markDirty = true, allocatio
 function recalculateClientAllocations(clientId) {
   if (!clientId || String(clientId) === 'c1') return;
   const same = (id) => String(id) === String(clientId);
-  const now = Date.now();
+  // التسوية حقول محسوبة محلياً من الفواتير والدفعات والمرتجعات؛ لا نعلّم السجلات _isDirty لتفادي إعادة رفعها كلها.
   const client = (state.clients || []).find(c => same(c.id));
   if (client) {
-    const hadOpeningAllocations = toNum(client.openingDebtSettled) !== 0 ||
-      toNum(client.openingDebtPaymentSettled) !== 0 ||
-      toNum(client.openingDebtReturnSettled) !== 0;
     client.openingDebtSettled = 0;
     client.openingDebtPaymentSettled = 0;
     client.openingDebtReturnSettled = 0;
-    if (hadOpeningAllocations) {
-      client._isDirty = true;
-      client._localTs = now;
-    }
   }
   (state.invoices || []).forEach(inv => {
     if (!inv || !same(inv.clientId) || inv.isDeleted || inv.status !== 'active') return;
-    if (toNum(inv.settled) !== 0 || toNum(inv.paymentSettled) !== 0 || toNum(inv.returnSettled) !== 0 || inv.debtClosed) {
-      inv.settled = 0;
-      inv.paymentSettled = 0;
-      inv.returnSettled = 0;
-      inv.debtClosed = false;
-      inv._isDirty = true;
-      inv._localTs = now;
-    }
+    inv.settled = 0;
+    inv.paymentSettled = 0;
+    inv.returnSettled = 0;
+    inv.debtClosed = false;
   });
   (state.directSales || []).forEach(sale => {
     if (!sale || !same(sale.clientId) || sale.isDeleted) return;
-    if (toNum(sale.settled) !== 0 || toNum(sale.paymentSettled) !== 0 || toNum(sale.returnSettled) !== 0 || sale.debtClosed) {
-      sale.settled = 0;
-      sale.paymentSettled = 0;
-      sale.returnSettled = 0;
-      sale.debtClosed = false;
-      sale._isDirty = true;
-      sale._localTs = now;
-    }
+    sale.settled = 0;
+    sale.paymentSettled = 0;
+    sale.returnSettled = 0;
+    sale.debtClosed = false;
   });
   (state.payments || [])
     .filter(p => p && !p.isDeleted && same(p.clientId))
     .sort((a, b) => (a.ts || 0) - (b.ts || 0))
     .forEach(p => {
-      p.allocations = allocatePaymentToInvoices(clientId, toNum(p.amount));
-      p._isDirty = true;
-      p._localTs = now;
+      p.allocations = allocatePaymentToInvoices(clientId, toNum(p.amount), false);
     });
   // المرتجعات تُخصم من المتبقي FIFO، مع احترام الفاتورة المرتبطة إن وُجدت.
   (state.returns || [])
@@ -3886,23 +3869,17 @@ function recalculateClientAllocations(clientId) {
           linked.settled = roundMoney(toNum(linked.settled) + take);
           linked.returnSettled = roundMoney(toNum(linked.returnSettled) + take);
           linked.debtClosed = invOutstanding(linked) <= 0;
-          linked._isDirty = true;
-          linked._localTs = now;
           allocs.push({ invoiceId: linked.id, amount: take, source: 'return' });
         }
         const excessReturn = roundMoney(Math.max(0, returnDebtAmount - take));
         if (excessReturn > 0) {
-          allocs = allocs.concat(allocatePaymentToInvoices(clientId, excessReturn, true, 'return'));
+          allocs = allocs.concat(allocatePaymentToInvoices(clientId, excessReturn, false, 'return'));
         }
       } else {
         const unlinkedReturnDebt = r.refundType === 'cash' ? toNum(r.debtApplied) : toNum(r.amount);
-        allocs = allocatePaymentToInvoices(clientId, unlinkedReturnDebt, true, 'return');
+        allocs = allocatePaymentToInvoices(clientId, unlinkedReturnDebt, false, 'return');
       }
-      if (JSON.stringify(r.allocations || []) !== JSON.stringify(allocs)) {
-        r.allocations = allocs;
-        r._isDirty = true;
-        r._localTs = now;
-      }
+      r.allocations = allocs;
     });
 }
 window.recalculateClientAllocations = recalculateClientAllocations;
@@ -4150,25 +4127,43 @@ function getClientReturnableRows(clientId) {
           productId: it.productId, name: it.name || 'صنف',
           unitPrice, unitCost: toNum(it.cost), soldQty: 0,
           grossTotal: 0, discountShare: 0, netTotal: 0,
-          returnedQty: 0, ts: toNum(inv.ts)
+          returnedQty: 0, ts: toNum(inv.ts),
+          _savedLineNetSum: 0, _hasAllLineNet: true, _hasAnyLineNet: false
         };
         byKey.set(key, row);
         rows.push(row);
       }
+      const lineGross = calcLineTotal(unitPrice, qty);
       row.soldQty = roundMoney(row.soldQty + qty);
-      row.grossTotal = roundMoney(row.grossTotal + calcLineTotal(unitPrice, qty));
+      row.grossTotal = roundMoney(row.grossTotal + lineGross);
+      if (it.lineNet != null && Number.isFinite(Number(it.lineNet))) {
+        row._savedLineNetSum = roundMoney(row._savedLineNetSum + Math.max(0, toNum(it.lineNet)));
+        row._hasAnyLineNet = true;
+      } else {
+        row._hasAllLineNet = false;
+      }
       if (it.cost != null) row.unitCost = toNum(it.cost);
     });
 
     const invoiceRows = rows.filter(row => String(row.invoiceId) === String(inv.id));
+    const fixedNetRows = invoiceRows.filter(row => row._hasAllLineNet && row._hasAnyLineNet);
+    const fixedDiscTotal = roundMoney(sumList(fixedNetRows, row => Math.max(0, roundMoney(row.grossTotal - row._savedLineNetSum))));
+    const dynamicRows = invoiceRows.filter(row => !(row._hasAllLineNet && row._hasAnyLineNet));
+    const dynamicGross = roundMoney(sumList(dynamicRows, row => row.grossTotal));
+    const remainingDiscount = Math.max(0, roundMoney(manualDiscount - fixedDiscTotal));
+
+    fixedNetRows.forEach(row => {
+      row.netTotal = Math.max(0, roundMoney(row._savedLineNetSum));
+      row.discountShare = Math.max(0, roundMoney(row.grossTotal - row.netTotal));
+    });
     let _discAssigned = 0;
-    invoiceRows.forEach((row, idx) => {
+    dynamicRows.forEach((row, idx) => {
       let share = 0;
-      if (grossSubtotal > 0 && manualDiscount > 0) {
-        if (idx === invoiceRows.length - 1) {
-          share = Math.max(0, roundMoney(manualDiscount - _discAssigned));
+      if (dynamicGross > 0 && remainingDiscount > 0) {
+        if (idx === dynamicRows.length - 1) {
+          share = Math.max(0, roundMoney(remainingDiscount - _discAssigned));
         } else {
-          share = roundMoney(manualDiscount * row.grossTotal / grossSubtotal);
+          share = roundMoney(remainingDiscount * row.grossTotal / dynamicGross);
           _discAssigned = roundMoney(_discAssigned + share);
         }
       }
@@ -6681,7 +6676,7 @@ window.renderWeeklyReconciliationReport = renderWeeklyReconciliationReport;
 
 function downloadBackupJSON() {
   try {
-    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v211', state }, null, 2);
+    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), version: 'v213', state }, null, 2);
     const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -8097,9 +8092,24 @@ async function mergeCartIntoLastInvoice() {
 
   // نسخة احتياطية كاملة للتراجع عند فشل الحفظ
   const snap = JSON.parse(JSON.stringify(inv));
+  let addedExcessPaymentId = null;
   try {
     const mergedItems = Array.isArray(inv.items) ? inv.items.map(x => ({ ...x })) : [];
+    const origItemsLen = mergedItems.length;
+    const oldSubForNet = roundMoney(sumList(mergedItems, x => toNum(x.total || calcLineTotal(x.price, x.qty))));
+    const oldDiscForNet = roundMoney(toNum(inv.manualDiscount));
+    const addedRatio = cartSubtotal > 0 ? (cartNetAdd / cartSubtotal) : 1;
+    // تثبيت صافي السطور القديمة أولاً قبل دمج أي كمية جديدة
+    mergedItems.forEach(oldIt => {
+      if (oldIt.lineNet == null) {
+        const g = toNum(oldIt.total || calcLineTotal(oldIt.price, oldIt.qty));
+        const share = oldSubForNet > 0 ? roundMoney(oldDiscForNet * g / oldSubForNet) : 0;
+        oldIt.lineNet = Math.max(0, roundMoney(g - share));
+      }
+    });
     resolvedCart.forEach(({ raw, info, qty, price, cost }) => {
+      const addedGross = roundMoney(calcLineTotal(price, qty));
+      const addedLineNet = Math.max(0, roundMoney(addedGross * addedRatio));
       const existing = mergedItems.find(m =>
         !m.isQuickOnly && !info.isQuickOnly &&
         String(m.productId) === String(info.productId) &&
@@ -8108,6 +8118,7 @@ async function mergeCartIntoLastInvoice() {
       if (existing) {
         existing.qty = roundMoney(toNum(existing.qty) + qty);
         existing.total = roundMoney(calcLineTotal(existing.price, existing.qty));
+        existing.lineNet = roundMoney(toNum(existing.lineNet) + addedLineNet);
       } else {
         const entry = {
           productId: info.productId,
@@ -8115,7 +8126,8 @@ async function mergeCartIntoLastInvoice() {
           qty,
           price,
           cost,
-          total: roundMoney(calcLineTotal(price, qty))
+          total: addedGross,
+          lineNet: addedLineNet
         };
         if (info.isQuickOnly) {
           entry.isQuickOnly = true;
@@ -8126,21 +8138,6 @@ async function mergeCartIntoLastInvoice() {
     });
 
     const now = Date.now();
-    // تثبيت صافي السطور القديمة قبل إضافة خصم السلة حتى لا تنقص قيمة مرتجعها
-    const oldSubForNet = roundMoney(sumList(mergedItems.slice(0, (inv.items || []).length), x => toNum(x.total || calcLineTotal(x.price, x.qty))));
-    const oldDiscForNet = roundMoney(toNum(inv.manualDiscount));
-    mergedItems.slice(0, (inv.items || []).length).forEach(oldIt => {
-      if (oldIt.lineNet == null) {
-        const g = toNum(oldIt.total || calcLineTotal(oldIt.price, oldIt.qty));
-        const share = oldSubForNet > 0 ? roundMoney(oldDiscForNet * g / oldSubForNet) : 0;
-        oldIt.lineNet = Math.max(0, roundMoney(g - share));
-      }
-    });
-    // تثبيت lineNet للسطور الجديدة المضافة فقط
-    const addedRatio = cartSubtotal > 0 ? (cartNetAdd / cartSubtotal) : 1;
-    mergedItems.slice((inv.items || []).length).forEach(newIt => {
-      newIt.lineNet = Math.max(0, roundMoney(toNum(newIt.total) * addedRatio));
-    });
     inv.items = mergedItems;
     inv.subtotal = roundMoney(toNum(inv.subtotal) + cartSubtotal);
     inv.manualDiscount = roundMoney(toNum(inv.manualDiscount) + cartDiscount);
@@ -8157,8 +8154,9 @@ async function mergeCartIntoLastInvoice() {
     // المبلغ الزائد لا يضيع أبداً: يُسجَّل كدفعة مستقلة (تخفض الدين الأقدم أو تصبح رصيداً دائناً)
     if (excessPaid > 0) {
       if (!Array.isArray(state.payments)) state.payments = [];
+      addedExcessPaymentId = 'pay_m_' + now;
       state.payments.push({
-        id: 'pay_m_' + now,
+        id: addedExcessPaymentId,
         ts: now,
         date: nowStr(),
         clientId: client.id,
@@ -8188,6 +8186,9 @@ async function mergeCartIntoLastInvoice() {
   } catch (e) {
     Object.keys(inv).forEach(k => delete inv[k]);
     Object.assign(inv, snap);
+    if (addedExcessPaymentId && Array.isArray(state.payments)) {
+      state.payments = state.payments.filter(p => !p || String(p.id) !== String(addedExcessPaymentId));
+    }
     if (typeof recalculateClientAllocations === 'function') recalculateClientAllocations(clientId);
     warn('فشل الدمج', (e && e.message) || 'تم التراجع عن الفاتورة كما كانت قبل الدمج.', 'error');
   }
