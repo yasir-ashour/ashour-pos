@@ -241,23 +241,13 @@ const FireSync = {
 
       if (localTs > remoteTs) {
         if (specialMerge) Object.assign(local, specialMerge.fields);
-        if (specialNeedsPush) {
-          local._isDirty = true;
-          local._localTs = specialMergeTs;
-          local.updatedAt = specialMergeTs;
-          delete local._mirroredAt;
-        }
-        // التعديل المحلي أحدث: لا يجوز لحذف قديم من جهاز آخر أن يمحوه
+        // لا نعيد رفع دمج محلي تلقائياً لتفادي حلقة الكتابة المتبادلة (Ping-Pong) بين الأجهزة الثلاثة
         if (remote.isDeleted && !local.isDeleted) {
-          // الأرشفة السحابية نهائية حتى لو كانت بيانات الجهاز المحلي أحدث زمنياً.
-          // نحافظ على حقول السجل المحلية الأحدث، لكن ننسخ علامة الأرشفة قبل رفعها.
+          // الأرشفة السحابية نهائية: نعتمدها محلياً دون إعادة رفع السجل نفسه للسحابة
           local.isDeleted = true;
-          local.deletedAt = Math.max(Number(remote.deletedAt) || 0, Number(local.deletedAt) || 0, Date.now());
-          local._isDirty = true;
-          const now = Date.now();
-          local._localTs = now;
-          local.updatedAt = now;
-          delete local._mirroredAt;
+          local.deletedAt = Math.max(Number(remote.deletedAt) || 0, Number(local.deletedAt) || 0, remoteTs || Date.now());
+          delete local._isDirty;
+          local._mirroredAt = Math.max(Date.now(), this._touched(local), remoteTs);
         }
         return;
       }
@@ -277,13 +267,8 @@ const FireSync = {
         delete merged.isDeleted;
         delete merged.deletedAt;
       }
-      if (specialNeedsPush) {
-        merged._isDirty = true;
-        merged._localTs = specialMergeTs;
-        merged.updatedAt = specialMergeTs;
-      } else {
-        delete merged._isDirty;
-      }
+      // نحتفظ بالدمج محلياً دون إعادة وسم _isDirty لتفادي ارتداد الكتابات بين الأجهزة
+      delete merged._isDirty;
       merged._mirroredAt = Math.max(Date.now(), this._touched(merged));
       map.set(key, this._normalizeProductPrices(merged));
     });
@@ -656,7 +641,7 @@ const FireSync = {
     clearTimeout(this._firstTimer);
     this._firstTimer = setTimeout(() => this._finishFirstLoad(), 12000);
 
-    // المستمعان 1 و 2: الفواتير والزبائن (مقيدان بالزمن / آخر مزامنة + includeMetadataChanges)
+    // المستمعات المباشرة للبيانات التشغيلية (مقيدة بـ _serverTs بدون includeMetadataChanges)
     this._realtimeCols.forEach((key) => {
       let first = true;
       const colRef = db.collection('users').doc(uid).collection(key);
@@ -737,8 +722,9 @@ const FireSync = {
           }
         });
 
-        if (!snap.metadata.fromCache && maxTs > 0) {
-          this._setLastSyncTs(uid, key, maxTs);
+        if (!snap.metadata.fromCache) {
+          if (maxTs > 0) this._setLastSyncTs(uid, key, maxTs);
+          else if (lastTs === 0) this._setLastSyncTs(uid, key, Date.now() - 10000);
         }
         if (!snap.metadata.fromCache && this._failedCols) this._failedCols.delete(key);
         if (isFirst) this._noteFirstCol(key);
@@ -835,6 +821,7 @@ const FireSync = {
         }
       }
       if (maxTs > 0) this._setLastSyncTs(uid, key, maxTs);
+      else if (lastTs === 0) this._setLastSyncTs(uid, key, Date.now() - 10000);
       if (notifyFirst) this._noteFirstCol(key);
     };
 
@@ -1565,9 +1552,10 @@ const FireSync = {
           if (!q || !q.col || !q.itemId || seenKeys.has(q.key)) return;
           if (!this._syncCollections.includes(q.col)) return;
           const arr = Array.isArray(data[q.col]) ? data[q.col] : [];
+          if (q.col !== 'tombstones' && this._isTombstoned(q.col, q.itemId)) return;
           const existing = arr.find((x) => x && String(x.id) === String(q.itemId));
           const item = existing || q.payload;
-          if (item && item.id != null) {
+          if (item && item.id != null && !item._cloudBlocked && Number(item._cloudFail) < 3) {
             seenKeys.add(q.key);
             byPriority[this._priorityOf(q.col)].push({ col: q.col, item, queueKey: q.key });
           }
